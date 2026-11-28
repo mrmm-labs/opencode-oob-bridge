@@ -114,6 +114,24 @@ describe("Telegram: the pinned app message of a topic", () => {
     await r.done()
   })
 
+  it("is not posted or pinned in a closed topic, and is not tried at start", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-pin-"))
+    await writeFile(
+      join(dir, "topics.json"),
+      JSON.stringify({
+        [KEY]: { thread: 9001, name: "shop · Fix", closed: true },
+      }),
+    )
+    const r = await rig({}, { dir })
+    r.channel.launch(APP)
+    await sleep(200)
+    assert.equal(sent(r).length, 0)
+    assert.equal(r.tg.of("editMessageText").length, 0)
+    assert.equal(r.tg.of("pinChatMessage").length, 0)
+    assert.deepEqual(await r.lines("topic_pin"), [])
+    await r.done()
+  })
+
   it("is posted once however often the session reports", async () => {
     const r = await rig()
     r.channel.launch(APP)

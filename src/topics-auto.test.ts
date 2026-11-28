@@ -29,6 +29,8 @@ async function rig(
     closeHeadless?: boolean
     pending?: string
     extra?: string[]
+    /** Leave the settle time to the connector's setting instead of the 2 minutes the other tests use. */
+    settle?: { minutes?: number }
   } = {},
 ) {
   const tg = await fakeTelegram()
@@ -72,6 +74,9 @@ async function rig(
     topics: {
       headless: "session",
       ...(o.closeIdle === undefined ? {} : { closeIdle: o.closeIdle }),
+      ...(o.settle?.minutes === undefined
+        ? {}
+        : { closeIdleMinutes: o.settle.minutes }),
       ...(o.closeHeadless === undefined
         ? {}
         : { closeHeadless: o.closeHeadless }),
@@ -95,7 +100,7 @@ async function rig(
       state: "pending",
     } as Pending)
   const bridge = new Bridge(cfg, host, [channel], store, router, now)
-  bridge.topicSettleMs = 2 * MIN
+  if (!o.settle) bridge.topicSettleMs = 2 * MIN
   bridge.onOpenSessions(() => open)
   bridge.start()
   return {
@@ -181,6 +186,47 @@ describe("a topic closes when its session is quiet and not open", () => {
     const r = await rig({ extra: ["agents/shop", "approvals"] })
     await r.tick(60 * MIN)
     assert.deepEqual(r.closes(), [11], "only the session topic")
+    await r.done()
+  })
+})
+
+describe("the settle time is 30 minutes unless set", () => {
+  it("default: not at 29 minutes, closed at 31, and a reopen still holds it for 10", async () => {
+    const r = await rig({ settle: {} })
+    await r.tick(29 * MIN)
+    assert.deepEqual(r.closes(), [])
+    await r.tick(2 * MIN)
+    assert.deepEqual(r.closes(), [11])
+    r.tg.message(CHAT, "hello", undefined, 11)
+    await r.tg.waitFor(() => r.tg.of("reopenForumTopic")[0])
+    await r.tick(31 * MIN)
+    assert.deepEqual(
+      r.closes(),
+      [11, 11],
+      "closed again after quiet time passes",
+    )
+    await r.done()
+  })
+
+  it("topics.closeIdleMinutes sets it", async () => {
+    const r = await rig({ settle: { minutes: 5 } })
+    await r.tick(4 * MIN)
+    assert.deepEqual(r.closes(), [])
+    await r.tick(2 * MIN)
+    assert.deepEqual(r.closes(), [11])
+    await r.done()
+  })
+
+  it("the 10-minute window after a reopen holds even when the settle time is short", async () => {
+    const r = await rig({ settle: { minutes: 1 } })
+    await r.tick(2 * MIN)
+    assert.deepEqual(r.closes(), [11])
+    r.tg.message(CHAT, "hello", undefined, 11)
+    await r.tg.waitFor(() => r.tg.of("reopenForumTopic")[0])
+    await r.tick(5 * MIN)
+    assert.deepEqual(r.closes(), [11], "within the 10 minutes")
+    await r.tick(6 * MIN)
+    assert.deepEqual(r.closes(), [11, 11])
     await r.done()
   })
 })

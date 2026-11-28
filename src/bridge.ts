@@ -427,7 +427,7 @@ type Sub = {
   timer?: ReturnType<typeof setTimeout>
   job?: Promise<void>
 }
-const TOPIC_SETTLE_MS = 120_000
+const TOPIC_SETTLE_MS = 30 * 60_000
 const SLEEP_GAP_MS = 30_000
 /** How often the cards of working sessions are checked for a stuck turn, and the step of the minutes they show. */
 const STUCK_CHECK_MS = 30_000
@@ -493,8 +493,8 @@ export class Bridge {
   subGapMs = SUB_GAP_MS
   private openSessions: (() => Set<string>) | undefined
   private startedAt = 0
-  /** How long a session must be quiet before its topic is closed; tests shorten it. */
-  topicSettleMs = TOPIC_SETTLE_MS
+  /** Overrides how long a session must be quiet before its topic is closed (else the connector's, else 30 minutes); tests shorten it. */
+  topicSettleMs: number | undefined
   /** Shortest time between two edits of a permission digest; tests shorten it. */
   digestGapMs = PERM_DIGEST_GAP_MS
   private reconcileTimer: ReturnType<typeof setInterval> | undefined
@@ -1684,7 +1684,11 @@ export class Bridge {
             this.states.get(id)?.at ?? 0,
             this.startedAt,
           )
-          if (this.now() - last < this.topicSettleMs) continue
+          if (
+            this.now() - last <
+            (this.topicSettleMs ?? c.settleMs?.() ?? TOPIC_SETTLE_MS)
+          )
+            continue
           const info = await this.host.session(id)
           if (!info || info.parentID) continue
           const why = info.viewed === false ? "ended" : "idle"

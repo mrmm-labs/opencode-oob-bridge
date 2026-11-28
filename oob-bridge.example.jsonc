@@ -37,7 +37,7 @@
     //   // "project": sessions no TUI ever viewed (script runs) share one topic per
     //   // project, "<project> · agents". "session": a topic for each, as before.
     //   // closeHeadless: close (never delete) the topic of an idle headless session, reopen it when it works again.
-    //   // closeIdle: the same for a session that was viewed, once it has been quiet for 2 minutes and no TUI shows it.
+    //   // closeIdle: the same for a session that was viewed, once it has been quiet for closeIdleMinutes (default 30) and no TUI shows it.
     //   // markOpen: name a topic "🟢 <name>" while a TUI shows its session (one rename a minute at most).
     //   // "topics": { "headless": "project", "closeHeadless": true, "closeIdle": true, "markOpen": true },
     //   // Send budget per chat: least gap between calls, most calls a minute.

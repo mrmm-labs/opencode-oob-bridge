@@ -190,6 +190,7 @@ export type TelegramOptions = {
     headless: "project" | "session"
     closeHeadless?: boolean
     closeIdle?: boolean
+    closeIdleMinutes?: number
     markOpen?: boolean
   }
   /** A topic the bridge reopened is not closed again for this long. */
@@ -1093,6 +1094,10 @@ export class TelegramConnector implements Connector {
   /** Whether each session's topic should carry the open mark, as last told. */
   private readonly marks = new Map<string, boolean>()
 
+  settleMs(): number {
+    return (this.opts.topics?.closeIdleMinutes ?? 30) * 60_000
+  }
+
   /** Marks the topics of the sessions a TUI shows and unmarks the rest, at most one rename per topic per minute. */
   async markOpen(open: Set<string>): Promise<void> {
     if (!this.chatId) return
@@ -1461,6 +1466,8 @@ export class TelegramConnector implements Connector {
     const topic = this.topics?.get(key)
     const open = this.openButton(sessionID)
     if (!topic || !open || !this.chatId || this.appDone.has(key)) return
+    // A closed topic takes no message; it is looked at again once it is reopened.
+    if (topic.closed) return
     this.appDone.add(key)
     const thread = topic.thread
     const reply_markup = { inline_keyboard: [[open]] }
@@ -3682,6 +3689,7 @@ export type TelegramConfig = {
     headless: "project" | "session"
     closeHeadless: boolean
     closeIdle: boolean
+    closeIdleMinutes: number
     markOpen: boolean
   }
   draft: boolean
@@ -3745,11 +3753,13 @@ export const telegramType: ConnectorType<TelegramConfig> = {
       headless: "project" | "session"
       closeHeadless: boolean
       closeIdle: boolean
+      closeIdleMinutes: number
       markOpen: boolean
     } = {
       headless: "project",
       closeHeadless: true,
       closeIdle: true,
+      closeIdleMinutes: 30,
       markOpen: true,
     }
     if (raw.topics !== undefined) {
@@ -3767,6 +3777,15 @@ export const telegramType: ConnectorType<TelegramConfig> = {
       if (ci !== undefined && typeof ci !== "boolean")
         return { error: `${at}topics.closeIdle must be true or false` }
       if (ci !== undefined) topics.closeIdle = ci
+      const cm = raw.topics.closeIdleMinutes
+      if (
+        cm !== undefined &&
+        (typeof cm !== "number" || !Number.isInteger(cm) || cm < 1 || cm > 1440)
+      )
+        return {
+          error: `${at}topics.closeIdleMinutes must be a whole number of minutes from 1 to 1440`,
+        }
+      if (cm !== undefined) topics.closeIdleMinutes = cm
       const mo = raw.topics.markOpen
       if (mo !== undefined && typeof mo !== "boolean")
         return { error: `${at}topics.markOpen must be true or false` }
