@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.3](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.2...v0.53.3) (2026-11-28)
+
+
+### Bug Fixes
+
+* close idle topics after 30 minutes, skip app message in closed topics ([#192](https://github.com/mrmm-labs/opencode-oob-bridge/issues/192)) ([eb8d51c](https://github.com/mrmm-labs/opencode-oob-bridge/commit/eb8d51cbdc60b18582d99bcdc27b113860630c42))
+
 ## [0.53.2](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.1...v0.53.2) (2026-11-28)
 
 
