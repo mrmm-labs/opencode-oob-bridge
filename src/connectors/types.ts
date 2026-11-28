@@ -361,6 +361,8 @@ export interface Connector {
     sessionID: string,
     why: "start" | "ended" | "idle" | "tidy",
   ): Promise<boolean>
+  /** How long a session must be quiet before its topic is closed by itself, in ms. */
+  settleMs?(): number
   /** The sessions some TUI shows right now: their topics are marked, and the rest are not. Paced by the connector; never throws. */
   markOpen?(open: Set<string>): Promise<void>
   /** Every topic the connector keeps, for a tidy: which session, what it is called, whether it is closed. */

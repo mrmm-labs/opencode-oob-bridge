@@ -98,24 +98,28 @@ describe("parseConfig", () => {
       headless: "project",
       closeHeadless: true,
       closeIdle: true,
+      closeIdleMinutes: 30,
       markOpen: true,
     })
     assert.deepEqual(topicsOf(tg({})), {
       headless: "project",
       closeHeadless: true,
       closeIdle: true,
+      closeIdleMinutes: 30,
       markOpen: true,
     })
     assert.deepEqual(topicsOf(tg({ headless: "session" })), {
       headless: "session",
       closeHeadless: true,
       closeIdle: true,
+      closeIdleMinutes: 30,
       markOpen: true,
     })
     assert.deepEqual(topicsOf(tg({ closeHeadless: false })), {
       headless: "project",
       closeHeadless: false,
       closeIdle: true,
+      closeIdleMinutes: 30,
       markOpen: true,
     })
     assert.match(
@@ -126,6 +130,7 @@ describe("parseConfig", () => {
       headless: "project",
       closeHeadless: true,
       closeIdle: false,
+      closeIdleMinutes: 30,
       markOpen: true,
     })
     assert.match(
@@ -136,12 +141,24 @@ describe("parseConfig", () => {
       headless: "project",
       closeHeadless: true,
       closeIdle: true,
+      closeIdleMinutes: 30,
       markOpen: false,
     })
     assert.match(
       (tg({ markOpen: "no" }) as { error: string }).error,
       /topics\.markOpen must be true or false/,
     )
+    assert.equal(
+      (topicsOf(tg({ closeIdleMinutes: 5 })) as { closeIdleMinutes: number })
+        .closeIdleMinutes,
+      5,
+    )
+    for (const bad of [0, 1.5, "30", 1441])
+      assert.match(
+        (tg({ closeIdleMinutes: bad }) as { error: string }).error,
+        /topics\.closeIdleMinutes must be a whole number/,
+        String(bad),
+      )
     for (const bad of [{ headless: "all" }, { headless: true }, "project"])
       assert.ok("error" in tg(bad), JSON.stringify(bad))
     assert.match(
@@ -254,6 +271,7 @@ describe("parseConfig channels", () => {
         headless: "project",
         closeHeadless: true,
         closeIdle: true,
+        closeIdleMinutes: 30,
         markOpen: true,
       },
       draft: false,
@@ -312,6 +330,7 @@ describe("parseConfig channels", () => {
         headless: "project",
         closeHeadless: true,
         closeIdle: true,
+        closeIdleMinutes: 30,
         markOpen: true,
       },
       draft: false,
