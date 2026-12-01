@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.4](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.3...v0.53.4) (2026-12-01)
+
+
+### Bug Fixes
+
+* the TUI does not wait for the first poll, and polls back off while the bridge is unreachable ([#194](https://github.com/mrmm-labs/opencode-oob-bridge/issues/194)) ([332d0ab](https://github.com/mrmm-labs/opencode-oob-bridge/commit/332d0ab07269ff98f548e656201b35837599c38a))
+
 ## [0.53.3](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.2...v0.53.3) (2026-11-28)
 
 
