@@ -34,6 +34,7 @@ export type Transport = (
 ) => Promise<unknown>
 
 export const POLL_MS = 3000
+const POLL_MAX_MS = 60_000
 const PAIR_POLL_MS = 500
 const OFFLINE =
   "The bridge is not running in the OpenCode server. Check that the plugin is installed for the server and that oob-bridge.jsonc is valid."
@@ -56,7 +57,10 @@ export class Remote implements Pilot {
   private readonly onBack: ((text: string) => void) | undefined
   /** When the operator last used this TUI (`/oob`); none until then, attaching is not input. */
   private lastInput = 0
-  private timer: ReturnType<typeof setInterval> | undefined
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private running = false
+  /** Polls that failed in a row: the wait to the next one doubles with it. */
+  private failures = 0
   private readonly listeners = new Set<() => void>()
 
   constructor(o: {
@@ -83,15 +87,28 @@ export class Remote implements Pilot {
     return this.poll()
   }
 
+  /** Polls now and then again after each wait; the caller need not await the first poll. */
   start(): Promise<void> {
-    this.timer = setInterval(() => void this.poll(), this.pollMs)
-    this.timer.unref?.()
-    return this.poll()
+    this.running = true
+    const first = this.poll()
+    void first.finally(() => this.schedule())
+    return first
   }
 
   stop(): void {
-    if (this.timer) clearInterval(this.timer)
+    this.running = false
+    if (this.timer) clearTimeout(this.timer)
     this.timer = undefined
+  }
+
+  private schedule(): void {
+    if (!this.running || this.timer) return
+    const wait = Math.min(this.pollMs * 2 ** this.failures, POLL_MAX_MS)
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.poll().finally(() => this.schedule())
+    }, wait)
+    this.timer.unref?.()
   }
 
   /** Reads the install directory again, now and about once a minute. */
@@ -113,7 +130,7 @@ export class Remote implements Pilot {
         })) as Snapshot,
       )
     } catch (err) {
-      if (this.online)
+      if (this.failures++ === 0)
         log("bridge_unreachable", { message: (err as Error).message })
       if (this.online || this.snap) {
         this.online = false
@@ -133,6 +150,7 @@ export class Remote implements Pilot {
       this.onBack?.(s.back.text)
     }
     this.online = true
+    this.failures = 0
     if (changed) this.emit()
   }
 
