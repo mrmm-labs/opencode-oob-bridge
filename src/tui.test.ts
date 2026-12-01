@@ -14,9 +14,23 @@ import { startServer } from "./server.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import type { SidebarView } from "./sidebar.ts"
 import { commandIndex } from "./menu.ts"
-import plugin, { setup } from "./tui.ts"
+import plugin, { setup as startTui } from "./tui.ts"
+import { sleep } from "./util.ts"
 
 type Handler = (e: unknown) => void
+
+const polls = new WeakMap<object, Promise<unknown>[]>()
+
+/** The TUI no longer waits for its first poll: wait for it here, so tests see the attached state. */
+const setup: typeof startTui = async (ctx, ...rest) => {
+  const cleanup = await startTui(ctx, ...rest)
+  if (!cleanup) return cleanup
+  const seen = polls.get(ctx)!
+  for (let i = 0; i < 200 && !seen.length; i++) await sleep(5)
+  await Promise.allSettled(seen)
+  await sleep(0)
+  return cleanup
+}
 
 // One entry per sub-command, besides /oob itself.
 const SUBS = 20
@@ -93,8 +107,13 @@ function fakeCtx(
     client: {
       session: { get: async () => undefined },
       rpc: {
-        call: (i: { method: string; input: unknown }) =>
-          server ? server.call(i) : Promise.reject(new Error("no server")),
+        call: (i: { method: string; input: unknown }) => {
+          const r = server
+            ? server.call(i)
+            : Promise.reject(new Error("no server"))
+          if (i.method === "status") polls.get(ctx)?.push(r)
+          return r
+        },
       },
     },
     keymap: {
@@ -131,6 +150,7 @@ function fakeCtx(
       },
     },
   }
+  polls.set(ctx, [])
   return {
     ctx: ctx as never,
     handlers,
@@ -219,6 +239,38 @@ describe("TUI entry", () => {
     )
     assert.equal(cleanup, undefined)
     assert.equal(f.handlers.size, 0)
+  })
+
+  it("setup does not wait for a server that never answers the first poll", async () => {
+    const n = await fakeNtfy()
+    const dir = await mkdtemp(join(tmpdir(), "ntfyb-tui-"))
+    const cfg = join(dir, "c.jsonc")
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        server: n.url,
+        topics: { out: "oc-out", in: "oc-in" },
+        token: { env: "NTFYB_T" },
+      }),
+    )
+    const env = {
+      OPENCODE_OOB_BRIDGE_CONFIG: cfg,
+      OPENCODE_OOB_BRIDGE_DATA: dir,
+      NTFYB_T: "tk_test_token_abcdefghijklmnop",
+    }
+    const hung = {
+      call: () => new Promise(() => {}),
+      onTui: () => () => {},
+    } as unknown as FakeServer
+    const f = fakeCtx(undefined, hung)
+    const cleanup = await Promise.race([
+      withEnv(env, () => startTui(f.ctx)),
+      new Promise<"stalled">((r) => setTimeout(() => r("stalled"), 3000)),
+    ])
+    assert.notEqual(cleanup, "stalled")
+    assert.ok(cleanup)
+    await cleanup()
+    await n.close()
   })
 
   it("wires events, /ntfy and form replies end to end against a fake ntfy", async () => {

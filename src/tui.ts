@@ -118,7 +118,10 @@ export async function setup(
   ]
 
   void sidebar?.then((s) => s?.attach(app!))
-  await remote.start()
+  // The first poll goes to a server that may be busy or starting: setup must not wait for it.
+  void remote
+    .start()
+    .catch((err: Error) => log("tui_start_error", { message: err.message }))
   log("tui_attached", { tui: remote.id })
   return async () => {
     for (const f of off) f()
