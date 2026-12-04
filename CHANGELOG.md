@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.5](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.4...v0.53.5) (2026-12-04)
+
+
+### Bug Fixes
+
+* worktrees of one repository share one agents topic ([#196](https://github.com/mrmm-labs/opencode-oob-bridge/issues/196)) ([da3887a](https://github.com/mrmm-labs/opencode-oob-bridge/commit/da3887a7d277ccd1094d271d58b7e255e214e349))
+
 ## [0.53.4](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.3...v0.53.4) (2026-12-01)
 
 
