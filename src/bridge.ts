@@ -5,7 +5,8 @@
  * Questions (tier 1) can be answered from a channel. Permission prompts are
  * tier 3: push only. There is deliberately no code path that replies to one.
  */
-import { basename } from "node:path"
+import { readFile } from "node:fs/promises"
+import { basename, join } from "node:path"
 
 import type {
   Card,
@@ -65,6 +66,17 @@ import {
 import { traces } from "./trace.ts"
 import { clock, formatDuration, sleep, truncate } from "./util.ts"
 import type { Gate } from "./approvals/service.ts"
+
+/** The repository a directory belongs to: a git worktree is named after its main checkout, so all its worktrees share one topic. */
+export async function repoName(directory: string): Promise<string> {
+  try {
+    const m = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]/m.exec(
+      await readFile(join(directory, ".git"), "utf8"),
+    )
+    if (m) return basename(m[1])
+  } catch {}
+  return basename(directory)
+}
 
 export type SessionInfo = {
   id: string
@@ -1426,7 +1438,7 @@ export class Bridge {
     if (this.chat.has(rootID)) return undefined
     const root = await this.host.session(rootID)
     if (!root || root.parentID || root.viewed !== false) return undefined
-    const project = root.directory ? basename(root.directory) : "opencode"
+    const project = root.directory ? await repoName(root.directory) : "opencode"
     const title =
       this.cfg.redact.mode === "title"
         ? ""
