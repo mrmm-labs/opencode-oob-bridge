@@ -317,3 +317,90 @@ describe("a session that ends", () => {
     await r.done()
   })
 })
+
+describe("a shared agents topic", () => {
+  const H = 3_600_000
+  const tidy = (r: Awaited<ReturnType<typeof rig>>, apply: boolean) =>
+    r.bridge.tidyTopics({ apply, idleHours: 24, source: "rpc" })
+  let n = 0
+  /** A headless agent asks, then the question is cancelled: something was posted, nothing waits. */
+  const post = async (
+    r: Awaited<ReturnType<typeof rig>>,
+    sessionID: string,
+  ) => {
+    const id = "frm_" + ++n
+    const asked = r.tg.of("sendMessage").length
+    await r.bridge.onEvent({
+      type: "form.created",
+      data: {
+        form: {
+          id,
+          sessionID,
+          title: "Questions",
+          metadata: { kind: "question" },
+          fields: [{ key: "q0", type: "string", description: "Deploy?" }],
+        },
+      },
+    } as unknown as BridgeEvent)
+    await r.tg.waitFor(() => r.tg.of("sendMessage")[asked])
+    await r.bridge.onEvent({
+      type: "form.cancelled",
+      data: { id, sessionID },
+    } as unknown as BridgeEvent)
+  }
+  const line = (t: string) =>
+    t.split("\n").find((l) => l.includes("shop · agents")) ?? ""
+
+  it("is closed by /topics once its agents are idle, and reopened by the next post", async () => {
+    const r = await rig({
+      sessions: [info("ses_a", { activeAt: Date.now() - 48 * H })],
+      headless: "project",
+    })
+    await post(r, "ses_a")
+    const thread = (await r.saved())[key("agents/shop")].thread
+    assert.match(line((await tidy(r, false)).text), /agents idle (2 d|48 h)/)
+    const out = await tidy(r, true)
+    assert.equal(out.ok, true, out.text)
+    assert.deepEqual(r.closes(), [thread])
+    assert.equal((await r.saved())[key("agents/shop")].closed, true)
+    await post(r, "ses_a")
+    assert.deepEqual(r.reopens(), [thread])
+    await r.done()
+  })
+
+  it("is kept while an agent of the project is recent or working", async () => {
+    const r = await rig({
+      sessions: [info("ses_a", { activeAt: Date.now() - 2 * H })],
+      headless: "project",
+    })
+    await post(r, "ses_a")
+    assert.match(line((await tidy(r, false)).text), /active 2 h ago/)
+    r.table.get("ses_a")!.activeAt = Date.now() - 48 * H
+    r.busy.add("ses_a")
+    assert.match(line((await tidy(r, false)).text), /working/)
+    await tidy(r, true)
+    assert.deepEqual(r.closes(), [])
+    await r.done()
+  })
+
+  it("one no agent posts to (an old worktree's) is closed, and reopened when written in", async () => {
+    const r = await rig({
+      sessions: [],
+      headless: "project",
+      topics: {
+        [key("agents/shop.feat-x")]: {
+          thread: 40,
+          name: "shop.feat-x · agents",
+        },
+      },
+    })
+    const dry = await tidy(r, false)
+    assert.match(dry.text, /shop\.feat-x · agents: no live agent/)
+    await tidy(r, true)
+    assert.deepEqual(r.closes(), [40])
+    r.tg.message(CHAT, "hello", undefined, 40)
+    await r.tg.waitFor(() => r.reopens()[0])
+    assert.deepEqual(r.reopens(), [40])
+    await r.done()
+  })
+})

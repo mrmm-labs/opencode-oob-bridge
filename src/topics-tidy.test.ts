@@ -150,7 +150,7 @@ describe("the verdict of each topic", () => {
     })
     assert.equal(out.ok, true)
     const lines = out.text.split("\n")
-    assert.match(lines[0], /^Dry run \(idle limit 24 h\): 2 to close, 7 kept\./)
+    assert.match(lines[0], /^Dry run \(idle limit 24 h\): 3 to close, 6 kept\./)
     const line = (n: string) => lines.find((l) => l.includes(n)) ?? ""
     assert.match(line("shop · old"), /idle 2 d|idle 48 h/)
     assert.match(line("shop · gone"), /session gone/)
@@ -159,7 +159,7 @@ describe("the verdict of each topic", () => {
     assert.match(line("shop · ask"), /question or permission waits/)
     assert.match(line("shop · noage"), /age unknown/)
     assert.match(line("shop · current"), /this topic/)
-    assert.match(line("shop · agents"), /shared topic/)
+    assert.match(line("shop · agents"), /no live agent/)
     assert.match(line("Approvals"), /approvals topic/)
     assert.ok(!out.text.includes("|"), "a list, not a table")
     const closeAt = lines.indexOf("close:")
@@ -188,7 +188,7 @@ describe("the verdict of each topic", () => {
       dry.text.split("\n").find((l) => l.includes(n)) ?? ""
     assert.match(line("shop · old"), /open in a TUI/)
     assert.match(line("shop · gone"), /open in a TUI/)
-    assert.match(dry.text, /^Dry run \(idle limit 24 h\): 0 to close/)
+    assert.match(dry.text, /^Dry run \(idle limit 24 h\): 1 to close/)
     const out = await r.bridge.tidyTopics({
       apply: true,
       idleHours: 24,
@@ -196,7 +196,11 @@ describe("the verdict of each topic", () => {
       source: "rpc",
     })
     assert.equal(out.ok, true)
-    assert.deepEqual(r.closes(), [], "nothing open is closed")
+    assert.deepEqual(
+      r.closes(),
+      [17],
+      "nothing open is closed, the agents topic is",
+    )
     const saved = await r.saved()
     assert.ok(!saved[key("ses_old")].closed)
     assert.ok(!saved[key("ses_gone")].closed)
@@ -207,7 +211,7 @@ describe("the verdict of each topic", () => {
       current: "ses_cur",
       source: "rpc",
     })
-    assert.deepEqual(r.closes(), [11, 13], "closed once no TUI shows them")
+    assert.deepEqual(r.closes(), [11, 13, 17], "closed once no TUI shows them")
     await r.done()
   })
 
@@ -221,7 +225,7 @@ describe("the verdict of each topic", () => {
     })
     const old = out.text.split("\n").find((l) => l.includes("shop · old")) ?? ""
     assert.match(old, /active/)
-    assert.match(out.text, /^Dry run \(idle limit 72 h\): 1 to close/)
+    assert.match(out.text, /^Dry run \(idle limit 72 h\): 2 to close/)
     await r.done()
   })
 
@@ -259,8 +263,8 @@ describe("apply", () => {
       source: "rpc",
     })
     assert.equal(out.ok, true)
-    assert.deepEqual(r.closes(), [11, 13])
-    assert.match(out.text, /^Closed 2 topics, kept 7\./)
+    assert.deepEqual(r.closes(), [11, 13, 17])
+    assert.match(out.text, /^Closed 3 topics, kept 6\./)
     assert.match(out.text, /Forgot 1 closed topic of deleted sessions/)
     const saved = await r.saved()
     assert.equal(saved[key("ses_closed_gone")], undefined, "dropped")
@@ -277,7 +281,6 @@ describe("apply", () => {
       "ses_ask",
       "ses_noage",
       "ses_cur",
-      "agents/shop",
       "approvals",
     ])
       assert.ok(!saved[key(id)].closed, id + " stays open")
@@ -345,8 +348,12 @@ describe("/topics in a chat", () => {
     await r.quiet()
     assert.deepEqual(r.closes(), [])
     r.say("/topics apply")
-    await r.said(/^Closed 3 topics/)
-    assert.deepEqual(r.closes(), [11, 13, 19], "no current topic in General")
+    await r.said(/^Closed 4 topics/)
+    assert.deepEqual(
+      r.closes(),
+      [11, 13, 17, 19],
+      "no current topic in General",
+    )
     await r.done()
   })
 
