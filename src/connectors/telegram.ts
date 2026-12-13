@@ -895,7 +895,11 @@ export class TelegramConnector implements Connector {
       ? this.topicKey(SHARED + home.key)
       : this.topicKey(session.id)
     const known = this.topics.get(key)
-    if (known !== undefined) return known.thread
+    if (known !== undefined) {
+      if (known.closed && reopen)
+        await this.reopenTopic(key.slice(this.chatId.length + 1), known)
+      return known.thread
+    }
     // After a failure the main chat is used, and creation is tried again later.
     if (this.now() < this.topicRetryAt) return undefined
     let job = this.topicJobs.get(key)
@@ -1143,7 +1147,8 @@ export class TelegramConnector implements Connector {
     for (const [k, tp] of this.topics)
       if (tp.thread === thread && tp.closed && k.startsWith(prefix)) {
         const id = k.slice(prefix.length)
-        if (id.startsWith("ses_")) await this.reopenTopic(id, tp)
+        if (id.startsWith("ses_") || id.startsWith(SHARED))
+          await this.reopenTopic(id, tp)
         return
       }
   }

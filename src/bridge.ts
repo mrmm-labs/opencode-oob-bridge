@@ -482,6 +482,8 @@ export class Bridge {
   /** The last state shown per top-level session, and when its run started. */
   /** Top-level sessions that may be chatted with from a connector. */
   private readonly chat = new Set<string>()
+  /** The project of each headless root that posted to a shared topic: /topics reads their activity. */
+  private readonly homed = new Map<string, string>()
   /** When a session last got the "chat is off" hint. */
   private readonly hinted = new Map<string, number>()
   /** The assistant text of the turn in progress, by top-level session. */
@@ -1443,6 +1445,7 @@ export class Bridge {
       this.cfg.redact.mode === "title"
         ? ""
         : redact(root.title ?? "", this.cfg.redact)
+    this.homed.set(rootID, project)
     return {
       key: project,
       name: `${project} · agents`,
@@ -1756,6 +1759,33 @@ export class Bridge {
       const entries = await this.safely(ch, async () => ch.topicEntries?.())
       for (const e of entries ?? []) {
         const name = e.name ?? e.id.slice(-6)
+        if (e.kind === "shared" && !e.closed) {
+          // The connector keys a shared topic `agents/<project>`.
+          const roots = [...this.homed]
+            .filter(([, p]) => "agents/" + p === e.id)
+            .map(([id]) => id)
+          const infos = await Promise.all(
+            roots.map((id) => this.host.session(id).catch(() => undefined)),
+          )
+          const last = Math.max(...infos.map((i) => i?.activeAt ?? -Infinity))
+          const row = (verdict: "close" | "keep", why: string): Row => ({
+            ch,
+            id: e.id,
+            name,
+            verdict,
+            why,
+            gone: false,
+          })
+          if (roots.some(guarded))
+            rows.push(row("keep", "an agent is working or waits"))
+          else if (!infos.some(Boolean))
+            rows.push(row("close", "no live agent"))
+          else if (last === -Infinity) rows.push(row("keep", "age unknown"))
+          else if (this.now() - last > limit)
+            rows.push(row("close", `agents idle ${age(this.now() - last)}`))
+          else rows.push(row("keep", `active ${age(this.now() - last)} ago`))
+          continue
+        }
         if (e.kind !== "session") {
           if (!e.closed && e.kind !== "other")
             rows.push({
