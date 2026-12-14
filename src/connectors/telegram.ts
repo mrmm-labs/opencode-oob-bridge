@@ -1511,6 +1511,11 @@ export class TelegramConnector implements Connector {
         await this.saveTopics()
       }
     } catch (err) {
+      // Muted or no token: nothing went wrong, so the next pass of this topic tries again.
+      if (err instanceof Muted || err instanceof TokenUnavailable) {
+        this.appDone.delete(key)
+        return
+      }
       this.fail(err)
       log("topic_pin", { thread, outcome: "failed" })
       return
