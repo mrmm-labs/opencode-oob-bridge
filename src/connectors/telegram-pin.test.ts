@@ -240,4 +240,38 @@ describe("Telegram: the pinned app message of a topic", () => {
     assert.equal((await second.saved())[KEY].appPinned, true)
     await second.done()
   })
+
+  it("is not logged as failed when the start is muted, and is refreshed once unmuted", async () => {
+    const first = await rig()
+    first.channel.launch(APP)
+    await first.channel.track(state())
+    const id = (await first.saved())[KEY].app
+    await first.done()
+
+    const second = await rig({}, { dir: first.dir })
+    let present = true
+    second.channel.mute(() => present)
+    second.channel.launch(APP)
+    await sleep(200)
+    assert.equal(
+      second.tg.of("editMessageText").length,
+      0,
+      "muted: nothing sent",
+    )
+    assert.deepEqual(await second.lines("topic_pin"), [], "no false failure")
+
+    present = false
+    await second.channel.track(state())
+    const e = await second.tg.waitFor(() =>
+      second.tg
+        .of("editMessageText")
+        .find((c) => c.body.text === "📱 Open app"),
+    )
+    assert.equal(e.body.message_id, id)
+    assert.deepEqual(
+      (await second.lines("topic_pin")).map((l) => l.outcome),
+      ["edited"],
+    )
+    await second.done()
+  })
 })
