@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.53.5](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.4...v0.53.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* /topics closes idle shared agents topics and they reopen on use ([#198](https://github.com/mrmm-labs/opencode-oob-bridge/issues/198)) ([2a9e90e](https://github.com/mrmm-labs/opencode-oob-bridge/commit/2a9e90e821dfce9268779bc597ad13aacb2be601))
+* **chat:** a message held behind a question is sent once it is answered ([#201](https://github.com/mrmm-labs/opencode-oob-bridge/issues/201)) ([4326f33](https://github.com/mrmm-labs/opencode-oob-bridge/commit/4326f331ac1e3b2974e74e93963771d1f58a09ad))
+* **telegram:** a muted start no longer marks the app pin failed ([#199](https://github.com/mrmm-labs/opencode-oob-bridge/issues/199)) ([bfecbe6](https://github.com/mrmm-labs/opencode-oob-bridge/commit/bfecbe6bc77d5872e35f1ee539c28eb2dfddfd69))
+* **telegram:** an album reaches the session as one message with every file ([#200](https://github.com/mrmm-labs/opencode-oob-bridge/issues/200)) ([0eaf76e](https://github.com/mrmm-labs/opencode-oob-bridge/commit/0eaf76e8bf74bdb3b19e8aeb6a05f3d724a7a95f))
+* worktrees of one repository share one agents topic ([#196](https://github.com/mrmm-labs/opencode-oob-bridge/issues/196)) ([da3887a](https://github.com/mrmm-labs/opencode-oob-bridge/commit/da3887a7d277ccd1094d271d58b7e255e214e349))
+
 ## [0.53.4](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.3...v0.53.4) (2026-12-01)
 
 
