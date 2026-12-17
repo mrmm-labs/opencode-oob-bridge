@@ -1435,6 +1435,84 @@ describe("chat from Telegram: files", () => {
     assert.equal(r.prompts.length, 0)
     await r.done()
   })
+
+  describe("an album", () => {
+    const part = (r: Rig, id: string, group?: string, caption?: string) => {
+      r.tg.file(id, JPEG)
+      r.tg.media(
+        CHAT,
+        {
+          photo: [{ file_id: id, file_size: JPEG.length }],
+          ...(group ? { media_group_id: group } : {}),
+        },
+        caption,
+        9001,
+      )
+    }
+
+    it("of three photos is one message with three files and the caption", async () => {
+      const r = await chatRig({ tg: { albumQuietMs: 80, albumMaxMs: 2000 } })
+      await chatOn(r)
+      part(r, "a1", "g1", "compare these")
+      part(r, "a2", "g1")
+      part(r, "a3", "g1")
+      await r.tg.waitFor(() => r.prompts[0])
+      await sleep(300)
+      assert.equal(r.prompts.length, 1)
+      assert.equal(r.prompts[0].text, "compare these")
+      assert.equal(r.prompts[0].files!.length, 3)
+      assert.deepEqual(r.tg.downloads, ["a1", "a2", "a3"], "in Telegram order")
+      await r.done()
+    })
+
+    it("without a caption is announced by every file name", async () => {
+      const r = await chatRig({ tg: { albumQuietMs: 80, albumMaxMs: 2000 } })
+      await chatOn(r)
+      part(r, "b1", "g2")
+      part(r, "b2", "g2")
+      await r.tg.waitFor(() => r.prompts[0])
+      assert.match(
+        r.prompts[0].text,
+        /^Attached: photo-\d+\.jpg, photo-\d+\.jpg$/,
+      )
+      assert.equal(r.prompts[0].files!.length, 2)
+      await r.done()
+    })
+
+    it("whose parts arrive in separate polls is still one message", async () => {
+      const r = await chatRig({ tg: { albumQuietMs: 400, albumMaxMs: 2000 } })
+      await chatOn(r)
+      part(r, "c1", "g3", "late")
+      await sleep(150)
+      part(r, "c2", "g3")
+      await r.tg.waitFor(() => r.prompts[0])
+      await sleep(300)
+      assert.equal(r.prompts.length, 1)
+      assert.equal(r.prompts[0].files!.length, 2)
+      await r.done()
+    })
+
+    it("is cut off at the hard cap even while parts keep coming", async () => {
+      const r = await chatRig({ tg: { albumQuietMs: 10_000, albumMaxMs: 150 } })
+      await chatOn(r)
+      part(r, "d1", "g4")
+      await r.tg.waitFor(() => r.prompts[0])
+      assert.equal(r.prompts[0].files!.length, 1)
+      await r.done()
+    })
+
+    it("does not delay a single photo", async () => {
+      const r = await chatRig({
+        tg: { albumQuietMs: 60_000, albumMaxMs: 60_000 },
+      })
+      await chatOn(r)
+      part(r, "e1", undefined, "just one")
+      await r.tg.waitFor(() => r.prompts[0])
+      assert.equal(r.prompts[0].text, "just one")
+      assert.equal(r.prompts[0].files!.length, 1)
+      await r.done()
+    })
+  })
 })
 
 describe("chat from Telegram: the reaction follows the message", () => {

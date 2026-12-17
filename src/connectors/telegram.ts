@@ -160,6 +160,9 @@ export type TelegramOptions = {
   /** Delays before each new try of a failed delivery, and how long one update may take; tests shorten them. */
   retryMs?: number[]
   handleMs?: number
+  /** How long an album waits for its next part, and for all of them; tests shorten them. */
+  albumQuietMs?: number
+  albumMaxMs?: number
   /** Least time between two reaction calls; tests shorten it. */
   reactGapMs?: number
   /** How long a reply that could not be posted waits before it is tried once more. */
@@ -224,11 +227,15 @@ type Message = MediaMessage & {
   from?: { id: number }
   message_thread_id?: number
   reply_to_message?: { message_id: number }
+  /** Shared by the messages of one album: photos and files sent together. */
+  media_group_id?: string
 }
 
 type Update = {
   update_id: number
   message?: Message
+  /** Set once an album is complete, on its first part: every part, in Telegram order. */
+  album?: Update[]
   callback_query?: {
     id: string
     data?: string
@@ -292,6 +299,9 @@ const ANSWER_WINDOW_MS = 30_000
 /** The handler asks for the update to be tried again. */
 class RetryLater extends Error {}
 
+/** An album is handled once no part came for this long, and at the latest this long after its first part. */
+const ALBUM_QUIET_MS = 1_500
+const ALBUM_MAX_MS = 5_000
 /** One update must not hold its topic longer than this. */
 const HANDLE_MS = 90_000
 /** Delays before the tries after a failed delivery. */
@@ -419,6 +429,15 @@ export class TelegramConnector implements Connector {
   private restored: Promise<void> | undefined
   /** Per chat and topic: updates are handled in order, and one stuck topic does not hold up another. */
   private readonly lanes = new Map<string, Promise<void>>()
+  /** Albums still receiving parts, by chat and group. Every part is in the journal until the album is handled. */
+  private readonly albums = new Map<
+    string,
+    {
+      parts: Update[]
+      quiet?: ReturnType<typeof setTimeout>
+      cap: ReturnType<typeof setTimeout>
+    }
+  >()
   /** The trace of each update that is not finished. */
   private readonly recs = new Map<number, Rec>()
   /** Whether the paired chat is a forum; undefined until asked. */
@@ -1990,6 +2009,48 @@ export class TelegramConnector implements Connector {
 
   /** Runs the update after the ones before it in its topic; the poll loop never waits for it. */
   private dispatch(u: Update, attempt: number): void {
+    const group = u.message?.media_group_id
+    if (group && !u.album) return this.collect(u, group)
+    this.enqueue(u, attempt)
+  }
+
+  /** Holds the parts of an album, so that the session gets them as one message. */
+  private collect(u: Update, group: string): void {
+    const key = `${u.message!.chat.id}:${group}`
+    let a = this.albums.get(key)
+    if (!a) {
+      const cap = setTimeout(
+        () => this.release(key),
+        this.opts.albumMaxMs ?? ALBUM_MAX_MS,
+      )
+      cap.unref?.()
+      a = { parts: [], cap }
+      this.albums.set(key, a)
+    }
+    a.parts.push(u)
+    clearTimeout(a.quiet)
+    a.quiet = setTimeout(
+      () => this.release(key),
+      this.opts.albumQuietMs ?? ALBUM_QUIET_MS,
+    )
+    a.quiet.unref?.()
+  }
+
+  private release(key: string): void {
+    const a = this.albums.get(key)
+    if (!a) return
+    this.albums.delete(key)
+    clearTimeout(a.quiet)
+    clearTimeout(a.cap)
+    // Stopping: the parts stay in the journal and are collected again at the next start.
+    if (this.signal?.aborted) return
+    const parts = a.parts.sort(
+      (x, y) => x.message!.message_id - y.message!.message_id,
+    )
+    this.enqueue({ ...parts[0], album: parts }, 0)
+  }
+
+  private enqueue(u: Update, attempt: number): void {
     const ack = attempt === 0 ? this.earlyAck(u) : undefined
     const lane = this.laneOf(u)
     const next = (this.lanes.get(lane) ?? Promise.resolve())
@@ -2153,10 +2214,14 @@ export class TelegramConnector implements Connector {
       wait.unref?.()
       return
     }
-    await this.inbox.done(u.update_id)
-    this.recs.delete(u.update_id)
+    for (const p of u.album ?? [u]) {
+      await this.inbox.done(p.update_id)
+      const pr = this.recs.get(p.update_id)
+      this.recs.delete(p.update_id)
+      if (pr) pr.outcome = rec.outcome
+      if (pr) traces.finish(pr, { cls: classOf(rec.outcome), line: false })
+    }
     traces.setQueue(this.inbox.size)
-    traces.finish(rec, { cls: classOf(rec.outcome), line: false })
   }
 
   private async loadOffset(): Promise<number | undefined> {
@@ -2187,7 +2252,7 @@ export class TelegramConnector implements Connector {
     const m = u.message
     if (!m) return this.note("ignored", "not a message")
     const media = mediaOf(m)
-    if (media) return this.onMedia(u, m, media)
+    if (media) return this.onMedia(u, m)
     const text = m.text?.trim()
     if (!text) return this.note("ignored", "no text")
     if (await this.tryPair(m.chat, text, m.from?.id)) return this.note("paired")
@@ -2432,8 +2497,8 @@ export class TelegramConnector implements Connector {
     log("telegram_reaction_invalid", { emoji })
   }
 
-  /** A photo or document, with its caption as the prompt; voice and video are turned away. */
-  private async onMedia(u: Update, m: Message, ref: MediaRef): Promise<void> {
+  /** A photo or document, with its caption as the prompt; voice and video are turned away. An album is one prompt with all its files. */
+  private async onMedia(u: Update, m: Message): Promise<void> {
     if (String(m.chat.id) !== this.chatId) {
       this.rejected("message")
       return log("telegram_ignored", { kind: "media" })
@@ -2448,31 +2513,42 @@ export class TelegramConnector implements Connector {
     const notice = async (text: string): Promise<void> => {
       await this.deliver(m.message_thread_id, { ok: false, text })
     }
-    if (ref.kind === "unsupported")
-      return notice(
-        "Voice and video messages are not supported. Send text, a photo or a document.",
-      )
     const cfg = this.opts.media ?? DEFAULT_MEDIA
-    let file: InboundFile | undefined
-    let saved = ""
-    const inbox = !takenInline(ref, cfg) && this.opts.filesDir !== undefined
-    try {
-      const got = await this.fetchMedia(u, ref, cfg, inbox, sessionKey)
-      if ("note" in got) saved = got.note
-      else file = got
-    } catch (err) {
-      if (err instanceof MediaRejected) {
-        log("telegram_media", { outcome: "refused", mime: ref.mime })
-        return notice(err.message)
+    const files: InboundFile[] = []
+    const texts: string[] = []
+    const notes: string[] = []
+    for (const p of u.album ?? [u]) {
+      const ref = mediaOf(p.message!)
+      if (!ref) continue
+      if (ref.kind === "unsupported") {
+        await notice(
+          "Voice and video messages are not supported. Send text, a photo or a document.",
+        )
+        continue
       }
-      this.fail(err)
-      log("telegram_media", { outcome: "failed", mime: ref.mime })
-      return notice("Could not download that file from Telegram.")
+      const inbox = !takenInline(ref, cfg) && this.opts.filesDir !== undefined
+      try {
+        const got = await this.fetchMedia(p, ref, cfg, inbox, sessionKey)
+        if ("note" in got) notes.push(got.note)
+        else files.push(got)
+        log("telegram_media", {
+          outcome: "note" in got ? "saved" : "inline",
+          mime: "note" in got ? ref.mime : got.mime,
+        })
+      } catch (err) {
+        if (err instanceof MediaRejected) {
+          log("telegram_media", { outcome: "refused", mime: ref.mime })
+          await notice(err.message)
+          continue
+        }
+        this.fail(err)
+        log("telegram_media", { outcome: "failed", mime: ref.mime })
+        await notice("Could not download that file from Telegram.")
+        continue
+      }
+      texts.push((p.message!.caption ?? "").trim())
     }
-    log("telegram_media", {
-      outcome: file ? "inline" : "saved",
-      mime: file?.mime ?? ref.mime,
-    })
+    if (!files.length && !notes.length) return
     void this.react(m.message_id, "received")
     const out = await this.onInbound?.({
       kind: "prompt",
@@ -2480,8 +2556,8 @@ export class TelegramConnector implements Connector {
       time: m.date,
       from: { connector: this.id, chat: String(m.chat.id) },
       sessionKey,
-      text: [(m.caption ?? "").trim(), saved].filter(Boolean).join("\n\n"),
-      files: file ? [file] : undefined,
+      text: [...texts, ...notes].filter(Boolean).join("\n\n"),
+      files: files.length ? files : undefined,
     })
     await this.settle(m, out, sessionKey)
   }

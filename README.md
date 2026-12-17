@@ -426,7 +426,9 @@ How it behaves:
 
 - **Photos and documents.** Send a photo or a file in the topic; the caption is the prompt (no
   caption: `Attached: <name>`). The bot downloads it and sends it to the session as an inline
-  file, and the same reaction acknowledges it. Photos use the largest size Telegram has. Accepted
+  file, and the same reaction acknowledges it. Photos use the largest size Telegram has. An album
+  (several files sent in one Telegram message) reaches the session as one message with every file
+  and the caption, once no new part has come for 1.5 s (at most 5 s after the first). Accepted
   by default: JPEG, PNG, GIF, WebP, PDF, and plain text, Markdown, CSV and JSON, up to 10 MB
   (`media.maxBytes`, at most 20 MB, which is all the Bot API serves; `media.mimes` lists types,
   and `image/*` takes a family). The type is checked against the first bytes, so a renamed file
