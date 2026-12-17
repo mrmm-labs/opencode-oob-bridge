@@ -2194,7 +2194,6 @@ export class Bridge {
       let open = 0
       let withdrawn = 0
       let unverified = 0
-      const touched = new Set<string>()
       const listed = new Map<string, Set<string> | undefined>()
       const list = async (kind: Pending["kind"], sessionID: string) => {
         const k = kind + ":" + sessionID
@@ -2235,15 +2234,11 @@ export class Bridge {
           const now = this.store.get(p.id)
           if (now?.state !== "pending") continue
           await this.settleStale(now, s === "gone" ? "withdrawn" : s)
-          touched.add(now.rootSessionID)
           if (s === "gone") withdrawn++
           closed++
         }
         if (checked > 0)
           log("reconcile", { checked, open, closed, withdrawn, unverified })
-        for (const r of touched)
-          if (!this.openPromptList(r).some((p) => p.kind === "question"))
-            await this.releaseHeld(r)
       } catch (err) {
         log("reconcile_error", { message: (err as Error).message })
       }
@@ -3439,6 +3434,12 @@ export class Bridge {
         session: { id: p.rootSessionID, name: p.title },
       },
     )
+    // However the question closed (phone, TUI, reconciled), what waited behind it goes now.
+    if (
+      p.kind === "question" &&
+      !this.openPromptList(p.rootSessionID).some((x) => x.kind === "question")
+    )
+      await this.releaseHeld(p.rootSessionID)
   }
 
   private fmt(kind: Kind, vars: Vars, facts?: SessionFacts) {
@@ -4024,12 +4025,6 @@ export class Bridge {
       if (gone) {
         // OpenCode no longer has it, and nothing says it was answered.
         await this.settleStale(this.store.get(p.id)!, "withdrawn")
-        if (
-          !this.openPromptList(p.rootSessionID).some(
-            (x) => x.kind === "question",
-          )
-        )
-          await this.releaseHeld(p.rootSessionID)
         return {
           outcome: "failed",
           out: no(`#${p.id}: the session no longer asks this.`),
