@@ -218,6 +218,28 @@ describe("a message for a session that waits on a question", () => {
     await r.done()
   })
 
+  it("is sent once the question is answered on the phone", async () => {
+    const r = await rig()
+    await r.gate()
+    const q = r.sends().find((b) => /Go\?/.test(b.text) && b.reply_markup)
+    r.tap(q, /Yes$/)
+    await r.tg.waitFor(() => r.prompts[0])
+    assert.deepEqual(r.prompts, [{ text: "run the tests", delivery: "queue" }])
+    await r.done()
+  })
+
+  it("is sent once the question is answered in the TUI", async () => {
+    const r = await rig()
+    await r.gate()
+    await r.bridge.onEvent({
+      type: "form.replied",
+      data: { id: "frm_1", sessionID: "root", answer: { q0: ["Yes"] } },
+    } as unknown as BridgeEvent)
+    await r.tg.waitFor(() => r.prompts[0])
+    assert.deepEqual(r.prompts, [{ text: "run the tests", delivery: "queue" }])
+    await r.done()
+  })
+
   it("a message that starts with ! still steers at once", async () => {
     const r = await rig()
     r.tg.message(CHAT, "!stop that", undefined, 9001)
