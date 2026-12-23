@@ -1054,6 +1054,41 @@ Limits:
   send messages as that chat (or take over that Telegram account) can answer questions.
 - Approvals for local tools (above) are a second factor on your phone, not a replacement for the tool's own rules. Level 1 is one tap: use level 2 for anything that writes, and level 3 for production.
 
+## Message core transport
+
+By default (`"transport": "direct"`) the bridge runs its own channels. With `"transport": "sb"` it
+runs none: it reports what a session asks and answers to an external message core, which owns the
+channels, and it runs what the core sends back.
+
+```jsonc
+{
+  "transport": "sb",
+  "sb": {
+    // The core's bridge module (an absolute path to its TypeScript or JavaScript entry) and the
+    // directory of the core's sockets.
+    "module": "/opt/core/integrations/opencode/src/bridge/index.ts",
+    "socketDir": "/run/user/1000/core",
+  },
+}
+```
+
+- Absent means `direct`. Any other value, a missing `sb` key or a relative path stops the start:
+  there is no fallback to the other transport. `channels` may be empty.
+- No connector, topic, chat or approval service starts, so no second poller competes with the
+  core's. The relay link, the dead-man switch and the core API are unchanged.
+- Carried: a question or a permission a session asks, and its answer, whether given from a chat or
+  in the TUI. A chat can send a message, `/steer`, `/qa`, `/update`, `/stop`, `/resume`,
+  `/compact`, `/rename`, `/agent`, `/model` and `/undo`. A permission answer follows
+  `permissions.remote`: `off` refuses it, `once` takes allow once and deny, `all` takes all three.
+- `/oob status` and the sidebar show the transport's lines: the bridge's queue and the core's
+  router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
+  as unknown, never as up.
+- Not carried yet: turn text and cards, session state, files from a chat. A session starts reading
+  commands at its first event after the bridge starts.
+- Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart
+  OpenCode. Allow up to 5 seconds for the old poller to let go. Rollback: remove `transport` and
+  restart.
+
 ## Limitations
 
 - OpenCode 2 only. The bridge runs in the server, so a server without a TUI (`opencode serve`)

@@ -21,6 +21,7 @@ export type RowId =
   | "waiting"
   | "away"
   | "stuck"
+  | "transport"
   | "bridge"
 export type Tone = "normal" | "muted" | "ok" | "warn"
 export type Part = { text: string; tone: Tone }
@@ -85,6 +86,8 @@ export type BridgeState = {
   /** Where two versions differ (installed, server, TUI). */
   versionWarnings?: string[]
   stuck: Array<{ id: string; title?: string; pending: number; since: number }>
+  /** The message-core transport's lines, when it is the transport. */
+  sb?: string[]
 }
 
 export type Outcome = { ok: boolean; text: string }
@@ -147,6 +150,7 @@ function bridgeState(
     away: i.afk?.away,
     windows: i.afk?.tuis,
     stuck: i.stuck,
+    sb: i.sb,
   }
 }
 
@@ -244,6 +248,13 @@ export function sidebarRows(s: SidebarState): Row[] {
       label: "Stuck",
       value: `${s.bridge.stuck.length} suspended`,
       tone: "warn",
+    })
+  if (s.bridge.sb?.length)
+    rows.push({
+      id: "transport",
+      label: "Transport",
+      value: s.bridge.sb.join(" · "),
+      tone: "muted",
     })
   rows.push({
     id: "bridge",

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, it } from "node:test"
 
 import { type BridgeEvent, type Host } from "./bridge.ts"
+import { Actions } from "./core/actions.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeServer, noService } from "./fake-server.test-util.ts"
 import { instanceLines } from "./menu.ts"
@@ -14,26 +15,43 @@ import { mapEvent, sbHost, startSb, type Open, type SbModule } from "./sb.ts"
 import type { Snapshot } from "./rpc.ts"
 
 const SB = { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" }
+const CH = { server: "https://ntfy.example/", topics: { out: "o", in: "i" } }
 const err = (c: unknown) => (c as { error: string }).error
 
 describe("transport setting", () => {
   it("is direct when absent", () => {
-    const c = parseConfig({}) as Config
+    const c = parseConfig(CH) as Config
     assert.equal(c.transport, "direct")
     assert.equal(c.sb, undefined)
   })
 
   it("takes sb with an absolute module path and socket directory", () => {
-    const c = parseConfig({ transport: "sb", sb: SB }) as Config
+    const c = parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
     assert.equal(c.transport, "sb")
     assert.deepEqual(c.sb, SB)
   })
 
   it("refuses sb without them, and any other name, instead of falling back", () => {
-    assert.match(err(parseConfig({ transport: "sb" })), /sb\.module/)
-    assert.match(err(parseConfig({ transport: "sb", sb: { module: "m.ts", socketDir: "/s" } })), /sb\.module/)
-    assert.match(err(parseConfig({ transport: "sb", sb: { module: "/m.ts", socketDir: "s" } })), /sb\.socketDir/)
-    assert.match(err(parseConfig({ transport: "nats" })), /transport/)
+    assert.match(err(parseConfig({ ...CH, transport: "sb" })), /sb\.module/)
+    assert.match(
+      err(
+        parseConfig({
+          transport: "sb",
+          sb: { module: "m.ts", socketDir: "/s" },
+        }),
+      ),
+      /sb\.module/,
+    )
+    assert.match(
+      err(
+        parseConfig({
+          transport: "sb",
+          sb: { module: "/m.ts", socketDir: "s" },
+        }),
+      ),
+      /sb\.socketDir/,
+    )
+    assert.match(err(parseConfig({ ...CH, transport: "nats" })), /transport/)
   })
 })
 
@@ -44,12 +62,14 @@ const form = (id = "f1"): BridgeEvent => ({
       id,
       sessionID: "root",
       metadata: { kind: "question" },
-      fields: [{ key: "q", type: "string", title: "Pick", options: ["red", "blue"] }],
+      fields: [
+        { key: "q", type: "string", title: "Pick", options: ["red", "blue"] },
+      ],
     },
   },
 })
 
-describe("events to Switchboard", () => {
+describe("events to the core", () => {
   it("maps a question to question.asked under the form id", () => {
     const m = mapEvent(form(), "off")!
     assert.equal(m.type, "local.opencode.question.asked")
@@ -69,16 +89,35 @@ describe("events to Switchboard", () => {
       type: "permission.asked",
       data: { id: "p1", sessionID: "root", action: "bash", resources: ["ls"] },
     }
-    assert.deepEqual(mapEvent(e, "off")!.data, { session: "root", id: "p1", action: "bash", resources: ["ls"] })
-    assert.deepEqual((mapEvent(e, "once")!.data as { choices: string[] }).choices, ["once", "reject"])
-    assert.deepEqual((mapEvent(e, "all")!.data as { choices: string[] }).choices, ["once", "always", "reject"])
+    assert.deepEqual(mapEvent(e, "off")!.data, {
+      session: "root",
+      id: "p1",
+      action: "bash",
+      resources: ["ls"],
+    })
+    assert.deepEqual(
+      (mapEvent(e, "once")!.data as { choices: string[] }).choices,
+      ["once", "reject"],
+    )
+    assert.deepEqual(
+      (mapEvent(e, "all")!.data as { choices: string[] }).choices,
+      ["once", "always", "reject"],
+    )
   })
 
   it("ignores a form that is not a question and events it does not map", () => {
     const f = form()
-    ;(f.data as { form: { metadata: unknown } }).form.metadata = { kind: "other" }
+    ;(f.data as { form: { metadata: unknown } }).form.metadata = {
+      kind: "other",
+    }
     assert.equal(mapEvent(f, "off"), undefined)
-    assert.equal(mapEvent({ type: "session.renamed", data: { sessionID: "root", title: "x" } }, "off"), undefined)
+    assert.equal(
+      mapEvent(
+        { type: "session.renamed", data: { sessionID: "root", title: "x" } },
+        "off",
+      ),
+      undefined,
+    )
   })
 })
 
@@ -98,43 +137,102 @@ function fakeHost() {
     switchModel: rec("switchModel"),
     resume: rec("resume"),
     undo: rec("undo", true),
+    session: async () => ({}),
+    busy: () => false,
+    agents: async () => [{ id: "build", label: "Build" }],
+    models: async () => [{ ref: "prov/m", name: "M", variants: ["high"] }],
   } as unknown as Host
-  return { host, calls }
+  const actions = new Actions({
+    cfg: parseConfig(CH) as Config,
+    host,
+    now: Date.now,
+    denial: () => undefined,
+    setChat: async () => ({ ok: false, text: "" }),
+    setWatch: async () => ({ ok: false, text: "" }),
+    resume: async () => ({ ok: false, text: "" }),
+    answer: async () => ({ ok: false, text: "" }),
+  })
+  return { host, actions, calls }
 }
 
 const by = "operator:telegram:1"
 
-describe("the host Switchboard commands run against", () => {
+describe("the host the core commands run against", () => {
   it("sends a message as a prompt and refuses files", async () => {
-    const { host, calls } = fakeHost()
-    const h = sbHost(host, "off", new Map())
-    await h.message({ session: "root", text: "hi", by, files: [], mode: "steer" })
-    assert.deepEqual(calls, [["prompt", "root", "hi", "steer"]])
-    await assert.rejects(h.message({ session: "root", text: "hi", by, files: [{ ref: "r", name: "n" }], mode: "queue" }))
+    const { actions, calls } = fakeHost()
+    const h = sbHost(actions, "off", new Map())
+    await h.message({
+      session: "root",
+      text: "hi",
+      by,
+      files: [],
+      mode: "steer",
+    })
+    assert.deepEqual(calls, [["prompt", "root", "hi", "steer", undefined]])
+    await assert.rejects(
+      h.message({
+        session: "root",
+        text: "hi",
+        by,
+        files: [{ ref: "r", name: "n" }],
+        mode: "queue",
+      }),
+    )
   })
 
   it("answers a question by the option text and says gone for an id it does not hold", async () => {
-    const { host, calls } = fakeHost()
+    const { actions, calls } = fakeHost()
     const open = new Map<string, Open>([["f1", mapEvent(form(), "off")!.open!]])
-    const h = sbHost(host, "off", open)
-    assert.equal(await h.answer({ session: "root", id: "f1", choice: "blue", by }), "ok")
+    const h = sbHost(actions, "off", open)
+    assert.equal(
+      await h.answer({ session: "root", id: "f1", choice: "blue", by }),
+      "ok",
+    )
     assert.deepEqual(calls, [["replyForm", "root", "f1", { q: "blue" }]])
-    assert.equal(await h.answer({ session: "root", id: "nope", choice: "blue", by }), "gone")
+    assert.equal(
+      await h.answer({ session: "root", id: "nope", choice: "blue", by }),
+      "gone",
+    )
   })
 
   it("answers a permission only as far as permissions.remote allows", async () => {
-    const { host, calls } = fakeHost()
-    const open = new Map<string, Open>([["p1", { kind: "permission", session: "root" }]])
-    await assert.rejects(sbHost(host, "off", open).answer({ session: "root", id: "p1", choice: "once", by }))
-    await assert.rejects(sbHost(host, "once", open).answer({ session: "root", id: "p1", choice: "always", by }))
-    assert.equal(await sbHost(host, "once", open).answer({ session: "root", id: "p1", choice: "once", by }), "ok")
+    const { actions, calls } = fakeHost()
+    const open = new Map<string, Open>([
+      ["p1", { kind: "permission", session: "root" }],
+    ])
+    await assert.rejects(
+      sbHost(actions, "off", open).answer({
+        session: "root",
+        id: "p1",
+        choice: "once",
+        by,
+      }),
+    )
+    await assert.rejects(
+      sbHost(actions, "once", open).answer({
+        session: "root",
+        id: "p1",
+        choice: "always",
+        by,
+      }),
+    )
+    assert.equal(
+      await sbHost(actions, "once", open).answer({
+        session: "root",
+        id: "p1",
+        choice: "once",
+        by,
+      }),
+      "ok",
+    )
     assert.deepEqual(calls, [["replyPermission", "root", "p1", "once"]])
   })
 
   it("maps the host commands", async () => {
-    const { host, calls } = fakeHost()
-    const h = sbHost(host, "off", new Map())
-    const run = (name: string, args: string[] = []) => h.command({ session: "root", name, args, by })
+    const { actions, calls } = fakeHost()
+    const h = sbHost(actions, "off", new Map())
+    const run = (name: string, args: string[] = []) =>
+      h.command({ session: "root", name, args, by })
     await run("stop")
     await run("compact")
     await run("rename", ["a", "b"])
@@ -164,14 +262,24 @@ type Fake = {
 }
 
 function fakeModule(): { mod: SbModule; f: Fake } {
-  const f: Fake = { published: [], answered: [], readers: [], cores: [], stopped: 0 }
+  const f: Fake = {
+    published: [],
+    answered: [],
+    readers: [],
+    cores: [],
+    stopped: 0,
+  }
   const mod = {
     socketCore: (e: unknown) => (f.cores.push(e), { e }),
-    startBridgeClient: (s: { transport?: unknown }, d: { core: () => unknown }) => {
+    startBridgeClient: (
+      s: { transport?: unknown },
+      d: { core: () => unknown },
+    ) => {
       if (s.transport !== "sb") return undefined
       d.core()
       return {
-        publish: async (t: string, data: unknown) => void f.published.push([t, data]),
+        publish: async (t: string, data: unknown) =>
+          void f.published.push([t, data]),
         answered: async (...a: unknown[]) => void f.answered.push(a),
         view: async () => ["bridge: ok", "away: no"],
         stop: async () => void f.stopped++,
@@ -187,15 +295,15 @@ function fakeModule(): { mod: SbModule; f: Fake } {
   return { mod, f }
 }
 
-const cfgOf = () => parseConfig({ transport: "sb", sb: SB }) as Config
+const cfgOf = () => parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
 const noop = () => {}
 
 describe("startSb", () => {
   it("builds nothing and loads nothing for direct", async () => {
     let loaded = 0
     const sb = await startSb({
-      cfg: parseConfig({}) as Config,
-      host: fakeHost().host,
+      cfg: parseConfig(CH) as Config,
+      actions: fakeHost().actions,
       log: noop,
       load: async () => (loaded++, fakeModule().mod),
     })
@@ -205,40 +313,77 @@ describe("startSb", () => {
 
   it("publishes a question and gives the session one reader on the core under the bridge name", async () => {
     const { mod, f } = fakeModule()
-    const sb = (await startSb({ cfg: cfgOf(), host: fakeHost().host, log: noop, load: async () => mod }))!
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: noop,
+      load: async () => mod,
+    }))!
     await sb.onEvent(form(), "root")
     await sb.onEvent(form("f2"), "root")
     assert.equal(f.published.length, 2)
     assert.equal(f.published[0][0], "local.opencode.question.asked")
     assert.equal(f.readers.length, 1)
     assert.equal(f.readers[0].session, "root")
-    assert.deepEqual(f.cores.at(-1), { dir: "/run/sb", label: "root", client: "oob-bridge" })
+    assert.deepEqual(f.cores.at(-1), {
+      dir: "/run/sb",
+      label: "root",
+      client: "oob-bridge",
+    })
     await sb.stop()
     assert.ok(f.stopped >= 2)
   })
 
   it("reports an answer through client.answered: from a chat via onAnswered, from the TUI via the event", async () => {
     const { mod, f } = fakeModule()
-    const sb = (await startSb({ cfg: cfgOf(), host: fakeHost().host, log: noop, load: async () => mod }))!
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: noop,
+      load: async () => mod,
+    }))!
     await sb.onEvent(form("f1"), "root")
     await f.readers[0].onAnswered({ session: "root", id: "f1", by })
     assert.deepEqual(f.answered, [["root", "f1", by]])
 
     await sb.onEvent(form("f3"), "root")
-    await sb.onEvent({ type: "form.replied", data: { id: "f3", sessionID: "root" } }, "root")
+    await sb.onEvent(
+      { type: "form.replied", data: { id: "f3", sessionID: "root" } },
+      "root",
+    )
     assert.deepEqual(f.answered.at(-1), ["root", "f3", undefined])
     const n = f.answered.length
-    await sb.onEvent({ type: "form.replied", data: { id: "f3", sessionID: "root" } }, "root")
+    await sb.onEvent(
+      { type: "form.replied", data: { id: "f3", sessionID: "root" } },
+      "root",
+    )
     assert.equal(f.answered.length, n)
 
-    await sb.onEvent({ type: "permission.asked", data: { id: "p1", sessionID: "root", action: "bash" } }, "root")
-    await sb.onEvent({ type: "permission.replied", data: { requestID: "p1", sessionID: "root", reply: "once" } }, "root")
+    await sb.onEvent(
+      {
+        type: "permission.asked",
+        data: { id: "p1", sessionID: "root", action: "bash" },
+      },
+      "root",
+    )
+    await sb.onEvent(
+      {
+        type: "permission.replied",
+        data: { requestID: "p1", sessionID: "root", reply: "once" },
+      },
+      "root",
+    )
     assert.deepEqual(f.answered.at(-1), ["root", "p1", undefined])
   })
 
   it("keeps the client.view lines for /oob status and the sidebar", async () => {
     const { mod } = fakeModule()
-    const sb = (await startSb({ cfg: cfgOf(), host: fakeHost().host, log: noop, load: async () => mod }))!
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: noop,
+      load: async () => mod,
+    }))!
     assert.deepEqual(sb.lines(), ["bridge: ok", "away: no"])
   })
 
@@ -246,7 +391,7 @@ describe("startSb", () => {
     await assert.rejects(
       startSb({
         cfg: cfgOf(),
-        host: fakeHost().host,
+        actions: fakeHost().actions,
         log: noop,
         load: async () => {
           throw new Error("no module")
@@ -268,19 +413,25 @@ describe("the views", () => {
     bridge: { online: true, pid: 1, stuck: [], sb },
   } as unknown as SidebarState
 
-  it("shows the Switchboard lines in the sidebar", () => {
-    const row = sidebarRows(state).find((r) => r.id === "switchboard")
+  it("shows the transport lines in the sidebar", () => {
+    const row = sidebarRows(state).find((r) => r.id === "transport")
     assert.equal(row?.value, "bridge: ok · away: no · telegram: on")
   })
 
   it("shows them in /oob status", () => {
     const lines = instanceLines({
       pilot: {
-        instance: () => ({ online: true, owner: { pid: 1, startedAt: Date.now(), version: "x" }, sessions: [], stuck: [], sb }),
+        instance: () => ({
+          online: true,
+          owner: { pid: 1, startedAt: Date.now(), version: "x" },
+          sessions: [],
+          stuck: [],
+          sb,
+        }),
       },
     } as never)
-    assert.ok(lines.includes("Switchboard: bridge: ok"), lines.join("\n"))
-    assert.ok(lines.includes("Switchboard: telegram: on"))
+    assert.ok(lines.includes("Transport: bridge: ok"), lines.join("\n"))
+    assert.ok(lines.includes("Transport: telegram: on"))
   })
 })
 
@@ -305,7 +456,9 @@ export class BridgeReader { constructor(c) { g.readers.push(c) } stop = async ()
     await writeFile(
       cfg,
       JSON.stringify({
-        channels: { ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } } },
+        channels: {
+          ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+        },
         transport: "sb",
         sb: { module: mod, socketDir: dir },
       }),
@@ -325,14 +478,22 @@ export class BridgeReader { constructor(c) { g.readers.push(c) } stop = async ()
       })
     }
     const snap = (
-      (await server.call({ method: "status", input: { tui: "t", inputAt: Date.now() } })) as { output: Snapshot }
+      (await server.call({
+        method: "status",
+        input: { tui: "t", inputAt: Date.now() },
+      })) as { output: Snapshot }
     ).output
     assert.deepEqual(snap.channels, [])
     assert.deepEqual(snap.sb, ["bridge: ok"])
 
     server.emit("form.created", form().data)
-    const g = (globalThis as { __sbFake?: { published: unknown[][]; readers: unknown[] } }).__sbFake!
-    for (let i = 0; i < 500 && g.published.length === 0; i++) await new Promise((r) => setImmediate(r))
+    const g = (
+      globalThis as {
+        __sbFake?: { published: unknown[][]; readers: unknown[] }
+      }
+    ).__sbFake!
+    for (let i = 0; i < 500 && g.published.length === 0; i++)
+      await new Promise((r) => setImmediate(r))
     assert.equal(g.published[0]?.[0], "local.opencode.question.asked")
     assert.equal(g.readers.length, 1)
   })

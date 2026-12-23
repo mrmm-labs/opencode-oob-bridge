@@ -161,6 +161,8 @@ export class Control {
   core: CoreHandle | undefined
   /** The relay link, when `link.url` is set and the server has started it. */
   link: { status(): LinkStatus } | undefined
+  /** The message-core transport's lines; set under `transport: "sb"`. A read asks for a fresh view, the answer is the last one. */
+  sb: { lines(): string[]; refresh(): Promise<void> } | undefined
   /** The approvals service, once the server has started it. */
   approvals: ApprovalService | undefined
 
@@ -559,6 +561,7 @@ export class Control {
   snapshot(roots: string[] = []): Snapshot {
     const { bridge, router, cfg, host } = this.o
     this.trackAway()
+    void this.sb?.refresh()
     const st = bridge.status()
     const known = bridge.known().slice(0, MAX_SESSIONS)
     const rows = [
@@ -632,6 +635,7 @@ export class Control {
         reason: this.core.status().reason,
       },
       link: this.link?.status(),
+      sb: this.sb?.lines(),
       trace: traces.statLines(),
       sessions,
       stuck: this.stuck(),

@@ -24,6 +24,7 @@ import { dataDir, loadConfig, type Config } from "./config.ts"
 import { DigestLog } from "./digest.ts"
 import { Control, sqliteProbe } from "./control.ts"
 import { Core } from "./core/index.ts"
+import { startSb } from "./sb.ts"
 import { Deadman, selfCheck, urlProblem } from "./deadman.ts"
 import type { LinkClient } from "./link/client.ts"
 import { edgeAuth, startLink } from "./link/start.ts"
@@ -490,26 +491,27 @@ async function boot(
   const nightStore = new OvernightStore(join(dir, "overnight.json"))
   await nightStore.load()
   let deadmanRef: Deadman | undefined
-  const connectors: Connector[] = Object.entries(cfg.channels).map(
-    ([name, c]) => {
-      const connector = connectorTypes[c.type].create(
-        {
-          name,
-          dir,
-          tel,
-          settings: {
-            get: () => settings.channel(name),
-            set: (patch) => settings.set(name, patch),
-          },
+  // Under `sb` no channel runs here: the core's channel plugins own them, and a second poller would fight theirs.
+  const connectors: Connector[] = (
+    cfg.transport === "sb" ? [] : Object.entries(cfg.channels)
+  ).map(([name, c]) => {
+    const connector = connectorTypes[c.type].create(
+      {
+        name,
+        dir,
+        tel,
+        settings: {
+          get: () => settings.channel(name),
+          set: (patch) => settings.set(name, patch),
         },
-        c.options,
-      )
-      connector.enabled = settings.channel(name).enabled ?? c.enabled
-      return cfg.scrub
-        ? withScrub(connector, scrubClient(cfg.scrub), log)
-        : connector
-    },
-  )
+      },
+      c.options,
+    )
+    connector.enabled = settings.channel(name).enabled ?? c.enabled
+    return cfg.scrub
+      ? withScrub(connector, scrubClient(cfg.scrub), log)
+      : connector
+  })
   const store = new PendingStore(join(dir, "pending.jsonl"))
   await store.load()
   const router = new Router(cfg)
@@ -620,6 +622,8 @@ async function boot(
     },
   })
   control.core = core
+  const sb = await startSb({ cfg, actions: bridge.actions, log })
+  control.sb = sb
   await core.start()
   const link = startLink({ cfg, core, edge })
   control.link = link
@@ -634,7 +638,7 @@ async function boot(
   core.approvals = approvals
   bridge.setPermissionGate((o) => approvals.gate(o))
   control.approvals = approvals
-  await approvals.start()
+  if (cfg.transport !== "sb") await approvals.start()
   const deadman = await startDeadman({
     cfg,
     dir,
@@ -656,8 +660,17 @@ async function boot(
     await sessions.ensure(id)
     sessions.apply(ev)
     core.event(ev.type, id ? sessions.root(id) : undefined)
-    if ((EVENTS as string[]).includes(ev.type))
+    if ((EVENTS as string[]).includes(ev.type)) {
       void bridge.onEvent(ev as unknown as BridgeEvent)
+      void sb
+        ?.onEvent(
+          ev as unknown as BridgeEvent,
+          id ? sessions.root(id) : undefined,
+        )
+        .catch((err) =>
+          log("sb_event_error", { type: ev.type, message: err.message }),
+        )
+    }
   }
   // The stream is read at once and never waits for the host: events of one session run in order,
   // and a session the host does not answer for holds up no other.
@@ -738,6 +751,7 @@ async function boot(
       await deadman?.stop()
       await link?.stop()
       ac.abort()
+      await sb?.stop()
       await approvals.stop()
       await core.stop()
       control.stop()

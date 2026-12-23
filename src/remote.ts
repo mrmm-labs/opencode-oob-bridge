@@ -341,6 +341,7 @@ export class Remote implements Pilot {
       night: s.night,
       core: s.core,
       link: s.link,
+      sb: s.sb,
       eventsSeen: s.events.seen,
       lastEventAt: s.events.lastAt,
       sessions: s.sessions.map((x) => ({
