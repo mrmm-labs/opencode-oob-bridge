@@ -408,6 +408,50 @@ describe("the server half", () => {
     await t.n.close()
   })
 
+  it("owner: service: a process that is not the service never takes the lock, the service does", async () => {
+    const t = await setup()
+    const logFile = join(t.dir, "test.log")
+    await writeFile(
+      join(t.dir, "c.jsonc"),
+      JSON.stringify({
+        owner: "service",
+        channels: { ntfy: { server: t.n.url, topics: { out: "o", in: "i" } } },
+      }),
+    )
+    const env = {
+      ...t.env,
+      OPENCODE_OOB_BRIDGE_CONFIG: join(t.dir, "c.jsonc"),
+      OPENCODE_OOB_BRIDGE_LOG: logFile,
+    }
+    const load = async (isService: boolean) => {
+      const server = fakeServer()
+      const stop = await withEnv(env, () =>
+        startServer(server.ctx, {
+          service: noService,
+          isService: () => isService,
+        }),
+      )
+      return { server, stop }
+    }
+    // The ACP child came up first; it must not take the bridge.
+    const acp = await load(false)
+    await assert.rejects(status(acp.server), /OpenCode service/)
+    await assert.rejects(readFile(join(t.dir, "owner.lock"), "utf8"), /ENOENT/)
+    assert.equal(t.n.subscribes.length, 0, "no poller in the child")
+    await acp.stop!()
+    // The service comes up after it and owns the bridge.
+    const svc = await load(true)
+    await t.n.waitFor(() => t.n.subscribes.length > 0)
+    assert.equal((await status(svc.server)).owner.pid, process.pid)
+    const lines = (await readFile(logFile, "utf8")).split("\n")
+    assert.equal(
+      lines.filter((l) => l.includes("server_not_service")).length,
+      1,
+    )
+    await svc.stop!()
+    await t.n.close()
+  })
+
   it("restarts the bridge without the server: the RPC keeps answering", async () => {
     const t = await setup()
     const { server, stop } = await t.load()

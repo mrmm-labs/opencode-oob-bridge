@@ -1054,6 +1054,10 @@ Limits:
   send messages as that chat (or take over that Telegram account) can answer questions.
 - Approvals for local tools (above) are a second factor on your phone, not a replacement for the tool's own rules. Level 1 is one tap: use level 2 for anything that writes, and level 3 for production.
 
+## Owner process
+
+By default the first OpenCode process to take `owner.lock` hosts the bridge, including a short-lived child (an ACP or stdio server) that starts before the service. With `"owner": "service"` only the `opencode serve --service` process hosts it; any other process answers the RPC with an error and never takes the lock. Restart the service after changing it.
+
 ## Message core transport
 
 By default (`"transport": "direct"`) the bridge runs its own channels. With `"transport": "sb"` it

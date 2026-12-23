@@ -738,6 +738,7 @@ async function boot(
     version: RUNNING,
     otel: tel.enabled(),
     channels: connectors.map((c) => c.id),
+    transport: cfg.transport,
     rules: cfg.rules.length,
     probe: probe !== undefined,
     instances,
@@ -817,10 +818,17 @@ class Hub {
 
   private readonly standbyMs: number
   private readonly service: ServiceClient | undefined
+  private readonly isService: () => boolean
+  private notService = false
 
-  constructor(standbyMs = STANDBY_MS, service?: ServiceClient) {
+  constructor(
+    standbyMs = STANDBY_MS,
+    service?: ServiceClient,
+    isService: () => boolean = runsAsService,
+  ) {
     this.standbyMs = standbyMs
     this.service = service
+    this.isService = isService
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -860,11 +868,13 @@ class Hub {
   control(): Control {
     if (this.running) return this.running.control
     throw new Error(
-      this.foreign && this.foreign > 0
-        ? "The bridge runs in another OpenCode process (pid " +
+      this.notService
+        ? "The bridge runs in the OpenCode service, not in this process"
+        : this.foreign && this.foreign > 0
+          ? "The bridge runs in another OpenCode process (pid " +
             this.foreign +
             ")"
-        : "The bridge is starting",
+          : "The bridge is starting",
     )
   }
 
@@ -935,6 +945,11 @@ class Hub {
   private async elect(): Promise<void> {
     const owner = [...this.members][0]
     if (this.running || !owner || !this.cfg) return
+    if (this.cfg.owner === "service" && !this.isService()) {
+      if (!this.notService) log("server_not_service", { pid: process.pid })
+      this.notService = true
+      return
+    }
     if (!this.lock) {
       const l = await acquire(join(this.dir, "owner.lock"))
       if (!l.held) {
@@ -1000,10 +1015,18 @@ class Hub {
 
 const HUB = Symbol.for("oob-bridge.hub.1")
 
+/** Whether this process is `opencode serve --service`. */
+const runsAsService = (): boolean =>
+  process.argv.includes("serve") && process.argv.includes("--service")
+
 /** Joins this instance to the bridge of the process, starting it if no instance has. */
 export async function startServer(
   ctx: Context,
-  o: { standbyMs?: number; service?: ServiceClient } = {},
+  o: {
+    standbyMs?: number
+    service?: ServiceClient
+    isService?: () => boolean
+  } = {},
 ): Promise<(() => Promise<void>) | undefined> {
   const cfg = await loadConfig()
   if (!cfg) return undefined
@@ -1013,7 +1036,7 @@ export async function startServer(
   }
   // On globalThis so a second copy of this module still finds the same hub.
   const g = globalThis as unknown as { [HUB]?: Hub }
-  const hub = (g[HUB] ??= new Hub(o.standbyMs, o.service))
+  const hub = (g[HUB] ??= new Hub(o.standbyMs, o.service, o.isService))
   const leave = await hub.join(ctx, cfg)
   return async () => {
     await leave()
