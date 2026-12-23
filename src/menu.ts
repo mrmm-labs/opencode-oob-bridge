@@ -789,7 +789,7 @@ const ago = (ms: number) => {
       : `${Math.round(m / 60)} h ago`
 }
 
-function instanceLines(app: App): string[] {
+export function instanceLines(app: App): string[] {
   const i = app.pilot.instance()
   if (!i?.online)
     return [
@@ -799,6 +799,7 @@ function instanceLines(app: App): string[] {
   const lines = [
     `Bridge: running in the server, pid ${o?.pid}, v${o?.version}, up ${o ? ago(Date.now() - o.startedAt).replace(" ago", "") : "?"}`,
   ]
+  for (const l of i.sb ?? []) lines.push(`Transport: ${l}`)
   if (i.core && i.core.state !== "off")
     lines.push(
       i.core.state === "listening"

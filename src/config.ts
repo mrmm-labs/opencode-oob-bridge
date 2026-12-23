@@ -92,6 +92,10 @@ export type Config = {
   defaultChannel: string
   /** When the person counts as away: see `AwayRules`. Every key has a default. */
   away: Required<AwayRules>
+  /** `direct`: the bridge runs its own channels. `sb`: it reports to an external message core and runs no channel (README, "Message core transport"). */
+  transport: "direct" | "sb"
+  /** Where the message-core bridge module and the core's sockets are, both absolute: required with `transport: "sb"`. */
+  sb?: { module: string; socketDir: string }
   /** The core API listener: off unless `bind` is set. */
   core: { bind?: string; port: number }
   /** The Telegram Mini App: opened from Telegram only when `url` is set. */
@@ -404,6 +408,29 @@ function parseLink(raw: unknown): Config["link"] | { error: string } {
   return { url: url?.trim(), secret: source, key: keySource, allowHosts: hosts }
 }
 
+const abs = (v: unknown): v is string =>
+  typeof v === "string" && v.startsWith("/")
+
+function parseTransport(
+  raw: Record<string, unknown>,
+): Pick<Config, "transport" | "sb"> | { error: string } {
+  const t = raw.transport ?? "direct"
+  if (t !== "direct" && t !== "sb")
+    return { error: 'transport must be "direct" or "sb"' }
+  if (t === "direct") return { transport: "direct" }
+  const sb = isObject(raw.sb) ? raw.sb : {}
+  if (!abs(sb.module))
+    return { error: 'sb.module must be an absolute path with transport "sb"' }
+  if (!abs(sb.socketDir))
+    return {
+      error: 'sb.socketDir must be an absolute path with transport "sb"',
+    }
+  return {
+    transport: "sb",
+    sb: { module: sb.module, socketDir: sb.socketDir },
+  }
+}
+
 export const DEFAULT_CORE_PORT = 7842
 
 function parseCore(raw: unknown): Config["core"] | { error: string } {
@@ -502,7 +529,7 @@ function parseChannels(
       return { error: options.error }
     out[name] = { type, enabled, options }
   }
-  if (Object.keys(out).length === 0)
+  if (Object.keys(out).length === 0 && raw.transport !== "sb")
     return { error: "configure a channel under channels" }
   return { channels: out }
 }
@@ -737,6 +764,8 @@ export function parseConfig(raw: unknown): Config | { error: string } {
     scrub = s
   }
 
+  const transport = parseTransport(raw)
+  if ("error" in transport) return transport
   const core = parseCore(raw.core)
   if ("error" in core) return core
   const miniApp = parseMiniApp(raw.miniApp)
@@ -796,6 +825,7 @@ export function parseConfig(raw: unknown): Config | { error: string } {
     defaultChannel,
     sidebar: sidebar as SidebarMode,
     away,
+    ...transport,
     core,
     miniApp,
     deadman,

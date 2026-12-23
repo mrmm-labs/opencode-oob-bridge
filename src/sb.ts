@@ -1,0 +1,280 @@
+import { questionBody, toQuestions, type BridgeEvent } from "./bridge.ts"
+import type { Config } from "./config.ts"
+import type { Actions } from "./core/actions.ts"
+import { resolveAnswer, type Question } from "./inbound.ts"
+
+type Remote = Config["permissions"]["remote"]
+type Choice = "once" | "always" | "reject"
+type Log = (event: string, fields?: Record<string, unknown>) => void
+
+/** What a prompt of this process is, kept until it is answered. `session` is the one OpenCode holds the form in. */
+export type Open =
+  | { kind: "question"; session: string; questions: Question[] }
+  | { kind: "permission"; session: string }
+
+export type Mapped = { type: string; data: Record<string, unknown>; open: Open }
+
+/** What the bridge asks of the message-core bridge module: only the parts it calls. */
+export type SbClient = {
+  publish(type: string, data: unknown): Promise<unknown>
+  answered(session: string, id: string, by?: string): Promise<unknown>
+  view(): Promise<string[]>
+  stop(): Promise<void>
+}
+export type SbHost = {
+  message(m: {
+    session: string
+    text: string
+    by: string
+    files: unknown[]
+    mode: "queue" | "steer"
+  }): Promise<void>
+  answer(a: {
+    session: string
+    id: string
+    choice: string
+    by: string
+  }): Promise<"ok" | "gone">
+  command(c: {
+    session: string
+    name: string
+    args: string[]
+    by: string
+  }): Promise<void>
+}
+type Endpoint = { dir: string; label: string; client: string }
+export type SbModule = {
+  socketCore(e: Endpoint): unknown
+  startBridgeClient(
+    s: { transport: "sb" },
+    d: { core: () => unknown },
+  ): SbClient | undefined
+  BridgeReader: new (c: {
+    endpoint: Endpoint
+    session: string
+    core: unknown
+    host: SbHost
+    log: Log
+    onAnswered: (a: { session: string; id: string; by: string }) => unknown
+  }) => { stop(): Promise<void> }
+}
+
+const CHOICES: Record<Remote, Choice[]> = {
+  off: [],
+  once: ["once", "reject"],
+  all: ["once", "always", "reject"],
+}
+
+/** The core event for something a session asks, or undefined for what this transport does not carry yet. */
+export function mapEvent(
+  ev: BridgeEvent,
+  remote: Remote,
+  root?: string,
+): Mapped | undefined {
+  if (ev.type === "form.created") {
+    const f = ev.data.form
+    if (f.metadata?.kind !== "question") return undefined
+    const questions = toQuestions(f.fields)
+    if (questions.length === 0) return undefined
+    const one = questions.length === 1 ? questions[0] : undefined
+    const data: Record<string, unknown> = {
+      session: root ?? f.sessionID,
+      id: f.id,
+      text: questionBody(questions),
+      ...(one && one.options.length > 0 ? { options: one.options } : {}),
+      multiple: one?.multiple ?? false,
+      free_text: one ? one.custom : true,
+    }
+    if (f.title) data.title = f.title
+    return {
+      type: "local.opencode.question.asked",
+      data,
+      open: { kind: "question", session: f.sessionID, questions },
+    }
+  }
+  if (ev.type === "permission.asked") {
+    const d = ev.data
+    const choices = CHOICES[remote]
+    const data: Record<string, unknown> = {
+      session: root ?? d.sessionID,
+      id: d.id,
+      action: d.action,
+      ...(d.resources && d.resources.length > 0
+        ? { resources: d.resources }
+        : {}),
+      ...(choices.length > 0 ? { choices } : {}),
+    }
+    return {
+      type: "local.opencode.permission.asked",
+      data,
+      open: { kind: "permission", session: d.sessionID },
+    }
+  }
+  return undefined
+}
+
+const bad = (what: string) => new Error(what)
+
+/** The host the core commands run against: the bridge's actions, which check `chat.deny` and resolve models and agents. A refusal is a throw, which the executor reports as a host failure. */
+export function sbHost(
+  actions: Actions,
+  remote: Remote,
+  open: Map<string, Open>,
+): SbHost {
+  const run = async (
+    name: string,
+    session: string,
+    body: Record<string, unknown> = {},
+  ) => {
+    const r = await actions.run(name, session, body)
+    if (!r.ok) throw bad(name)
+  }
+  return {
+    async message({ session, text, files, mode }) {
+      if (files.length > 0) throw bad("files")
+      await actions.prompt(session, text, mode)
+    },
+    async answer({ id, choice }) {
+      const o = open.get(id)
+      if (!o) return "gone"
+      if (o.kind === "question") {
+        const answer = resolveAnswer(o.questions, { id, text: choice })
+        if (!answer) throw bad("choice")
+        await actions.answerForm(o.session, id, answer)
+        return "ok"
+      }
+      if (!(CHOICES[remote] as string[]).includes(choice)) throw bad("choice")
+      await actions.replyPermission(o.session, id, choice as Choice)
+      return "ok"
+    },
+    async command({ session, name, args }) {
+      switch (name) {
+        case "resume":
+          return actions.wake(session)
+        case "interrupt":
+          return run("stop", session)
+        case "rename":
+          return run(name, session, { title: args.join(" ") })
+        case "agent":
+          return run(name, session, { agent: args[0] })
+        case "model": {
+          const [model, variant] = (args[0] ?? "").split("#")
+          return run(name, session, { model, variant })
+        }
+        case "qa":
+        case "update":
+          return run(name, session, { topic: args.join(" ") })
+        case "stop":
+        case "compact":
+        case "undo":
+          return run(name, session)
+        default:
+          throw bad("command")
+      }
+    },
+  }
+}
+
+export type Sb = {
+  onEvent(ev: BridgeEvent, root?: string): Promise<void>
+  /** The `/oob status` and sidebar lines, as of the last refresh. */
+  lines(): string[]
+  refresh(): Promise<void>
+  stop(): Promise<void>
+}
+
+export type SbDeps = {
+  cfg: Config
+  actions: Actions
+  log: Log
+  load?: (module: string) => Promise<SbModule>
+  now?: () => number
+}
+
+const REFRESH_MS = 2000
+
+/** The message-core side of the bridge in `sb` transport. Nothing for `direct`. A module that cannot be loaded stops the start. */
+export async function startSb(d: SbDeps): Promise<Sb | undefined> {
+  if (d.cfg.transport !== "sb" || !d.cfg.sb) return undefined
+  const { module, socketDir } = d.cfg.sb
+  const remote = d.cfg.permissions.remote
+  const now = d.now ?? Date.now
+  const mod = await (d.load ?? ((m) => import(m) as Promise<SbModule>))(module)
+  const endpoint = (label: string): Endpoint => ({
+    dir: socketDir,
+    label,
+    client: "oob-bridge",
+  })
+  const client = mod.startBridgeClient(
+    { transport: "sb" },
+    { core: () => mod.socketCore(endpoint("oob-bridge")) },
+  )
+  if (!client) throw new Error("sb transport: no client")
+
+  const open = new Map<string, Open>()
+  const host = sbHost(d.actions, remote, open)
+  const readers = new Map<string, { stop(): Promise<void> }>()
+  let viewed: string[] = []
+  let last = -Infinity
+  let inflight: Promise<void> | undefined
+
+  const closed = async (session: string, id: string, by?: string) => {
+    open.delete(id)
+    await client.answered(session, id, by)
+  }
+  const ensure = (session: string) => {
+    if (readers.has(session)) return
+    const e = endpoint(session)
+    readers.set(
+      session,
+      new mod.BridgeReader({
+        endpoint: e,
+        session,
+        core: mod.socketCore(e),
+        host,
+        log: d.log,
+        onAnswered: (a) => closed(a.session, a.id, a.by),
+      }),
+    )
+  }
+  const refresh = () => {
+    if (inflight) return inflight
+    if (now() - last < REFRESH_MS) return Promise.resolve()
+    last = now()
+    inflight = client
+      .view()
+      .then((l) => void (viewed = l))
+      .catch(() => d.log("sb_view_failed"))
+      .finally(() => void (inflight = undefined))
+    return inflight
+  }
+  await refresh()
+
+  return {
+    async onEvent(ev, root) {
+      const m = mapEvent(ev, remote, root)
+      if (m) {
+        const session = m.data.session as string
+        ensure(session)
+        open.set(m.data.id as string, m.open)
+        await client.publish(m.type, m.data)
+        return
+      }
+      const id =
+        ev.type === "form.replied" || ev.type === "form.cancelled"
+          ? ev.data.id
+          : ev.type === "permission.replied"
+            ? ev.data.requestID
+            : undefined
+      // Only what this process asked and nobody answered yet: a second report of the same answer is dropped.
+      if (id === undefined || !open.has(id)) return
+      await closed(root ?? (ev.data as { sessionID: string }).sessionID, id)
+    },
+    lines: () => viewed,
+    refresh,
+    async stop() {
+      await Promise.all([...readers.values()].map((r) => r.stop()))
+      await client.stop()
+    },
+  }
+}
