@@ -96,6 +96,8 @@ export type Config = {
   transport: "direct" | "sb"
   /** Where the message-core bridge module and the core's sockets are, both absolute: required with `transport: "sb"`. */
   sb?: { module: string; socketDir: string }
+  /** `service`: only the `opencode serve --service` process hosts the bridge; a child process (ACP, stdio) never does. `any`: the first process to take the lock. */
+  owner: "any" | "service"
   /** The core API listener: off unless `bind` is set. */
   core: { bind?: string; port: number }
   /** The Telegram Mini App: opened from Telegram only when `url` is set. */
@@ -766,6 +768,9 @@ export function parseConfig(raw: unknown): Config | { error: string } {
 
   const transport = parseTransport(raw)
   if ("error" in transport) return transport
+  if (raw.owner !== undefined && raw.owner !== "any" && raw.owner !== "service")
+    return { error: 'owner must be "any" or "service"' }
+  const owner = raw.owner === "service" ? "service" : "any"
   const core = parseCore(raw.core)
   if ("error" in core) return core
   const miniApp = parseMiniApp(raw.miniApp)
@@ -826,6 +831,7 @@ export function parseConfig(raw: unknown): Config | { error: string } {
     sidebar: sidebar as SidebarMode,
     away,
     ...transport,
+    owner,
     core,
     miniApp,
     deadman,

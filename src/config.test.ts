@@ -1038,3 +1038,17 @@ describe("approvals config", () => {
     assert.match(err({ limits: { pending: 0 } }), /limits.pending/)
   })
 })
+
+describe("owner", () => {
+  it("is any by default, service when asked, and nothing else", () => {
+    assert.equal((parseConfig(base) as Config).owner, "any")
+    assert.equal(
+      (parseConfig({ ...base, owner: "service" }) as Config).owner,
+      "service",
+    )
+    assert.match(
+      (parseConfig({ ...base, owner: "tui" }) as { error: string }).error,
+      /owner/,
+    )
+  })
+})
