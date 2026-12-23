@@ -622,8 +622,14 @@ async function boot(
     },
   })
   control.core = core
-  const sb = await startSb({ cfg, actions: bridge.actions, log })
+  const sb = await startSb({
+    cfg,
+    actions: bridge.actions,
+    log,
+    chats: () => bridge.chatSessions(),
+  })
   control.sb = sb
+  bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
   await core.start()
   const link = startLink({ cfg, core, edge })
   control.link = link
@@ -654,6 +660,7 @@ async function boot(
     if (v.delivery === "queue" || v.delivery === "steer")
       bridge.restoreDelivery(id, v.delivery)
   }
+  void sb?.republish()
 
   const ac = new AbortController()
   const handle = async (ev: { type: string; data?: unknown }, id?: string) => {

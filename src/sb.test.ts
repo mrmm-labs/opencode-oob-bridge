@@ -376,6 +376,75 @@ describe("startSb", () => {
     assert.deepEqual(f.answered.at(-1), ["root", "p1", undefined])
   })
 
+  it("publishes the chat flag of a session the operator turned on or off", async () => {
+    const { mod, f } = fakeModule()
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: noop,
+      load: async () => mod,
+    }))!
+    await sb.chat("root", true)
+    await sb.chat("root", false)
+    assert.deepEqual(f.published, [
+      ["local.opencode.session.chat", { session: "root", on: true }],
+      ["local.opencode.session.chat", { session: "root", on: false }],
+    ])
+  })
+
+  it("republishes every chat-on session on a timer, so a core that lost its flags gets them back", async () => {
+    const { mod, f } = fakeModule()
+    let tick: (() => Promise<void>) | undefined
+    let cancelled = 0
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: noop,
+      load: async () => mod,
+      chats: () => ["a", "b"],
+      schedule: (fn) => {
+        tick = fn
+        return () => void cancelled++
+      },
+    }))!
+    assert.equal(f.published.length, 0)
+    await sb.republish()
+    assert.deepEqual(
+      f.published.map((p) => p[1]),
+      [
+        { session: "a", on: true },
+        { session: "b", on: true },
+      ],
+    )
+    await tick!()
+    assert.equal(f.published.length, 4)
+    await sb.stop()
+    assert.equal(cancelled, 1)
+  })
+
+  it("a core that is down does not break the chat switch: the next republish carries the flag", async () => {
+    const { mod, f } = fakeModule()
+    const logs: string[] = []
+    const down = mod.startBridgeClient
+    mod.startBridgeClient = ((...a: Parameters<typeof down>) => ({
+      ...down(...a)!,
+      publish: async () => {
+        throw new Error("core down")
+      },
+    })) as typeof down
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: (e) => void logs.push(e),
+      load: async () => mod,
+      chats: () => ["a"],
+    }))!
+    await sb.chat("a", true)
+    await sb.republish()
+    assert.deepEqual(logs, ["sb_chat_failed", "sb_chat_failed"])
+    assert.equal(f.published.length, 0)
+  })
+
   it("keeps the client.view lines for /oob status and the sidebar", async () => {
     const { mod } = fakeModule()
     const sb = (await startSb({
@@ -496,5 +565,52 @@ export class BridgeReader { constructor(c) { g.readers.push(c) } stop = async ()
       await new Promise((r) => setImmediate(r))
     assert.equal(g.published[0]?.[0], "local.opencode.question.asked")
     assert.equal(g.readers.length, 1)
+  })
+
+  it("publishes the chat flag of a session restored with chat on at start", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-sb-"))
+    const mod = join(dir, "bridge.mjs")
+    await writeFile(
+      mod,
+      `const g = (globalThis.__sbChat = { published: [] })
+export const socketCore = (e) => e
+export const startBridgeClient = (s, d) => { d.core(); return { publish: async (t, x) => void g.published.push([t, x]), answered: async () => {}, view: async () => [], stop: async () => {} } }
+export class BridgeReader { constructor(c) {} stop = async () => {} }
+`,
+    )
+    await writeFile(
+      join(dir, "settings.json"),
+      JSON.stringify({ sessions: { root: { chat: true } } }),
+    )
+    const cfg = join(dir, "c.jsonc")
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        channels: {
+          ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+        },
+        transport: "sb",
+        sb: { module: mod, socketDir: dir },
+      }),
+    )
+    const server = fakeServer()
+    const keys = ["OPENCODE_OOB_BRIDGE_CONFIG", "OPENCODE_OOB_BRIDGE_DATA"]
+    const prev = keys.map((k) => process.env[k])
+    process.env[keys[0]] = cfg
+    process.env[keys[1]] = dir
+    try {
+      const stop = await startServer(server.ctx, { service: noService })
+      running.push(stop!)
+    } finally {
+      keys.forEach((k, i) => {
+        if (prev[i] === undefined) delete process.env[k]
+        else process.env[k] = prev[i]
+      })
+    }
+    const g = (globalThis as { __sbChat?: { published: unknown[][] } })
+      .__sbChat!
+    assert.deepEqual(g.published, [
+      ["local.opencode.session.chat", { session: "root", on: true }],
+    ])
   })
 })
