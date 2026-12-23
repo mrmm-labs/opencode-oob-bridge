@@ -578,7 +578,7 @@ export class Bridge {
       items: Array<{ text: string; files?: InboundFile[] }>
     }
   >()
-  private chatListener: ((root: string) => void) | undefined
+  private readonly chatListeners: Array<(root: string) => void> = []
   private readonly listeners = new Set<() => void>()
   /** What a chat command chose, until OpenCode's own copy of the session catches up. */
   private readonly chosen = new Map<
@@ -2559,6 +2559,10 @@ export class Bridge {
     return this.chat.has(root)
   }
 
+  chatSessions(): string[] {
+    return [...this.chat]
+  }
+
   /** Called after the watch mode of a session changes, to keep it across restarts. */
   onWatch(fn: (root: string) => void): void {
     this.watchListener = fn
@@ -2592,7 +2596,7 @@ export class Bridge {
 
   /** Called after chat is switched on or off for a session, to keep it across restarts. */
   onChat(fn: (root: string) => void): void {
-    this.chatListener = fn
+    this.chatListeners.push(fn)
   }
 
   /** How a prompt from a connector reaches the session: its own choice, or `chat.delivery`. */
@@ -2624,7 +2628,7 @@ export class Bridge {
 
   /** A choice for the session changed: stored by the listener, and shown by the views. */
   private changed(root: string): void {
-    this.chatListener?.(root)
+    for (const fn of this.chatListeners) fn(root)
     this.notify()
   }
 

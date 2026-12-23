@@ -177,6 +177,10 @@ export function sbHost(
 
 export type Sb = {
   onEvent(ev: BridgeEvent, root?: string): Promise<void>
+  /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
+  chat(session: string, on: boolean): Promise<void>
+  /** Publishes the flag of every chat-on session again. */
+  republish(): Promise<void>
   /** The `/oob status` and sidebar lines, as of the last refresh. */
   lines(): string[]
   refresh(): Promise<void>
@@ -189,9 +193,21 @@ export type SbDeps = {
   log: Log
   load?: (module: string) => Promise<SbModule>
   now?: () => number
+  /** The sessions chat is on for now. */
+  chats?: () => string[]
+  /** Runs `fn` every `REPUBLISH_MS`; returns what cancels it. */
+  schedule?: (fn: () => Promise<void>) => () => void
 }
 
 const REFRESH_MS = 2000
+const REPUBLISH_MS = 10 * 60 * 1000
+const CHAT = "local.opencode.session.chat"
+
+const every = (fn: () => Promise<void>) => {
+  const t = setInterval(() => void fn(), REPUBLISH_MS)
+  t.unref()
+  return () => clearInterval(t)
+}
 
 /** The message-core side of the bridge in `sb` transport. Nothing for `direct`. A module that cannot be loaded stops the start. */
 export async function startSb(d: SbDeps): Promise<Sb | undefined> {
@@ -250,7 +266,22 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   await refresh()
 
+  // The core keeps the flag with an expiry: this only refreshes it, and puts it back if the core lost it.
+  const chat = async (session: string, on: boolean) => {
+    try {
+      await client.publish(CHAT, { session, on })
+    } catch {
+      d.log("sb_chat_failed", { session })
+    }
+  }
+  const republish = async () => {
+    for (const s of d.chats?.() ?? []) await chat(s, true)
+  }
+  const cancel = (d.schedule ?? every)(republish)
+
   return {
+    chat,
+    republish,
     async onEvent(ev, root) {
       const m = mapEvent(ev, remote, root)
       if (m) {
@@ -273,6 +304,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     lines: () => viewed,
     refresh,
     async stop() {
+      cancel()
       await Promise.all([...readers.values()].map((r) => r.stop()))
       await client.stop()
     },
