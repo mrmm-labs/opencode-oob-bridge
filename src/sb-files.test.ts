@@ -17,6 +17,7 @@ import { after, describe, it } from "node:test"
 
 import { Bridge, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
+import type { DiffFile } from "./diffimage.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { startSb, type SbModule } from "./sb.ts"
@@ -46,7 +47,9 @@ type Sent = {
   }>
 }
 
-async function rig(o: { noDir?: boolean; refuse?: boolean } = {}) {
+async function rig(
+  o: { noDir?: boolean; refuse?: boolean; diff?: DiffFile[] } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "sbf-"))
   roots.push(root)
   const home = join(root, "home")
@@ -83,7 +86,7 @@ async function rig(o: { noDir?: boolean; refuse?: boolean } = {}) {
     prompt: async () => {},
     interrupt: async () => true,
     busy: () => false,
-    diff: async () => diff,
+    diff: async () => o.diff ?? diff,
   }
   const router = new Router(cfg, async () => true)
   router.setAfk("on", Infinity)
@@ -237,6 +240,33 @@ describe("sb transport: files out", () => {
     assert.match(patch, /a\/a\.ts/)
     assert.doesNotMatch(patch, /HIDDEN/)
     assert.ok(!patch.includes(SECRET))
+    await r.stop()
+  })
+
+  it("sends no content or value of a changed or renamed secret file", async () => {
+    const hunk = (from: string, to: string, ...lines: string[]) => ({
+      file: to,
+      status: "modified" as const,
+      additions: 1,
+      deletions: 1,
+      patch: `--- a/${from}\n+++ b/${to}\n@@ -1 +1 @@\n${lines.join("\n")}`,
+    })
+    const r = await rig({
+      diff: [
+        hunk(".env", ".env", "-TOKEN=oldValue1xq", "+TOKEN=newValue2xq"),
+        hunk("id_ed25519", "id_ed25519", "+keyBytesValue3xq"),
+        hunk(".env", "plain.txt", "+TOKEN=newValue2xq"),
+        hunk("notes.txt", "cert.pem", "-certValue4xq", "+certValue4xq"),
+        hunk("a.ts", "a.ts", '+use("newValue2xq")'),
+      ],
+    })
+    assert.ok((await r.bridge.sendDiff("root")).ok)
+    assert.ok(r.sent.length > 0)
+    for (const f of r.sent.flatMap((m) => m.files)) {
+      const body = await readFile(join(r.spool, f.ref.slice("file/".length)))
+      assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
+    }
+    assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
     await r.stop()
   })
 

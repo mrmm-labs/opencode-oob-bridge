@@ -208,6 +208,63 @@ describe("diff image: what is not drawn", () => {
     ])
   })
 
+  const entry = (name: string, status: string, patch: string): DiffFile => ({
+    file: name,
+    status,
+    additions: 1,
+    deletions: 1,
+    patch,
+  })
+  const added = (name: string, lines: string[]) =>
+    entry(
+      name,
+      "added",
+      `--- /dev/null\n+++ b/${name}\n@@ -0,0 +1 @@\n` +
+        lines.map((l) => "+" + l).join("\n"),
+    )
+  const removed = (name: string, lines: string[]) =>
+    entry(
+      name,
+      "deleted",
+      `--- a/${name}\n+++ /dev/null\n@@ -1 +0,0 @@\n` +
+        lines.map((l) => "-" + l).join("\n"),
+    )
+  const renamed = (from: string, to: string, lines: string[]) =>
+    entry(
+      to,
+      "modified",
+      `diff --git a/${from} b/${to}\nrename from ${from}\nrename to ${to}\n` +
+        `--- a/${from}\n+++ b/${to}\n@@ -1 +1 @@\n` +
+        lines.map((l) => "+" + l).join("\n"),
+    )
+  /** A changed .env, a key file, and secrets renamed from and to a secret name, as one entry or as two. */
+  const leaky = (v: (n: number) => string): DiffFile[] => [
+    file(".env", [`-API_TOKEN=${v(1)}`, `+API_TOKEN=${v(2)}`]),
+    added("tls/server.key", [v(3)]),
+    added("secrets/db.yaml", [`password: ${v(4)}`]),
+    added("Prod.ENV.Secret", [v(5)]),
+    renamed(".env.prod", "notes.txt", [v(6)]),
+    renamed("plain.txt", "app.pem", [v(7)]),
+    removed(".env.old", [`DB_PASS=${v(8)}`]),
+    added("settings.txt", [`DB_PASS=${v(8)}`, "keeps this line"]),
+    removed("draft.txt", [`KEY: ${v(9)}`]),
+    added("my_secret.txt", [`KEY: ${v(9)}`]),
+    added("src/use.ts", [`connect("${v(2)}")`]),
+  ]
+  const word = (tag: string) => (n: number) => `${tag}Value${n}xq`
+
+  it("puts no content or value of a secret file in anything that goes out", async () => {
+    const files = leaky(word("one"))
+    const out = buildPatch(files, O) + fileList(files, O).join()
+    assert.doesNotMatch(out, /oneValue/)
+    assert.match(out, /keeps this line/)
+    // the images say the same for any value, so they carry none of it
+    assert.deepEqual(
+      (await drawDiff(files, O)).images.map(sha),
+      (await drawDiff(leaky(word("two")), O)).images.map(sha),
+    )
+  })
+
   it("matches the default globs at any depth", () => {
     for (const f of ["a/.env", "k.pem", "x/my_secret.json", "home/id_rsa"])
       assert.match(fileList([file(f, ["+x"])], O)[0], /content hidden/, f)
