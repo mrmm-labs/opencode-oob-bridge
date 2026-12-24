@@ -5,6 +5,7 @@
  * Questions (tier 1) can be answered from a channel. Permission prompts are
  * tier 3: push only. There is deliberately no code path that replies to one.
  */
+import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 
@@ -468,6 +469,20 @@ const SENT_TTL_MS = 2 * 60_000
 const MAX_MAC_PROMPT = 500
 /** The shortest time between two edits of a permission digest. */
 export const PERM_DIGEST_GAP_MS = 10_000
+
+/** A finished turn as another transport reports it: the answer text and the card's numbers, either may be absent. */
+export type TurnReport = {
+  session: string
+  turn: string
+  text?: string
+  card?: {
+    outcome: "done" | "failed"
+    seconds: number
+    files?: number
+    added?: number
+    removed?: number
+  }
+}
 
 export class Bridge {
   private readonly controllers = new Map<string, AbortController>()
@@ -1081,10 +1096,12 @@ export class Bridge {
         case "session.execution.started":
           this.sub(e.data.sessionID, { status: "running" })
           this.turns.delete(e.data.sessionID)
+          this.watchTurn(e.data.sessionID)
           return await this.onState(e.data.sessionID, "working")
         case "session.execution.interrupted":
           this.sub(e.data.sessionID, { status: "idle" })
           void this.release(e.data.sessionID, "free")
+          this.live.delete(e.data.sessionID)
           await this.endTurn(e.data.sessionID)
           await this.onState(e.data.sessionID, "idle")
           return void this.closeIdle(e.data.sessionID, "ended")
@@ -2784,7 +2801,11 @@ export class Bridge {
       return no(
         `Chat is blocked for this session by chat.deny in the config (${why}).`,
       )
-    if (!this.targets(root).some((c) => c.capabilities.inboundPrompt))
+    // With a turn sink the chat's channel is the core's, so there is none to select here.
+    if (
+      !this.turnSink &&
+      !this.targets(root).some((c) => c.capabilities.inboundPrompt)
+    )
       return no(
         "No channel that can chat is selected for this session: use /oob on telegram first.",
       )
@@ -2869,6 +2890,93 @@ export class Bridge {
    * A turn ended. Posts its final assistant text when chat is on, or settles a
    * stream that was cut short (`final` false: nothing is posted unless one ran).
    */
+  private turnSink?: (t: TurnReport) => Promise<void>
+  /** Turns running now, only kept while something takes turn reports. */
+  private readonly live = new Map<
+    string,
+    { started: number; before: Promise<Stats | undefined> }
+  >()
+
+  /** Hands every finished turn to `fn`, whatever connectors there are (the `sb` transport has none). */
+  onTurn(fn: (t: TurnReport) => Promise<void>): void {
+    this.turnSink = fn
+  }
+
+  private watchTurn(root: string): void {
+    if (!this.turnSink || this.host.root(root) !== root) return
+    this.live.set(root, {
+      started: this.now(),
+      before: this.host
+        .session(root)
+        .then(async (s) =>
+          this.cfg.turnCard.enabled && s?.directory && this.host.diff
+            ? stats(await this.host.diff(s.directory))
+            : undefined,
+        )
+        .catch(() => undefined),
+    })
+  }
+
+  /** The finished turn for the sink, under the same rules direct mode posts a reply and a card by. It takes the turn's text. */
+  private async report(root: string, failed: boolean): Promise<void> {
+    const sink = this.turnSink
+    if (!sink) return
+    const turn = this.live.get(root)
+    this.live.delete(root)
+    const text = this.joined(root).trim()
+    this.turns.delete(root)
+    const remote = this.remote.delete(root)
+    const chat = this.chat.has(root)
+    const s = await this.host.session(root)
+    const decision = await this.router.decide({
+      id: root,
+      agent: s?.agent,
+      directory: s?.directory,
+      chat,
+    })
+    if (!decision.routes) return
+    const reply =
+      chat &&
+      !failed &&
+      text &&
+      (this.cfg.chat.mirror !== "remote-only" || remote)
+        ? redact(text, this.cfg.chat.redact)
+        : undefined
+    let card: TurnReport["card"]
+    const cfg = this.cfg.turnCard
+    if (turn && cfg.enabled) {
+      const before = await turn.before
+      const after =
+        s?.directory && this.host.diff
+          ? await this.host.diff(s.directory).catch(() => undefined)
+          : undefined
+      const d = delta(before, after)
+      const seconds = (this.now() - turn.started) / 1000
+      if (
+        shouldCard({
+          minSeconds: cfg.minSeconds,
+          seconds,
+          changed: d?.files.length,
+        })
+      )
+        card = {
+          outcome: failed ? "failed" : "done",
+          seconds: Math.round(seconds),
+          ...(d && d.files.length > 0
+            ? { files: d.files.length, added: d.added, removed: d.removed }
+            : {}),
+        }
+    }
+    if (!reply && !card) return
+    // Not waited for: a core that is slow or down must not hold up the end of the turn.
+    void sink({
+      session: root,
+      turn: randomUUID(),
+      ...(reply ? { text: reply } : {}),
+      ...(card ? { card } : {}),
+    })
+  }
+
   private async endTurn(sessionID: string, r?: Routed, final = false) {
     if (this.host.root(sessionID) !== sessionID) return
     const feed = this.feeds.get(sessionID)
@@ -2988,6 +3096,7 @@ export class Bridge {
 
   private async onFinished(sessionID: string, failed: boolean) {
     if (this.host.root(sessionID) !== sessionID) return
+    await this.report(sessionID, failed)
     const kind = failed ? "failed" : "finished"
     const r = await this.routed(sessionID, { kind })
     if (!r) return

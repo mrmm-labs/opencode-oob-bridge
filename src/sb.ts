@@ -1,4 +1,9 @@
-import { questionBody, toQuestions, type BridgeEvent } from "./bridge.ts"
+import {
+  questionBody,
+  toQuestions,
+  type BridgeEvent,
+  type TurnReport,
+} from "./bridge.ts"
 import type { Config } from "./config.ts"
 import type { Actions } from "./core/actions.ts"
 import { resolveAnswer, type Question } from "./inbound.ts"
@@ -115,6 +120,19 @@ export function mapEvent(
 
 const bad = (what: string) => new Error(what)
 
+/** The schema's bound of `turn.text`. */
+const TEXT_MAX = 100_000
+const CUT = "\n…(truncated)"
+
+/** A reply within the schema's bound, cut between characters and marked. */
+export function turnText(text: string): string {
+  if (text.length <= TEXT_MAX) return text
+  let n = TEXT_MAX - CUT.length
+  const last = text.charCodeAt(n - 1)
+  if (last >= 0xd800 && last <= 0xdbff) n--
+  return text.slice(0, n) + CUT
+}
+
 /** The host the core commands run against: the bridge's actions, which check `chat.deny` and resolve models and agents. A refusal is a throw, which the executor reports as a host failure. */
 export function sbHost(
   actions: Actions,
@@ -177,6 +195,8 @@ export function sbHost(
 
 export type Sb = {
   onEvent(ev: BridgeEvent, root?: string): Promise<void>
+  /** Publishes a finished turn: its text, then its card. */
+  turn(t: TurnReport): Promise<void>
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
   chat(session: string, on: boolean): Promise<void>
   /** Publishes the flag of every chat-on session again. */
@@ -274,6 +294,25 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       d.log("sb_chat_failed", { session })
     }
   }
+  const report = async ({ session, turn, text, card }: TurnReport) => {
+    try {
+      if (text)
+        await client.publish("local.opencode.turn.text", {
+          session,
+          turn,
+          text: turnText(text),
+          final: true,
+        })
+      if (card)
+        await client.publish("local.opencode.turn.card", {
+          session,
+          turn,
+          ...card,
+        })
+    } catch {
+      d.log("sb_turn_failed", { session, turn, chars: text?.length ?? 0 })
+    }
+  }
   const republish = async () => {
     for (const s of d.chats?.() ?? []) await chat(s, true)
   }
@@ -282,6 +321,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   return {
     chat,
     republish,
+    turn: report,
     async onEvent(ev, root) {
       const m = mapEvent(ev, remote, root)
       if (m) {
