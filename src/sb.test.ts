@@ -594,6 +594,49 @@ export class BridgeReader { constructor(c) { g.readers.push(c) } stop = async ()
     assert.equal(g.readers.length, 1)
   })
 
+  it("is inactive for direct: the module is never loaded for chat on or off, or a deleted session", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-sb-"))
+    const mod = join(dir, "bridge.mjs")
+    await writeFile(mod, "globalThis.__sbDirect = true\n")
+    await writeFile(
+      join(dir, "settings.json"),
+      JSON.stringify({ sessions: { root: { chat: true } } }),
+    )
+    const cfg = join(dir, "c.jsonc")
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        channels: {
+          ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+        },
+        transport: "direct",
+        sb: { module: mod, socketDir: dir },
+      }),
+    )
+    const server = fakeServer()
+    const keys = ["OPENCODE_OOB_BRIDGE_CONFIG", "OPENCODE_OOB_BRIDGE_DATA"]
+    const prev = keys.map((k) => process.env[k])
+    process.env[keys[0]] = cfg
+    process.env[keys[1]] = dir
+    try {
+      const stop = await startServer(server.ctx, { service: noService })
+      running.push(stop!)
+    } finally {
+      keys.forEach((k, i) => {
+        if (prev[i] === undefined) delete process.env[k]
+        else process.env[k] = prev[i]
+      })
+    }
+    server.emit("form.created", form().data)
+    await server.call({
+      method: "op",
+      input: { op: "chat", args: { root: "root", on: false } },
+    })
+    server.emit("session.deleted", { sessionID: "root" })
+    for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r))
+    assert.equal((globalThis as { __sbDirect?: boolean }).__sbDirect, undefined)
+  })
+
   it("publishes the chat flag of a session restored with chat on at start", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oobb-sb-"))
     const mod = join(dir, "bridge.mjs")
