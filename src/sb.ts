@@ -207,6 +207,8 @@ export type Sb = {
   files: Outlet
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
   chat(session: string, on: boolean): Promise<void>
+  /** Ends the chat reader of a deleted session and tells the core. */
+  deleted(session: string): Promise<void>
   /** Publishes the flag of every chat-on session again. */
   republish(): Promise<void>
   /** The `/oob status` and sidebar lines, as of the last refresh. */
@@ -258,6 +260,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const open = new Map<string, Open>()
   const host = sbHost(d.actions, remote, open)
   const readers = new Map<string, { stop(): Promise<void> }>()
+  // Deleted while this process ran: the stored chat switch of such a session must not bring its reader back.
+  const gone = new Set<string>()
   let viewed: string[] = []
   let last = -Infinity
   let inflight: Promise<void> | undefined
@@ -267,8 +271,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     await client.answered(session, id, by)
   }
   const ensure = (session: string) => {
-    if (readers.has(session)) return
-    const e = endpoint(session)
+    if (readers.has(session) || gone.has(session)) return
+    // The core wakes `chat:SESSION` for the operator's chat: a name of its own, so the agent's own wake reader of the
+    // session never takes a message.
+    const e = endpoint(`chat:${session}`)
     readers.set(
       session,
       new mod.BridgeReader({
@@ -296,6 +302,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
 
   // The core keeps the flag with an expiry: this only refreshes it, and puts it back if the core lost it.
   const chat = async (session: string, on: boolean) => {
+    if (gone.has(session)) return
+    // Off keeps the reader: a question already asked may still be answered in chat.
+    if (on) ensure(session)
     try {
       await client.publish(CHAT, { session, on })
     } catch {
@@ -326,8 +335,20 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   const cancel = (d.schedule ?? every)(republish)
 
+  const deleted = async (session: string) => {
+    const reader = readers.get(session)
+    if (!reader) return
+    gone.add(session)
+    readers.delete(session)
+    await reader.stop()
+    await client
+      .publish("local.opencode.session.deleted", { session })
+      .catch(() => d.log("sb_chat_failed", { session }))
+  }
+
   return {
     chat,
+    deleted,
     republish,
     turn: report,
     files: sbFiles({

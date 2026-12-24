@@ -327,11 +327,38 @@ describe("startSb", () => {
     assert.equal(f.readers[0].session, "root")
     assert.deepEqual(f.cores.at(-1), {
       dir: "/run/sb",
-      label: "root",
+      label: "chat:root",
       client: "oob-bridge",
     })
     await sb.stop()
     assert.ok(f.stopped >= 2)
+  })
+
+  it("reads the chat of a session with chat on, before it ever asks, until the session is deleted", async () => {
+    const { mod, f } = fakeModule()
+    const sb = (await startSb({
+      cfg: cfgOf(),
+      actions: fakeHost().actions,
+      log: noop,
+      load: async () => mod,
+      chats: () => ["a"],
+    }))!
+    await sb.chat("a", true)
+    await sb.chat("b", false)
+    assert.deepEqual(
+      f.readers.map((r) => [r.session, r.endpoint.label]),
+      [["a", "chat:a"]],
+    )
+    await sb.deleted("never-read")
+    await sb.deleted("a")
+    assert.equal(f.stopped, 1)
+    await sb.republish()
+    assert.equal(f.readers.length, 1)
+    assert.deepEqual(
+      f.published.filter(([t]) => t === "local.opencode.session.deleted"),
+      [["local.opencode.session.deleted", { session: "a" }]],
+    )
+    await sb.stop()
   })
 
   it("reports an answer through client.answered: from a chat via onAnswered, from the TUI via the event", async () => {
