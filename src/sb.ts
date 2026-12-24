@@ -207,6 +207,8 @@ export type Sb = {
   files: Outlet
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
   chat(session: string, on: boolean): Promise<void>
+  /** Ends the chat reader of a deleted session and tells the core. */
+  deleted(session: string): Promise<void>
   /** Publishes the flag of every chat-on session again. */
   republish(): Promise<void>
   /** The `/oob status` and sidebar lines, as of the last refresh. */
