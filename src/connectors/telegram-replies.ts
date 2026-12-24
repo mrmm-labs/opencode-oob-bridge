@@ -16,7 +16,7 @@ export type PendingReply = {
   session: { id: string; name: string }
   text: string
   attempt: number
-  shown: Array<{ id: number; html: string } | undefined>
+  shown: Array<{ id: number; html: string }>
   ids: number[]
   /** When the first try failed. */
   since: number
