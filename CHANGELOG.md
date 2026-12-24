@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.55.1](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.55.0...v0.55.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** ws 8.23.4, and fail on a high or critical advisory in shipped dependencies ([#218](https://github.com/mrmm-labs/opencode-oob-bridge/issues/218)) ([006877f](https://github.com/mrmm-labs/opencode-oob-bridge/commit/006877fbf6d263d3754a8bee88902778b5d34deb))
+* **sb:** read the operator's chat for every session with chat on ([#215](https://github.com/mrmm-labs/opencode-oob-bridge/issues/215)) ([b40186c](https://github.com/mrmm-labs/opencode-oob-bridge/commit/b40186cec6c02cfb2bf44d676e9aec2fcf5cf536))
+* **telegram:** a pending final-reply retry survives a restart ([#217](https://github.com/mrmm-labs/opencode-oob-bridge/issues/217)) ([6e14a9f](https://github.com/mrmm-labs/opencode-oob-bridge/commit/6e14a9fa323cab960c0dfbb2cb3e89bdf0f669ef))
+* **telegram:** hold a muted retry until you are away, and keep a reply from its first try ([#219](https://github.com/mrmm-labs/opencode-oob-bridge/issues/219)) ([05f86fe](https://github.com/mrmm-labs/opencode-oob-bridge/commit/05f86fe4882ffc5cedf4eaddd5674759aac773c7))
+
 ## [0.55.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.54.0...v0.55.0) (2026-12-24)
 
 
