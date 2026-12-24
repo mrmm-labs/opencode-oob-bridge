@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomInt } from "node:crypto"
 import { describe, it } from "node:test"
 
 import { filterSecrets, parseRedact, redact, registerSecret } from "./filter.ts"
@@ -64,5 +65,70 @@ describe("redact", () => {
     assert.deepEqual(parseRedact("title"), { mode: "title" })
     assert.equal(parseRedact("head:0"), undefined)
     assert.equal(parseRedact("half"), undefined)
+  })
+})
+
+describe("Bearer, Basic and Token", () => {
+  it("leaves prose alone", () => {
+    for (const text of [
+      "basic built-in Intel graphics",
+      "a basic understanding of it",
+      "token refresh-handling is done",
+      "the bearer certificates expired.",
+      "Basic Understanding of the token lifetime",
+      "a token input/output pair",
+      "basic troubleshooting, then token exchange.",
+    ])
+      assert.equal(filterSecrets(text), text)
+  })
+
+  it("masks credentials", () => {
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlLXZhbHVl"
+    const cases: Array<[string, string]> = [
+      ["Basic dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"],
+      ["use basic YWxhZGRpbjpvcGVu now", "YWxhZGRpbjpvcGVu"],
+      [`Bearer ${jwt}`, jwt],
+      ["Bearer 9f86d081884c7d659a2feaa0", "9f86d081884c7d659a2feaa0"],
+      ["token deadbeefcafebabe0123", "deadbeefcafebabe0123"],
+      ["Bearer qzjxkvwpltmnrhgdfsbcyaue", "qzjxkvwpltmnrhgdfsbcyaue"],
+      ["Bearer AbCdEfGhIjKl", "AbCdEfGhIjKl"],
+      ["Bearer abcdefgh==", "abcdefgh"],
+      ["Token under_scored_value", "under_scored_value"],
+      ["Bearer abcdefgh.ijklmnop", "abcdefgh.ijklmnop"],
+      ['curl -H "Authorization: Bearer plainword" x', "plainword"],
+      ["curl -H 'authorization: basic built-in' x", "built-in"],
+      ["curl -H Proxy-Authorization:Token\\ abc", "abc"],
+      ['{"Authorization": "Bearer lowercase"}', "lowercase"],
+      ["{'PROXY-AUTHORIZATION':'Basic short'}", "short"],
+      ['{\\"authorization\\":\\"bearer words\\"}', "words"],
+      ["AUTHORIZATION=opaquevalue", "opaquevalue"],
+      ["Authorization: ApiKey onlyletters", "onlyletters"],
+      ['Authorization: Digest username="bob", response="cafe"', "cafe"],
+    ]
+    for (const [text, secret] of cases) {
+      const out = filterSecrets(text)
+      assert.match(out, /\[redacted\]/, text)
+      assert.ok(!out.includes(secret), `${text} -> ${out}`)
+    }
+  })
+
+  it("always masks a generated base64 user:password after Basic", () => {
+    const chars = Array.from({ length: 94 }, (_, i) =>
+      String.fromCharCode(33 + i),
+    ).join("")
+    const word = (min: number, from: string) =>
+      Array.from(
+        { length: min + randomInt(12) },
+        () => from[randomInt(from.length)],
+      ).join("")
+    for (let i = 0; i < 5000; i++) {
+      const pair = `${word(1, chars.replace(":", ""))}:${word(2, i % 2 ? chars : "abcdefghijklmnopqrstuvwxyz")}`
+      const value = Buffer.from(pair).toString("base64")
+      assert.equal(
+        filterSecrets(`Basic ${value}`),
+        "Basic [redacted]",
+        `${pair} ${value}`,
+      )
+    }
   })
 })

@@ -14,7 +14,30 @@ export function registerSecret(value: string | undefined): void {
   if (value && value.length >= 4) known.add(value)
 }
 
-const PATTERNS: Array<[RegExp, string]> = [
+// A word, as prose writes it. Longer runs of letters are taken for opaque tokens.
+const WORD = /^[A-Z]?[a-z]{0,19}$/
+
+/** For a scheme with no header name: is the next word a credential? */
+function looksSecret(scheme: string, value: string): boolean {
+  if (scheme.toLowerCase() === "basic" && value.length % 4 === 0) {
+    const decoded = Buffer.from(value, "base64")
+    if (
+      decoded.toString("base64") === value &&
+      decoded.includes(":") &&
+      decoded.every((b) => b >= 32 && b !== 127)
+    )
+      return true
+  }
+  // Digits, "_", "+", "=", inner dots and inner capitals all fail the test.
+  return !value
+    .replace(/[.-]+$/, "")
+    .split(/[-/]/)
+    .every((part) => part !== "" && WORD.test(part))
+}
+
+type Replacement = string | ((...groups: string[]) => string)
+
+const PATTERNS: Array<[RegExp, Replacement]> = [
   [
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     MASK,
@@ -27,7 +50,20 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, MASK],
   [/\btk_[A-Za-z0-9]{20,}/g, MASK],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, MASK],
-  [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, `$1 ${MASK}`],
+  // After the header name, whatever follows is the credential.
+  [
+    /((?:Proxy-)?Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:Digest|AWS4-HMAC-SHA256)\\?[ \t]+)[^\r\n]+/gi,
+    `$1${MASK}`,
+  ],
+  [
+    /((?:Proxy-)?Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:(?:Bearer|Basic|Token|ApiKey|Api-Key|Key|JWT|OAuth|SSWS)\\?[ \t]+)?)(?!(?:Digest|AWS4-HMAC-SHA256)\b)[^\s"',;\\]+/gi,
+    `$1${MASK}`,
+  ],
+  [
+    /\b(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{8,})/gi,
+    (match, scheme, value) =>
+      looksSecret(scheme, value) ? `${scheme} ${MASK}` : match,
+  ],
   [
     /((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi,
     `$1${MASK}`,
@@ -39,7 +75,7 @@ const PATTERNS: Array<[RegExp, string]> = [
 export function filterSecrets(text: string): string {
   let out = text
   for (const value of known) out = out.split(value).join(MASK)
-  for (const [re, to] of PATTERNS) out = out.replace(re, to)
+  for (const [re, to] of PATTERNS) out = out.replace(re, to as string)
   return out
 }
 
