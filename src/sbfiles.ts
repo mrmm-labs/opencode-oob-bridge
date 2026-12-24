@@ -76,6 +76,17 @@ export function sbFiles(d: Deps): Outlet {
 
   return {
     id: "sb",
+    async notice(session, text) {
+      try {
+        await d.publish("local.opencode.session.notice", {
+          session,
+          id: randomUUID(),
+          text: text.slice(0, 1000),
+        })
+      } catch {
+        d.log("sb_notice_failed", { session })
+      }
+    },
     async file(session, f, caption) {
       if (!d.dir) return { ok: false, error: "sending files needs sb.filesDir" }
       if (f.size === 0) return { ok: false, error: "that file is empty" }

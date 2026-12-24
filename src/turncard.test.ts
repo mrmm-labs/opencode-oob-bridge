@@ -591,7 +591,9 @@ describe("turn card: the Diff button draws images", () => {
     assert.deepEqual((c(undefined) as Config).diff.exclude, [
       "**/.env*",
       "**/*.pem",
+      "**/*.key",
       "**/*secret*",
+      "**/*secret*/**",
       "**/id_*",
     ])
   })

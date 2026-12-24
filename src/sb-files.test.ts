@@ -17,6 +17,7 @@ import { after, describe, it } from "node:test"
 
 import { Bridge, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
+import type { DiffFile } from "./diffimage.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { startSb, type SbModule } from "./sb.ts"
@@ -46,7 +47,9 @@ type Sent = {
   }>
 }
 
-async function rig(o: { noDir?: boolean; refuse?: boolean } = {}) {
+async function rig(
+  o: { noDir?: boolean; refuse?: boolean; diff?: DiffFile[] } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), "sbf-"))
   roots.push(root)
   const home = join(root, "home")
@@ -83,18 +86,23 @@ async function rig(o: { noDir?: boolean; refuse?: boolean } = {}) {
     prompt: async () => {},
     interrupt: async () => true,
     busy: () => false,
-    diff: async () => diff,
+    diff: async () => o.diff ?? diff,
   }
   const router = new Router(cfg, async () => true)
   router.setAfk("on", Infinity)
   router.set("root", true)
   const bridge = new Bridge(cfg, host, [], new PendingStore(), router)
   const sent: Sent[] = []
+  const notices: { session: string; id: string; text: string }[] = []
   const logs: unknown[] = []
   const mod = {
     socketCore: () => ({}),
     startBridgeClient: () => ({
       publish: async (type: string, data: Sent) => {
+        if (type === "local.opencode.session.notice") {
+          notices.push(data as never)
+          return
+        }
         if (o.refuse) throw new Error("bad_data " + JSON.stringify(data))
         if (type === "local.opencode.file.send") sent.push(data)
       },
@@ -120,7 +128,7 @@ async function rig(o: { noDir?: boolean; refuse?: boolean } = {}) {
     await bridge.stop()
     await sb.stop()
   }
-  return { bridge, home, spool, root, sent, logs, spooled, stop }
+  return { bridge, home, spool, root, sent, notices, logs, spooled, stop }
 }
 
 describe("sb transport: files out", () => {
@@ -237,6 +245,67 @@ describe("sb transport: files out", () => {
     assert.match(patch, /a\/a\.ts/)
     assert.doesNotMatch(patch, /HIDDEN/)
     assert.ok(!patch.includes(SECRET))
+    await r.stop()
+  })
+
+  it("sends no content or value of a changed or renamed secret file", async () => {
+    const hunk = (from: string, to: string, ...lines: string[]) => ({
+      file: to,
+      status: "modified" as const,
+      additions: 1,
+      deletions: 1,
+      patch: `--- a/${from}\n+++ b/${to}\n@@ -1 +1 @@\n${lines.join("\n")}`,
+    })
+    const r = await rig({
+      diff: [
+        hunk(".env", ".env", "-TOKEN=oldValue1xq", "+TOKEN=newValue2xq"),
+        hunk("id_ed25519", "id_ed25519", "+keyBytesValue3xq"),
+        hunk(".env", "plain.txt", "+TOKEN=newValue2xq"),
+        hunk("notes.txt", "cert.pem", "-certValue4xq", "+certValue4xq"),
+        hunk("a.ts", "a.ts", '+use("newValue2xq")'),
+      ],
+    })
+    assert.ok((await r.bridge.sendDiff("root")).ok)
+    assert.ok(r.sent.length > 0)
+    for (const f of r.sent.flatMap((m) => m.files)) {
+      const body = await readFile(join(r.spool, f.ref.slice("file/".length)))
+      assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
+    }
+    assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
+    await r.stop()
+  })
+
+  it("says each refused file once in the topic, and no path", async () => {
+    const r = await rig()
+    await writeFile(join(r.root, "outside.txt"), "x")
+    await symlink(join(r.root, "outside.txt"), join(r.home, "link.txt"))
+    await writeFile(join(r.home, "big.bin"), "")
+    await truncate(join(r.home, "big.bin"), MAX_FILE_BYTES + 1)
+    await writeFile(join(r.home, "empty.txt"), "")
+    for (const path of ["link.txt", "big.bin", "empty.txt"]) {
+      r.notices.length = 0
+      const res = await r.bridge.sendFile("root", { path })
+      assert.ok(!res.ok)
+      assert.deepEqual(
+        r.notices.map((n) => [n.session, n.text]),
+        [["root", "A file from this session was not sent: " + res.error]],
+      )
+      assert.doesNotMatch(
+        r.notices[0].text,
+        /link\.txt|big\.bin|empty\.txt|sbf-/,
+      )
+    }
+    // a spool that cannot be written, for the tool and for the diff
+    await writeFile(r.spool, "not a directory")
+    await writeFile(join(r.home, "note.txt"), "x")
+    for (const send of [
+      () => r.bridge.sendFile("root", { path: "note.txt" }),
+      () => r.bridge.sendDiff("root"),
+    ]) {
+      r.notices.length = 0
+      assert.equal((await send()).ok, false)
+      assert.equal(r.notices.length, 1, JSON.stringify(r.notices))
+    }
     await r.stop()
   })
 

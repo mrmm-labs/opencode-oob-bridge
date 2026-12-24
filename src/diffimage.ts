@@ -24,7 +24,9 @@ export type DiffOptions = {
 export const DEFAULT_EXCLUDE = [
   "**/.env*",
   "**/*.pem",
+  "**/*.key",
   "**/*secret*",
+  "**/*secret*/**",
   "**/id_*",
 ]
 
@@ -119,11 +121,55 @@ const BACKGROUND: Record<Kind, number> = {
   note: BG,
 }
 
-const matchers = (exclude: string[]) => exclude.map(globToRegExp)
+const matchers = (exclude: string[]) =>
+  exclude.map((g) => new RegExp(globToRegExp(g).source, "i"))
 
 const hidden = (file: string, re: RegExp[]) => {
   const f = file.replace(/\\/g, "/")
   return re.some((r) => r.test(f))
+}
+
+/** The names in a patch's head: a renamed or copied file keeps its old one there. */
+const HEAD_NAME =
+  /^(?:(?:rename|copy) (?:from|to) |(?:---|\+\+\+) (?:[ab]\/)?)([^\t\n]+)/gm
+
+/** A line of a hunk: added, removed or context. File head lines are not. */
+const BODY = /^(?![-+]{3} )([-+ ])(.*)$/gm
+
+/**
+ * The files with the hidden ones marked, and every line or assigned value of a
+ * hidden file masked in the others: a secret renamed or copied keeps its text.
+ */
+function guard(files: DiffFile[], o: DiffOptions) {
+  const re = matchers(o.exclude)
+  const marked = files.map((f) => ({
+    ...f,
+    hide: [
+      f.file,
+      ...[...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)].map((m) => m[1]),
+    ].some((n) => hidden(n, re)),
+  }))
+  const secrets = new Set<string>()
+  for (const f of marked.filter((f) => f.hide))
+    for (const [, , line] of f.patch.matchAll(BODY)) {
+      const text = line.trim()
+      if (text.length >= 8) secrets.add(text)
+      const value = /[=:]\s*["']?([^"'\s,;]{6,})/.exec(text)?.[1]
+      if (value) secrets.add(value)
+    }
+  // longest first, so a whole line goes before the value inside it
+  const known = [...secrets].sort((a, b) => b.length - a.length)
+  return marked.map((f) =>
+    f.hide
+      ? f
+      : {
+          ...f,
+          patch: f.patch.replace(BODY, (_, sign: string, line: string) => {
+            for (const s of known) line = line.split(s).join("[redacted]")
+            return sign + line
+          }),
+        },
+  )
 }
 
 const BINARY = /^Binary files .* differ$|^GIT binary patch/m
@@ -148,11 +194,10 @@ function wrap(kind: Kind, text: string, width: number, number?: number): Row[] {
   return rows
 }
 
-function rowsOf(f: DiffFile, o: DiffOptions, re: RegExp[]): Row[] {
+function rowsOf(f: DiffFile & { hide: boolean }, o: DiffOptions): Row[] {
   const name = o.name ? o.name(f.file) : f.file
   const out = wrap("file", header(f, name), COLUMNS)
-  if (hidden(f.file, re))
-    return [...out, ...wrap("note", "content hidden", COLUMNS)]
+  if (f.hide) return [...out, ...wrap("note", "content hidden", COLUMNS)]
   const patch = filterSecrets(f.patch)
   if (BINARY.test(patch) || (!patch.trim() && !f.additions && !f.deletions))
     return [...out, ...wrap("note", "binary, not shown", COLUMNS)]
@@ -248,8 +293,7 @@ export async function drawDiff(
   o: DiffOptions,
   encode: typeof encodePng = encodePng,
 ): Promise<Drawn> {
-  const re = matchers(o.exclude)
-  const rows = files.flatMap((f) => rowsOf(f, o, re))
+  const rows = guard(files, o).flatMap((f) => rowsOf(f, o))
   const pages: Row[][] = []
   for (let i = 0; i < rows.length; i += ROWS_PER_IMAGE)
     pages.push(rows.slice(i, i + ROWS_PER_IMAGE))
@@ -272,9 +316,8 @@ export function buildPatch(
   o: DiffOptions,
   limit = MAX_PATCH_BYTES,
 ): string {
-  const re = matchers(o.exclude)
-  const text = files
-    .filter((f) => !hidden(f.file, re))
+  const text = guard(files, o)
+    .filter((f) => !f.hide)
     .map((f) => filterSecrets(f.patch).replace(/\s+$/, ""))
     .filter(Boolean)
     .join("\n")
@@ -287,9 +330,8 @@ export function buildPatch(
 
 /** The files by name, and which are hidden. */
 export function fileList(files: DiffFile[], o: DiffOptions): string[] {
-  const re = matchers(o.exclude)
-  return files.map((f) => {
+  return guard(files, o).map((f) => {
     const name = o.name ? o.name(f.file) : f.file
-    return hidden(f.file, re) ? `${name} (content hidden)` : name
+    return f.hide ? `${name} (content hidden)` : name
   })
 }
