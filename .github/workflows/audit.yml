@@ -1,0 +1,24 @@
+name: Audit
+
+# The daily run catches an advisory published while nothing is committed.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: node --test scripts/audit-check.test.mjs
+      - run: node scripts/audit-check.mjs
