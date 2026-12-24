@@ -16,7 +16,9 @@ import { URL_RE } from "./util.ts"
 export const SERVICE = "opencode/oob-bridge"
 export const SCOPE = "opencode-oob-bridge"
 const MAX_QUEUE = 2000
-const LOG_EVERY_MS = 60_000
+// The wait before the next try of a collector that did not answer, doubled per failure.
+const BACKOFF_MS = 5000
+const BACKOFF_MAX_MS = 5 * 60_000
 
 export type Attr = string | number | boolean | undefined
 export type Labels = Record<string, Attr>
@@ -271,13 +273,14 @@ export function resolveOtel(
 
 /**
  * Buffers spans and metrics and posts them every few seconds. A failed post is
- * dropped, never retried.
+ * dropped, never retried; while the collector is away, what comes next waits.
  */
 export class Telemetry {
   readonly metrics = new MetricBuffer()
   private queue: Span[] = []
   private timer: ReturnType<typeof setTimeout> | undefined
-  private lastLog = 0
+  /** Set while the collector is away. */
+  private outage: { since: number; wait: number; until: number } | undefined
   private readonly onExit = () => void this.flush()
   private readonly target: OtelTarget | undefined
   private readonly post: Post
@@ -303,9 +306,9 @@ export class Telemetry {
     return this.target !== undefined
   }
 
-  private arm(): void {
+  private arm(ms = this.everyMs): void {
     if (this.timer) return
-    this.timer = setTimeout(() => void this.flush(), this.everyMs)
+    this.timer = setTimeout(() => void this.flush(), ms)
     ;(this.timer as { unref?: () => void }).unref?.()
   }
 
@@ -393,20 +396,38 @@ export class Telemetry {
     this.arm()
   }
 
-  private failed(what: string): void {
-    const t = this.now()
-    if (t - this.lastLog < LOG_EVERY_MS) return
-    this.lastLog = t
-    log("otel_export_failed", { what })
+  /** One line when an outage starts and one when it ends. */
+  private settle(failure: string | undefined): void {
+    const now = this.now()
+    if (failure === undefined) {
+      if (this.outage)
+        log("otel_export_recovered", { ms: now - this.outage.since })
+      this.outage = undefined
+      return
+    }
+    if (!this.outage) log("otel_export_failed", { what: failure })
+    const wait = Math.min(
+      this.outage ? this.outage.wait * 2 : BACKOFF_MS,
+      BACKOFF_MAX_MS,
+    )
+    this.outage = {
+      since: this.outage?.since ?? now,
+      wait,
+      until: now + wait,
+    }
   }
 
-  async flush(): Promise<void> {
+  async flush(last = false): Promise<void> {
+    clearTimeout(this.timer)
     this.timer = undefined
     const t = this.target
+    const backoff = (this.outage?.until ?? 0) - this.now()
+    if (backoff > 0 && !last) return this.arm(backoff)
     const spans = this.queue.splice(0)
     const metrics = this.metrics.drain()
     if (!t) return
     const base = t.endpoint.replace(/\/+$/, "")
+    let failure: string | undefined
     const send = async (path: string, body: object) => {
       try {
         const res = await this.post(`${base}${path}`, {
@@ -415,22 +436,26 @@ export class Telemetry {
           body: JSON.stringify(body),
           signal: AbortSignal.timeout(5000),
         })
-        if (!res.ok) this.failed(`${path} HTTP ${res.status}`)
+        if (!res.ok) failure = `${path} HTTP ${res.status}`
         await res.body?.cancel()
       } catch (err) {
         // A missing collector must never slow or break a session.
-        this.failed(`${path} ${(err as Error).name}`)
+        const e = err as Error & { code?: string; cause?: { code?: string } }
+        failure = [path, e.name, e.cause?.code ?? e.code]
+          .filter(Boolean)
+          .join(" ")
       }
     }
     await Promise.all([
       spans.length ? send("/v1/traces", encodeSpans(spans)) : undefined,
       metrics ? send("/v1/metrics", metrics) : undefined,
     ])
+    if (spans.length || metrics) this.settle(failure)
   }
 
   async dispose(): Promise<void> {
     process.off?.("beforeExit", this.onExit)
-    await this.flush()
+    await this.flush(true)
   }
 }
 

@@ -794,7 +794,8 @@ telemetry, so these spans join the session's trace.
 
 Attributes are ids, kinds, counts and timings only. Message text, titles, answers, tokens, chat
 ids and URLs are never exported. Data is batched every few seconds in a bounded queue (the oldest
-is dropped), sent on exit, and a failed export is dropped and logged at most once a minute; it
+is dropped), sent on exit, and a failed export is dropped. While the collector is away the bridge backs off (up to 5 minutes)
+and logs once per outage and once on recovery; it
 never affects a session.
 
 ## Which sessions are mirrored
