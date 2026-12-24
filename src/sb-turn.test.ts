@@ -127,11 +127,20 @@ describe("turn reports for the core", () => {
 })
 
 describe("turn reports published under sb", () => {
-  it("cuts long text on a character boundary with a marker", () => {
-    assert.equal(turnText("short"), "short")
-    for (const pad of ["", "a"]) {
-      const t = turnText(pad + "😀".repeat(60_000))
-      assert.ok(t.length <= 100_000)
+  it("cuts nothing up to 100000 characters, however many bytes or UTF-16 units they take", () => {
+    for (const rune of ["€", "😀"]) {
+      for (const n of [99_999, 100_000]) {
+        const text = rune.repeat(n)
+        assert.equal(turnText(text), text)
+      }
+    }
+  })
+
+  it("past 100000 characters says first and last that it is cut, with the length", () => {
+    for (const rune of ["€", "😀"]) {
+      const t = turnText(rune.repeat(100_001))
+      assert.equal([...t].length, 100_000)
+      assert.ok(t.startsWith("⚠️ Cut: this reply has 100001 characters"))
       assert.match(t, /\n…\(truncated\)$/)
       assert.ok(t.isWellFormed())
     }

@@ -120,17 +120,21 @@ export function mapEvent(
 
 const bad = (what: string) => new Error(what)
 
-/** The schema's bound of `turn.text`. */
+/** The schema's bound of `turn.text`, in characters (code points, as the core counts them). */
 const TEXT_MAX = 100_000
 const CUT = "\n…(truncated)"
 
-/** A reply within the schema's bound, cut between characters and marked. */
+/** A reply within the schema's bound. A longer one is cut between characters and says so first, where the chat shows it, and last, with its length. */
 export function turnText(text: string): string {
   if (text.length <= TEXT_MAX) return text
-  let n = TEXT_MAX - CUT.length
-  const last = text.charCodeAt(n - 1)
-  if (last >= 0xd800 && last <= 0xdbff) n--
-  return text.slice(0, n) + CUT
+  const chars = Array.from(text)
+  if (chars.length <= TEXT_MAX) return text
+  const head = `⚠️ Cut: this reply has ${chars.length} characters; only its start is here.\n\n`
+  return (
+    head +
+    chars.slice(0, TEXT_MAX - [...head].length - CUT.length).join("") +
+    CUT
+  )
 }
 
 /** The host the core commands run against: the bridge's actions, which check `chat.deny` and resolve models and agents. A refusal is a throw, which the executor reports as a host failure. */
