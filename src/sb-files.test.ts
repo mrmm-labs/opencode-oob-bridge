@@ -93,11 +93,16 @@ async function rig(
   router.set("root", true)
   const bridge = new Bridge(cfg, host, [], new PendingStore(), router)
   const sent: Sent[] = []
+  const notices: { session: string; id: string; text: string }[] = []
   const logs: unknown[] = []
   const mod = {
     socketCore: () => ({}),
     startBridgeClient: () => ({
       publish: async (type: string, data: Sent) => {
+        if (type === "local.opencode.session.notice") {
+          notices.push(data as never)
+          return
+        }
         if (o.refuse) throw new Error("bad_data " + JSON.stringify(data))
         if (type === "local.opencode.file.send") sent.push(data)
       },
@@ -123,7 +128,7 @@ async function rig(
     await bridge.stop()
     await sb.stop()
   }
-  return { bridge, home, spool, root, sent, logs, spooled, stop }
+  return { bridge, home, spool, root, sent, notices, logs, spooled, stop }
 }
 
 describe("sb transport: files out", () => {
@@ -267,6 +272,40 @@ describe("sb transport: files out", () => {
       assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
     }
     assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
+    await r.stop()
+  })
+
+  it("says each refused file once in the topic, and no path", async () => {
+    const r = await rig()
+    await writeFile(join(r.root, "outside.txt"), "x")
+    await symlink(join(r.root, "outside.txt"), join(r.home, "link.txt"))
+    await writeFile(join(r.home, "big.bin"), "")
+    await truncate(join(r.home, "big.bin"), MAX_FILE_BYTES + 1)
+    await writeFile(join(r.home, "empty.txt"), "")
+    for (const path of ["link.txt", "big.bin", "empty.txt"]) {
+      r.notices.length = 0
+      const res = await r.bridge.sendFile("root", { path })
+      assert.ok(!res.ok)
+      assert.deepEqual(
+        r.notices.map((n) => [n.session, n.text]),
+        [["root", "A file from this session was not sent: " + res.error]],
+      )
+      assert.doesNotMatch(
+        r.notices[0].text,
+        /link\.txt|big\.bin|empty\.txt|sbf-/,
+      )
+    }
+    // a spool that cannot be written, for the tool and for the diff
+    await writeFile(r.spool, "not a directory")
+    await writeFile(join(r.home, "note.txt"), "x")
+    for (const send of [
+      () => r.bridge.sendFile("root", { path: "note.txt" }),
+      () => r.bridge.sendDiff("root"),
+    ]) {
+      r.notices.length = 0
+      assert.equal((await send()).ok, false)
+      assert.equal(r.notices.length, 1, JSON.stringify(r.notices))
+    }
     await r.stop()
   })
 

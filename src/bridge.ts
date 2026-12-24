@@ -474,7 +474,10 @@ export const PERM_DIGEST_GAP_MS = 10_000
 /** The file side of a channel, for a transport that runs no channel here. */
 export type Outlet = Required<
   Pick<Connector, "id" | "file" | "photos" | "document">
->
+> & {
+  /** Says one line in the session's topic. Never throws. */
+  notice(session: string, text: string): Promise<void>
+}
 
 export type TurnReport = {
   session: string
@@ -3015,7 +3018,15 @@ export class Bridge {
       as: input.as,
       cwd: r.root?.directory,
     })
-    if (!prep.ok) return prep
+    const refused = async (error: string): Promise<FileOutcome> => {
+      // the caller gets the error; the topic is told here, under transport `sb` only
+      await this.outlet?.notice(
+        r.rootID,
+        "A file from this session was not sent: " + error,
+      )
+      return { ok: false, error }
+    }
+    if (!prep.ok) return refused(prep.error)
     const caption =
       typeof input.caption === "string"
         ? redact(input.caption, this.cfg.chat.redact).slice(0, CAPTION_MAX)
@@ -3055,7 +3066,7 @@ export class Bridge {
             ? `queued the ${file.kind} for the chat`
             : `sent ${file.kind} to the Telegram topic`,
         }
-      : { ok: false, error: res?.error ?? "could not send the file" }
+      : refused(res?.error ?? "could not send the file")
   }
 
   private async postReply(r: Routed, text: string) {
@@ -3402,8 +3413,9 @@ export class Bridge {
         { a: 0, d: 0 },
       )
       const head = `📄 Diff · ${files.length} file${files.length === 1 ? "" : "s"} +${total.a} -${total.d}`
+      let photos: boolean | undefined = true
       if (drawn?.images.length)
-        await this.safely(out, async () =>
+        photos = await this.safely(out, async () =>
           out.photos?.(
             r.session,
             drawn.images,
@@ -3428,6 +3440,8 @@ export class Bridge {
       const sent = await this.safely(out, async () =>
         out.document?.(r.session, "changes.patch", patch, caption),
       )
+      if (!sent || !photos)
+        await this.outlet?.notice(r.rootID, "The diff was not sent in full.")
       return sent ? yes("Diff sent.") : no("Could not send the diff.")
     } catch (err) {
       if (err instanceof Refused) return no(err.message)
