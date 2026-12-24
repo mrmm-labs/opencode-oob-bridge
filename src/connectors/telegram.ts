@@ -8,7 +8,7 @@
  * replying to the message with numbers or text. Only the paired chat is
  * heard; everything else is dropped unread.
  */
-import { createHash, randomInt } from "node:crypto"
+import { createHash, randomInt, randomUUID } from "node:crypto"
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
@@ -42,6 +42,7 @@ import { isObject, sleep, truncate, URL_RE } from "../util.ts"
 import { globToRegExp } from "../routing.ts"
 import { Muted, SendBudget, VISIBLE, type Rate } from "./telegram-budget.ts"
 import { Inbox } from "./telegram-inbox.ts"
+import { ReplyStore, type PendingReply } from "./telegram-replies.ts"
 import { closeFences, splitReply } from "./telegram-markdown.ts"
 import {
   esc,
@@ -179,6 +180,8 @@ export type TelegramOptions = {
   reactGapMs?: number
   /** How long a reply that could not be posted waits before it is tried once more. */
   finalRetryMs?: number
+  /** Where the replies waiting for a retry are kept across restarts. */
+  repliesFile?: string
   /** Where session topics of a forum chat are remembered across restarts. */
   topicsFile?: string
   /** Where documents the model cannot take inline are saved, one folder per session. Without it they are refused. */
@@ -526,6 +529,7 @@ export class TelegramConnector implements Connector {
   constructor(opts: TelegramOptions, enabled = true) {
     this.opts = opts
     this.inbox = new Inbox(opts.inboxFile)
+    this.replies = new ReplyStore(opts.repliesFile)
     this.id = opts.name ?? "telegram"
     this.enabled = enabled
     this.chatId = opts.chatId
@@ -550,10 +554,32 @@ export class TelegramConnector implements Connector {
       this.pulses.clear()
       for (const st of this.streams.values()) clearTimeout(st.timer)
       this.streams.clear()
+      // The next owner of the reply file sends what is left in it.
+      for (const t of this.retries) clearTimeout(t)
+      this.retries.clear()
     })
+    void this.resumeReplies()
     void this.register()
     void this.sweepApps()
     this.poll()
+  }
+
+  private readonly replies: ReplyStore
+  private readonly retries = new Set<ReturnType<typeof setTimeout>>()
+
+  private async resumeReplies(): Promise<void> {
+    for (const [key, r] of await this.replies.load(this.now()))
+      this.retryLater(this.opts.finalRetryMs ?? FINAL_RETRY_MS, key, r)
+  }
+
+  private retryLater(ms: number, key: string, r: PendingReply): void {
+    if (this.signal?.aborted) return
+    const timer = setTimeout(() => {
+      this.retries.delete(timer)
+      void this.reply(r.session, r.text, r.attempt, r.shown, r.ids, key, r.since)
+    }, ms)
+    timer.unref?.()
+    this.retries.add(timer)
   }
 
   private app: { url: string; link?: string } | undefined
@@ -3523,6 +3549,8 @@ export class TelegramConnector implements Connector {
     attempt = 0,
     kept?: Stream["shown"],
     waiting?: number[],
+    key?: string,
+    since?: number,
   ): Promise<{ parts: number; documents: number } | undefined> {
     if (!this.chatId) {
       traces.annotate({ reason: "no chat id" })
@@ -3584,6 +3612,7 @@ export class TelegramConnector implements Connector {
           { field: "document", name: "reply.md", data: text },
         )
       if (attempt) log("reply_retried", { session: session.id, attempt })
+      if (key) await this.replies.delete(key)
       if (kept) for (const id of ids) void this.react(id, "done")
       else this.replied(session.id)
       return { parts: messages.length, documents: rest ? 1 : 0 }
@@ -3597,19 +3626,27 @@ export class TelegramConnector implements Connector {
         attempt === 0 || transient(err as Error)
           ? FINAL_RETRY_STEPS[attempt]
           : undefined
-      if (step === undefined)
+      if (step === undefined) {
         log("reply_dropped", {
           session: session.id,
           attempts: attempt + 1,
           reason,
         })
-      else {
+        if (key) await this.replies.delete(key)
+      } else {
         const ms = step * (this.opts.finalRetryMs ?? FINAL_RETRY_MS)
         log("reply_retry", { session: session.id, attempt, reason, ms })
-        const timer = setTimeout(() => {
-          void this.reply(session, text, attempt + 1, shown, ids)
-        }, ms)
-        timer.unref?.()
+        const pending = {
+          session,
+          text,
+          attempt: attempt + 1,
+          shown,
+          ids,
+          since: since ?? this.now(),
+        }
+        key ??= randomUUID()
+        await this.replies.set(key, pending)
+        this.retryLater(ms, key, pending)
       }
       return undefined
     }
@@ -3989,6 +4026,7 @@ export const telegramType: ConnectorType<TelegramConfig> = {
       media: o.media,
       offsetFile: join(env.dir, `${env.name}-offset.json`),
       inboxFile: join(env.dir, `${env.name}-inbox.jsonl`),
+      repliesFile: join(env.dir, `${env.name}-replies.json`),
       topicsFile: join(env.dir, `${env.name}-topics.json`),
       filesDir: join(env.dir, `${env.name}-files`),
       operator: typeof operator === "string" ? operator : undefined,
