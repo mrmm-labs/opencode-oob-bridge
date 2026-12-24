@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -11,6 +11,7 @@ import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
 import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
 import { SCOPE, SERVICE, Telemetry, resolveOtel, traceIdFor } from "./otel.ts"
+import { flushLog } from "./logger.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
 
@@ -204,6 +205,57 @@ describe("telemetry encoding", () => {
     u.begin("s").end()
     await u.flush()
     await u.dispose()
+  })
+
+  it("backs off while the collector is away, and logs once per outage and once on recovery", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "oob-")), "bridge.log")
+    const prev = process.env.OPENCODE_OOB_BRIDGE_LOG
+    process.env.OPENCODE_OOB_BRIDGE_LOG = file
+    try {
+      const c = collector()
+      let up = false
+      let tries = 0
+      let now = 0
+      const t = new Telemetry(
+        target,
+        async (url, init) => {
+          tries++
+          if (!up)
+            throw Object.assign(new TypeError("fetch failed"), {
+              cause: { code: "ECONNREFUSED" },
+            })
+          return c.post(url, init)
+        },
+        60_000,
+        () => now,
+      )
+      // One span every 2 s for an hour of outage.
+      for (; now < 3_600_000; now += 2000) {
+        t.begin("s").end()
+        await t.flush()
+      }
+      assert.ok(tries <= 20, `${tries} posts in an hour without a collector`)
+      up = true
+      now += 5 * 60_000
+      await t.flush()
+      t.begin("after").end()
+      await t.flush()
+      assert.ok(c.spans().length > 1, "what waited is sent")
+      await flushLog()
+      const lines = (await readFile(file, "utf8"))
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l))
+      assert.deepEqual(
+        lines.map((l) => l.event),
+        ["otel_export_failed", "otel_export_recovered"],
+      )
+      assert.match(lines[0].what, /ECONNREFUSED/)
+      await t.dispose()
+    } finally {
+      if (prev === undefined) delete process.env.OPENCODE_OOB_BRIDGE_LOG
+      else process.env.OPENCODE_OOB_BRIDGE_LOG = prev
+    }
   })
 
   it("flushes what is queued on dispose", async () => {
