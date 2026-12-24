@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile } from "node:fs/promises"
+import { mkdtemp, readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -124,6 +124,43 @@ describe("a final reply the connection keeps resetting", () => {
     await c.reply(session, "the answer")
     await sleep(500)
     assert.equal(tg.of("sendMessage").length, 2)
+    await tg.close()
+  })
+})
+
+/** A connector over a reply file, on a connection that is down or up. */
+function over(tg: Awaited<ReturnType<typeof fakeTelegram>>, repliesFile: string, up: boolean) {
+  return new TelegramConnector({
+    token: async () => tg.token,
+    chatId: "-1004242",
+    apiBase: tg.url,
+    fetch: async (url, init) => {
+      if (!up && String(url).endsWith("/sendMessage"))
+        throw Object.assign(new TypeError("fetch failed"), {
+          cause: { code: "ECONNRESET" },
+        })
+      return fetch(url, init)
+    },
+    repliesFile,
+    finalRetryMs: up ? 10 : 60_000,
+  })
+}
+
+describe("a pending final reply", () => {
+  it("is delivered by the next process after a restart, from a file only its owner reads", async () => {
+    const tg = await fakeTelegram()
+    tg.forum = true
+    const file = join(await mkdtemp(join(tmpdir(), "oob-")), "replies.json")
+    await over(tg, file, false).reply(session, "the answer")
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+    const stop = new AbortController()
+    over(tg, file, true).start(async () => {}, stop.signal)
+    const sent = await tg.waitFor(() => tg.of("sendMessage")[0])
+    assert.match(JSON.stringify(sent), /the answer/)
+    for (let i = 0; i < 100 && (await readFile(file, "utf8")) !== "[]"; i++)
+      await sleep(10)
+    assert.equal(await readFile(file, "utf8"), "[]")
+    stop.abort()
     await tg.close()
   })
 })
