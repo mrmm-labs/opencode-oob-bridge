@@ -126,6 +126,18 @@ const DRAFT_REFRESH_MS = 20_000
 /** After a refused draft, edits are used for this long. */
 const DRAFT_BACKOFF_MS = 10 * 60_000
 const FINAL_RETRY_MS = 20_000
+/** The waits before each retry of a final reply, in multiples of the first: 20 s, 1 min, 5 min, 15 min. */
+const FINAL_RETRY_STEPS = [1, 3, 15, 45]
+/** A reply Telegram itself refused will be refused again; anything else may pass. */
+const transient = (err: Error) =>
+  !(err instanceof Muted) && !/failed: HTTP 4(?!29)/.test(err.message)
+/** Why a send failed, fit for the log: a fetch error hides its code in `cause`. */
+const reasonOf = (err: Error) => {
+  const e = err as Error & { code?: string; cause?: { code?: string } }
+  return filterSecrets(
+    [e.message, e.cause?.code ?? e.code].filter(Boolean).join(" "),
+  )
+}
 /** What a person reads of a message: its HTML without the tags. */
 const plain = (html: string) => html.replace(/<[^>]*>/g, "").trimEnd()
 // Streamed text moves to a new message past this many characters of HTML.
@@ -3508,13 +3520,17 @@ export class TelegramConnector implements Connector {
   async reply(
     session: NonNullable<Push["session"]>,
     text: string,
-    retry = true,
+    attempt = 0,
     kept?: Stream["shown"],
     waiting?: number[],
   ): Promise<{ parts: number; documents: number } | undefined> {
-    if (!this.chatId) return undefined
-    const st = this.streams.get(session.id)
-    this.streams.delete(session.id)
+    if (!this.chatId) {
+      traces.annotate({ reason: "no chat id" })
+      return undefined
+    }
+    // A retry leaves alone the stream of a turn that started since.
+    const st = attempt ? undefined : this.streams.get(session.id)
+    if (!attempt) this.streams.delete(session.id)
     if (st) {
       clearTimeout(st.timer)
       clearTimeout(st.refresh)
@@ -3567,16 +3583,32 @@ export class TelegramConnector implements Connector {
           },
           { field: "document", name: "reply.md", data: text },
         )
+      if (attempt) log("reply_retried", { session: session.id, attempt })
       if (kept) for (const id of ids) void this.react(id, "done")
       else this.replied(session.id)
       return { parts: messages.length, documents: rest ? 1 : 0 }
     } catch (err) {
       this.fail(err)
       if (!kept) this.replied(session.id, "failed")
-      if (retry) {
+      const reason = reasonOf(err as Error)
+      traces.annotate({ reason })
+      // Any failure gets one more try; only one that may pass gets the longer ones.
+      const step =
+        attempt === 0 || transient(err as Error)
+          ? FINAL_RETRY_STEPS[attempt]
+          : undefined
+      if (step === undefined)
+        log("reply_dropped", {
+          session: session.id,
+          attempts: attempt + 1,
+          reason,
+        })
+      else {
+        const ms = step * (this.opts.finalRetryMs ?? FINAL_RETRY_MS)
+        log("reply_retry", { session: session.id, attempt, reason, ms })
         const timer = setTimeout(() => {
-          void this.reply(session, text, false, shown, ids)
-        }, this.opts.finalRetryMs ?? FINAL_RETRY_MS)
+          void this.reply(session, text, attempt + 1, shown, ids)
+        }, ms)
         timer.unref?.()
       }
       return undefined
