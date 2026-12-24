@@ -130,7 +130,11 @@ export function turnText(text: string): string {
   const chars = Array.from(text)
   if (chars.length <= TEXT_MAX) return text
   const head = `⚠️ Cut: this reply has ${chars.length} characters; only its start is here.\n\n`
-  return head + chars.slice(0, TEXT_MAX - [...head].length - CUT.length).join("") + CUT
+  return (
+    head +
+    chars.slice(0, TEXT_MAX - [...head].length - CUT.length).join("") +
+    CUT
+  )
 }
 
 /** The host the core commands run against: the bridge's actions, which check `chat.deny` and resolve models and agents. A refusal is a throw, which the executor reports as a host failure. */
