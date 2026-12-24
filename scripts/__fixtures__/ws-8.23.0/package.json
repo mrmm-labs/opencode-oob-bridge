@@ -1,0 +1,7 @@
+{
+  "name": "audit-fixture",
+  "private": true,
+  "dependencies": {
+    "ws": "^8.23.0"
+  }
+}
