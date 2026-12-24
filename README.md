@@ -1092,7 +1092,12 @@ channels, and it runs what the core sends back.
   redacted by `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers
   (outcome, files, lines added and removed, seconds) under the same `turnCard` rules as `direct`.
   The card carries no file names, summary or buttons, and the core may shorten the text further.
-- Not carried yet: files, streaming of a running turn, session state. A session starts reading
+- Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads
+  from) is set: `oob_send_file` and the diff (images and `changes.patch`) are written there
+  (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files
+  as in `direct`. The tool answers that the file is queued, not delivered. An empty file is refused.
+  No card button carries the diff yet.
+- Not carried yet: files sent from the chat, streaming of a running turn, session state. A session starts reading
   commands at its first event after the bridge starts.
 - Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart
   OpenCode. Allow up to 5 seconds for the old poller to let go. Rollback: remove `transport` and
