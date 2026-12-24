@@ -1087,7 +1087,12 @@ channels, and it runs what the core sends back.
 - `/oob status` and the sidebar show the transport's lines: the bridge's queue and the core's
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.
-- Not carried yet: turn text and cards, session state, files from a chat. A session starts reading
+- Chat can be switched on for a session without a channel selected here: the channel is the core's.
+- A finished turn is reported too: the final answer (only with chat on and a turn that did not fail,
+  redacted by `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers
+  (outcome, files, lines added and removed, seconds) under the same `turnCard` rules as `direct`.
+  The card carries no file names, summary or buttons, and the core may shorten the text further.
+- Not carried yet: files, streaming of a running turn, session state. A session starts reading
   commands at its first event after the bridge starts.
 - Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart
   OpenCode. Allow up to 5 seconds for the old poller to let go. Rollback: remove `transport` and
