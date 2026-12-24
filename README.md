@@ -1099,8 +1099,9 @@ channels, and it runs what the core sends back.
   as in `direct`. The tool answers that the file is queued, not delivered. An empty file is refused. A file the
   bridge refuses or cannot write is also said once in the session's topic.
   No card button carries the diff yet.
-- Not carried yet: files sent from the chat, streaming of a running turn, session state. A session starts reading
-  commands at its first event after the bridge starts.
+- Not carried yet: files sent from the chat, streaming of a running turn, session state. A session with chat on reads
+  what the chat sends from the moment the bridge starts, under the name `chat:SESSION` on the core; a
+  session with chat off, from the first question or permission it asks.
 - Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart
   OpenCode. Allow up to 5 seconds for the old poller to let go. Rollback: remove `transport` and
   restart.

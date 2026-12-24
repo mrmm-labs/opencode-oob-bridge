@@ -669,6 +669,8 @@ async function boot(
     await sessions.ensure(id)
     sessions.apply(ev)
     core.event(ev.type, id ? sessions.root(id) : undefined)
+    // The session's own id: a deleted child must not end its parent's reader.
+    if (ev.type === "session.deleted" && id) void sb?.deleted(id)
     if ((EVENTS as string[]).includes(ev.type)) {
       void bridge.onEvent(ev as unknown as BridgeEvent)
       void sb
