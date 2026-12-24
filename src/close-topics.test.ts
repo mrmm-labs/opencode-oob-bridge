@@ -36,6 +36,7 @@ async function rig(
     pending?: string
     headless?: "project" | "session"
     close?: boolean
+    gapMs?: number
   } = { sessions: [] },
 ) {
   const tg = await fakeTelegram()
@@ -65,7 +66,7 @@ async function rig(
     offsetFile: join(dir, "offset.json"),
     pollSeconds: 1,
     backoff: { min: 10, max: 40 },
-    rate: { gapMs: 0, perMinute: 600 },
+    rate: { gapMs: o.gapMs ?? 0, perMinute: 600 },
     topics: {
       headless: o.headless ?? "session",
       ...(o.close === undefined ? {} : { closeHeadless: o.close }),
@@ -402,5 +403,83 @@ describe("a shared agents topic", () => {
     await r.tg.waitFor(() => r.reopens()[0])
     assert.deepEqual(r.reopens(), [40])
     await r.done()
+  })
+})
+
+describe("a close Telegram refuses", () => {
+  const topics = { [key("ses_a")]: { thread: 11, name: "shop · reviewer-1" } }
+  /** Viewed, so the sweep at start leaves it to the test. */
+  const viewed = () => [info("ses_a", { viewed: true })]
+  const failures = (lines: any[]) =>
+    lines.filter((l) => l.event === "telegram_topic_close_failed")
+
+  it("a topic that is gone is forgotten after one call, and the next message opens a new one", async () => {
+    const r = await rig({ sessions: viewed(), topics })
+    r.tg.fail("closeForumTopic", 400, {
+      description: "Bad Request: TOPIC_ID_INVALID",
+    })
+    for (let i = 0; i < 4; i++) await r.channel.closeTopic("ses_a", "idle")
+    assert.deepEqual(r.closes(), [11])
+    assert.equal((await r.saved())[key("ses_a")], undefined)
+    assert.deepEqual(await r.channel.topicSessions(), [])
+
+    await r.bridge.onEvent({
+      type: "form.created",
+      data: {
+        form: {
+          id: "frm_gone",
+          sessionID: "ses_a",
+          title: "Questions",
+          metadata: { kind: "question" },
+          fields: [{ key: "q0", type: "string", description: "Deploy?" }],
+        },
+      },
+    } as unknown as BridgeEvent)
+    const sent = await r.tg.waitFor(() => r.tg.of("sendMessage")[0])
+    assert.equal(r.tg.of("createForumTopic").length, 1)
+    const thread = (await r.saved())[key("ses_a")].thread
+    assert.notEqual(thread, 11)
+    assert.equal(sent.body.message_thread_id, thread)
+    await r.done()
+  })
+
+  it("a close dropped because the person is present is not a failure", async () => {
+    await withLog(async (lines) => {
+      const r = await rig({
+        sessions: [...viewed(), info("ses_b", { viewed: true })],
+        topics: { ...topics, [key("ses_b")]: { thread: 12 } },
+        gapMs: 60_000,
+      })
+      // The first call takes the free slot of the send budget; the second waits in its queue.
+      await r.channel.closeTopic("ses_b", "idle")
+      const waiting = r.channel.closeTopic("ses_a", "idle")
+      await r.quiet()
+      r.channel.hush()
+      assert.equal(await waiting, false)
+      assert.deepEqual(r.closes(), [12])
+      assert.equal((await r.saved())[key("ses_a")].closed, undefined)
+      assert.deepEqual(failures(await lines()), [])
+      await r.done()
+    })
+  })
+
+  it("any other error is logged and tried again", async () => {
+    await withLog(async (lines) => {
+      const r = await rig({ sessions: viewed(), topics })
+      r.tg.fail("closeForumTopic", 500)
+      assert.equal(await r.channel.closeTopic("ses_a", "idle"), false)
+      const real = (r.channel as any).fetch
+      // Twice: a call on a dead connection is sent once more.
+      let resets = 2
+      ;(r.channel as any).fetch = (url: string, init: RequestInit) =>
+        url.endsWith("/closeForumTopic") && resets-- > 0
+          ? Promise.reject(new Error("read ECONNRESET"))
+          : real(url, init)
+      assert.equal(await r.channel.closeTopic("ses_a", "idle"), false)
+      assert.equal(await r.channel.closeTopic("ses_a", "idle"), true)
+      assert.equal(failures(await lines()).length, 2)
+      assert.equal((await r.saved())[key("ses_a")].closed, true)
+      await r.done()
+    })
   })
 })
