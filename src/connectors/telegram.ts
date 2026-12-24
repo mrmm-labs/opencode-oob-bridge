@@ -129,6 +129,14 @@ const DRAFT_BACKOFF_MS = 10 * 60_000
 const FINAL_RETRY_MS = 20_000
 /** The waits before each retry of a final reply, in multiples of the first: 20 s, 1 min, 5 min, 15 min. */
 const FINAL_RETRY_STEPS = [1, 3, 15, 45]
+/** More held replies than this go out as one summary. */
+const HELD_SUMMARY_OVER = 3
+const stamp = (ms: number) => {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+const delayed = (since: number) => `⏳ Delayed reply from ${stamp(since)}`
 /** A reply Telegram itself refused will be refused again; anything else may pass. */
 const transient = (err: Error) =>
   !(err instanceof Muted) && !/failed: HTTP 4(?!29)/.test(err.message)
@@ -557,8 +565,10 @@ export class TelegramConnector implements Connector {
       // The next owner of the reply file sends what is left in it.
       for (const t of this.retries) clearTimeout(t)
       this.retries.clear()
+      clearTimeout(this.holdTimer)
+      this.holdTimer = undefined
     })
-    void this.resumeReplies()
+    this.resumed = this.resumeReplies()
     void this.register()
     void this.sweepApps()
     this.poll()
@@ -566,28 +576,168 @@ export class TelegramConnector implements Connector {
 
   private readonly replies: ReplyStore
   private readonly retries = new Set<ReturnType<typeof setTimeout>>()
+  private resumed: Promise<void> | undefined
+  private holdTimer: ReturnType<typeof setTimeout> | undefined
+  private flushing: Promise<void> | undefined
+  private holdFailures = 0
+  /** Telegram asked for no send before this. */
+  private holdUntil = 0
 
+  /** What a previous run left is delayed: it is held, and goes out in order. */
   private async resumeReplies(): Promise<void> {
-    for (const [key, r] of await this.replies.load(this.now()))
-      this.retryLater(this.opts.finalRetryMs ?? FINAL_RETRY_MS, key, r)
+    for (const [key, r] of await this.replies.load(this.now())) {
+      r.attempt ||= 1
+      if (r.mutedFirst) this.retryLater(this.holdTick(), key, r, true)
+      else await this.hold(key, r)
+    }
   }
 
-  private retryLater(ms: number, key: string, r: PendingReply): void {
+  private retryLater(
+    ms: number,
+    key: string,
+    r: PendingReply,
+    saved: boolean,
+  ): void {
     if (this.signal?.aborted) return
     const timer = setTimeout(() => {
       this.retries.delete(timer)
-      void this.reply(
-        r.session,
-        r.text,
-        r.attempt,
-        r.shown,
-        r.ids,
-        key,
-        r.since,
-      )
+      // Given up to make room: already logged.
+      if (saved && !this.replies.get(key)) return
+      void this.reply(r.session, r.text, { key, r, saved })
     }, ms)
     timer.unref?.()
     this.retries.add(timer)
+  }
+
+  private holdTick(): number {
+    return this.opts.finalRetryMs ?? FINAL_RETRY_MS
+  }
+
+  private heldBefore(r: PendingReply): boolean {
+    return this.replies
+      .held()
+      .some(([, h]) => h.session.id === r.session.id && h.since <= r.since)
+  }
+
+  private async hold(key: string, r: PendingReply): Promise<boolean> {
+    if (!r.held) {
+      r.held = true
+      // Nothing of it is in the chat yet: the mark is part of the text. Otherwise it is sent ahead of the rest.
+      if (!r.shown.length && !r.marked) {
+        r.text = `${delayed(r.since)}\n\n${r.text}`
+        r.marked = true
+      }
+      log("reply_held", { session: r.session.id })
+    }
+    const kept = await this.replies.set(key, r)
+    if (kept) this.watchHeld()
+    return kept
+  }
+
+  /** Looks again while something is held; the gap grows while sending fails. */
+  private watchHeld(): void {
+    if (this.holdTimer || this.signal?.aborted) return
+    const step = this.holdFailures
+      ? FINAL_RETRY_STEPS[Math.min(this.holdFailures, 4) - 1]
+      : 1
+    const ms = Math.max(step * this.holdTick(), this.holdUntil - this.now())
+    this.holdTimer = setTimeout(() => {
+      void this.flushHeld().finally(() => {
+        this.holdTimer = undefined
+        if (this.replies.held().length) this.watchHeld()
+      })
+    }, ms)
+    this.holdTimer.unref?.()
+  }
+
+  private flushHeld(): Promise<void> {
+    return (this.flushing ??= this.sendHeld().finally(() => {
+      this.flushing = undefined
+    }))
+  }
+
+  private async sendHeld(): Promise<void> {
+    await this.replies.expire(this.now())
+    const held = this.replies.held()
+    if (!held.length || this.muteNow() || this.now() < this.holdUntil) return
+    try {
+      if (held.length > HELD_SUMMARY_OVER) await this.sendSummary(held)
+      else
+        for (const [key, r] of held) {
+          if (this.signal?.aborted) return
+          await this.sendOne(key, r)
+        }
+      this.holdFailures = 0
+    } catch (err) {
+      if (err instanceof Muted) return
+      this.fail(err)
+      this.holdFailures++
+      const wait = (err as { retryAfter?: number }).retryAfter
+      if (wait) this.holdUntil = this.now() + wait * 1000
+      log("reply_retry", {
+        session: held[0][1].session.id,
+        reason: reasonOf(err as Error),
+      })
+    }
+  }
+
+  private async sendOne(key: string, r: PendingReply): Promise<void> {
+    try {
+      if (!r.marked) {
+        await this.call("sendMessage", {
+          chat_id: this.chatId,
+          message_thread_id: await this.thread(r.session),
+          text: delayed(r.since),
+        })
+        r.marked = true
+        await this.replies.set(key, r)
+      }
+      await this.post(r.session, r.text, r.shown, () =>
+        this.replies.set(key, r),
+      )
+      log("reply_retried", { session: r.session.id, attempt: r.attempt })
+      for (const id of r.ids) void this.react(id, "done")
+    } catch (err) {
+      if (err instanceof Muted || transient(err as Error)) throw err
+      // Telegram refuses it: it would be refused again, and would block the ones behind.
+      log("reply_dropped", {
+        session: r.session.id,
+        reason: reasonOf(err as Error),
+      })
+    }
+    await this.replies.delete(key)
+  }
+
+  /** One message for many held replies, every full text attached. A failure keeps them all. */
+  private async sendSummary(
+    held: Array<[string, PendingReply]>,
+  ): Promise<void> {
+    const all = held.map(([, r]) => r)
+    const one = new Set(all.map((r) => r.session.id)).size === 1
+    const names = [...new Set(all.map((r) => r.session.name))].join(", ")
+    await this.upload(
+      "sendDocument",
+      {
+        chat_id: this.chatId,
+        message_thread_id: one ? await this.thread(all[0].session) : undefined,
+        caption: truncate(
+          `⏳ ${all.length} delayed replies, from ${stamp(all[0].since)} to ${stamp(all.at(-1)!.since)}: ${names}. The full texts are attached.`,
+          1000,
+        ),
+      },
+      {
+        field: "document",
+        name: "delayed-replies.md",
+        data: all
+          .map((r) => `## ${r.session.name}, ${stamp(r.since)}\n\n${r.text}`)
+          .join("\n\n"),
+      },
+    )
+    for (const [key, r] of held) {
+      for (const id of r.ids) void this.react(id, "done")
+      await this.replies.delete(key)
+    }
+    log("reply_summary", { replies: held.length })
   }
 
   private app: { url: string; link?: string } | undefined
@@ -1927,8 +2077,11 @@ export class TelegramConnector implements Connector {
         await sleep(Math.min(wait, 60) * 1000, signal)
         continue
       }
-      throw new Error(
-        `telegram ${method} failed: HTTP ${res.status} ${json?.description ?? ""}`.trim(),
+      throw Object.assign(
+        new Error(
+          `telegram ${method} failed: HTTP ${res.status} ${json?.description ?? ""}`.trim(),
+        ),
+        { retryAfter: wait },
       )
     }
   }
@@ -3259,14 +3412,18 @@ export class TelegramConnector implements Connector {
       signal: AbortSignal.timeout(timeoutMs),
     })
     const json = (await res.json().catch(() => undefined)) as
-      | { ok?: boolean; description?: string }
+      | {
+          ok?: boolean
+          description?: string
+          parameters?: { retry_after?: number }
+        }
       | undefined
     if (!json?.ok)
       throw Object.assign(
         new Error(
           `telegram ${method} failed: HTTP ${res.status} ${json?.description ?? ""}`.trim(),
         ),
-        { status: res.status },
+        { status: res.status, retryAfter: json?.parameters?.retry_after },
       )
   }
 
@@ -3554,81 +3711,60 @@ export class TelegramConnector implements Connector {
   async reply(
     session: NonNullable<Push["session"]>,
     text: string,
-    attempt = 0,
-    kept?: Stream["shown"],
-    waiting?: number[],
-    key?: string,
-    since?: number,
+    again?: { key: string; r: PendingReply; saved: boolean },
   ): Promise<{ parts: number; documents: number } | undefined> {
     if (!this.chatId) {
       traces.annotate({ reason: "no chat id" })
       return undefined
     }
+    await this.resumed
     // A retry leaves alone the stream of a turn that started since.
-    const st = attempt ? undefined : this.streams.get(session.id)
-    if (!attempt) this.streams.delete(session.id)
+    const st = again ? undefined : this.streams.get(session.id)
+    if (!again) this.streams.delete(session.id)
+    const key = again?.key ?? randomUUID()
+    const r: PendingReply = again?.r ?? {
+      session,
+      text,
+      attempt: 0,
+      shown: st?.shown ?? [],
+      ids: [...(this.awaiting.get(session.id) ?? [])],
+      since: this.now(),
+    }
+    const { attempt, shown, ids } = r
+    // Written before the first try, so a process killed during it does not lose the reply.
+    let saved = again?.saved ?? (await this.replies.set(key, r))
     if (st) {
       clearTimeout(st.timer)
       clearTimeout(st.refresh)
       await st.chain.catch(() => {})
     }
-    const shown = kept ?? st?.shown ?? []
-    const ids = waiting ?? [...(this.awaiting.get(session.id) ?? [])]
     try {
-      const thread = await this.thread(session)
-      const { messages, rest } = splitReply(text, MAX_REPLY_MESSAGES)
-      for (const [i, html] of messages.entries()) {
-        const had = shown[i]
-        if (had?.html === html) continue
-        if (had && plain(html).startsWith(plain(had.html))) {
-          try {
-            await this.call("editMessageText", {
-              chat_id: this.chatId,
-              message_id: had.id,
-              text: html,
-              parse_mode: "HTML",
-              link_preview_options: { is_disabled: true },
-            })
-            had.html = html
-            continue
-          } catch (err) {
-            if (/not modified/i.test((err as Error).message)) {
-              had.html = html
-              continue
-            }
-            this.fail(err)
-          }
+      // The held replies of this session go first, and this one waits behind any that stay.
+      if (!this.muteNow() && this.heldBefore(r)) {
+        await this.flushHeld()
+        if (this.heldBefore(r) && saved && (await this.hold(key, r))) {
+          if (!again) this.awaiting.delete(session.id)
+          return undefined
         }
-        const m = await this.call<{ message_id: number }>("sendMessage", {
-          chat_id: this.chatId,
-          message_thread_id: thread,
-          text: html,
-          parse_mode: "HTML",
-          link_preview_options: { is_disabled: true },
-        })
-        shown[i] = { id: m.message_id, html }
-        this.remember(m.message_id, session.id)
       }
-      if (rest)
-        await this.upload(
-          "sendDocument",
-          {
-            chat_id: this.chatId,
-            message_thread_id: thread,
-            caption: "📄 Full reply",
-          },
-          { field: "document", name: "reply.md", data: text },
-        )
+      const out = await this.post(session, r.text, shown, async () => {
+        if (saved) saved = await this.replies.set(key, r)
+      })
       if (attempt) log("reply_retried", { session: session.id, attempt })
-      if (key) await this.replies.delete(key)
-      if (kept) for (const id of ids) void this.react(id, "done")
+      await this.replies.delete(key)
+      if (again) for (const id of ids) void this.react(id, "done")
       else this.replied(session.id)
-      return { parts: messages.length, documents: rest ? 1 : 0 }
+      return out
     } catch (err) {
       this.fail(err)
-      if (!kept) this.replied(session.id, "failed")
+      if (!again) this.replied(session.id, "failed")
       const reason = reasonOf(err as Error)
       traces.annotate({ reason })
+      if (!attempt) r.mutedFirst = err instanceof Muted
+      // A reply that failed before and is muted now waits for the operator.
+      else if (err instanceof Muted && !r.mutedFirst && saved) {
+        if (await this.hold(key, r)) return undefined
+      }
       // Any failure gets one more try; only one that may pass gets the longer ones.
       const step =
         attempt === 0 || transient(err as Error)
@@ -3640,24 +3776,71 @@ export class TelegramConnector implements Connector {
           attempts: attempt + 1,
           reason,
         })
-        if (key) await this.replies.delete(key)
+        await this.replies.delete(key)
       } else {
         const ms = step * (this.opts.finalRetryMs ?? FINAL_RETRY_MS)
         log("reply_retry", { session: session.id, attempt, reason, ms })
-        const pending = {
-          session,
-          text,
-          attempt: attempt + 1,
-          shown,
-          ids,
-          since: since ?? this.now(),
-        }
-        key ??= randomUUID()
-        await this.replies.set(key, pending)
-        this.retryLater(ms, key, pending)
+        r.attempt = attempt + 1
+        if (saved) saved = await this.replies.set(key, r)
+        this.retryLater(ms, key, r, saved)
       }
       return undefined
     }
+  }
+
+  /** Posts a reply's parts that are not in the chat yet; `progress` runs after each new message. */
+  private async post(
+    session: NonNullable<Push["session"]>,
+    text: string,
+    shown: PendingReply["shown"],
+    progress: () => Promise<unknown>,
+  ): Promise<{ parts: number; documents: number }> {
+    const thread = await this.thread(session)
+    const { messages, rest } = splitReply(text, MAX_REPLY_MESSAGES)
+    for (const [i, html] of messages.entries()) {
+      const had = shown[i]
+      if (had?.html === html) continue
+      if (had && plain(html).startsWith(plain(had.html))) {
+        try {
+          await this.call("editMessageText", {
+            chat_id: this.chatId,
+            message_id: had.id,
+            text: html,
+            parse_mode: "HTML",
+            link_preview_options: { is_disabled: true },
+          })
+          had.html = html
+          continue
+        } catch (err) {
+          if (/not modified/i.test((err as Error).message)) {
+            had.html = html
+            continue
+          }
+          this.fail(err)
+        }
+      }
+      const m = await this.call<{ message_id: number }>("sendMessage", {
+        chat_id: this.chatId,
+        message_thread_id: thread,
+        text: html,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      })
+      shown[i] = { id: m.message_id, html }
+      this.remember(m.message_id, session.id)
+      await progress()
+    }
+    if (rest)
+      await this.upload(
+        "sendDocument",
+        {
+          chat_id: this.chatId,
+          message_thread_id: thread,
+          caption: "📄 Full reply",
+        },
+        { field: "document", name: "reply.md", data: text },
+      )
+    return { parts: messages.length, documents: rest ? 1 : 0 }
   }
 
   async turnCard(
