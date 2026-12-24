@@ -576,7 +576,15 @@ export class TelegramConnector implements Connector {
     if (this.signal?.aborted) return
     const timer = setTimeout(() => {
       this.retries.delete(timer)
-      void this.reply(r.session, r.text, r.attempt, r.shown, r.ids, key, r.since)
+      void this.reply(
+        r.session,
+        r.text,
+        r.attempt,
+        r.shown,
+        r.ids,
+        key,
+        r.since,
+      )
     }, ms)
     timer.unref?.()
     this.retries.add(timer)

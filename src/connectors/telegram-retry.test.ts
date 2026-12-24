@@ -129,7 +129,11 @@ describe("a final reply the connection keeps resetting", () => {
 })
 
 /** A connector over a reply file, on a connection that is down or up. */
-function over(tg: Awaited<ReturnType<typeof fakeTelegram>>, repliesFile: string, up: boolean) {
+function over(
+  tg: Awaited<ReturnType<typeof fakeTelegram>>,
+  repliesFile: string,
+  up: boolean,
+) {
   return new TelegramConnector({
     token: async () => tg.token,
     chatId: "-1004242",
