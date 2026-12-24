@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.55.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.54.0...v0.55.0) (2026-12-24)
+
+
+### Features
+
+* **sb:** publish the session chat flag to the core ([#206](https://github.com/mrmm-labs/opencode-oob-bridge/issues/206)) ([b15f61d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/b15f61d68c0b2d334c1d4689eee5108d8f5da589))
+* **sb:** report a finished turn's text and card to the core ([#207](https://github.com/mrmm-labs/opencode-oob-bridge/issues/207)) ([0d31d7f](https://github.com/mrmm-labs/opencode-oob-bridge/commit/0d31d7fe21aeaf6e83a8bd8d6d2ef714af7412ed))
+* **sb:** send files and the diff out through the message core ([#211](https://github.com/mrmm-labs/opencode-oob-bridge/issues/211)) ([3592e27](https://github.com/mrmm-labs/opencode-oob-bridge/commit/3592e2763bd3e3d270ba19d2fac86bdb5d066e96))
+
+
+### Bug Fixes
+
+* an owner option so only the OpenCode service hosts the bridge ([#204](https://github.com/mrmm-labs/opencode-oob-bridge/issues/204)) ([c2b06d2](https://github.com/mrmm-labs/opencode-oob-bridge/commit/c2b06d2e4e126bbd6e6910270a4d89d25a577585))
+* **otel:** back off and log once while the collector is away ([#214](https://github.com/mrmm-labs/opencode-oob-bridge/issues/214)) ([0075231](https://github.com/mrmm-labs/opencode-oob-bridge/commit/00752313a8fcb15e8afaf6ba25570b8b8847f166))
+* **sb:** keep secret files out of the diff, and say a refused file in the topic ([#212](https://github.com/mrmm-labs/opencode-oob-bridge/issues/212)) ([a29ec95](https://github.com/mrmm-labs/opencode-oob-bridge/commit/a29ec9545c8ca43a00e901b30761f07ae59479c1))
+* **sb:** say a cut reply is cut, with its length ([#210](https://github.com/mrmm-labs/opencode-oob-bridge/issues/210)) ([2677cd5](https://github.com/mrmm-labs/opencode-oob-bridge/commit/2677cd5db5ecc8a2cc4087cb8b0ab619c4056cb2))
+* stop masking prose after basic, bearer and token ([#209](https://github.com/mrmm-labs/opencode-oob-bridge/issues/209)) ([1b564b8](https://github.com/mrmm-labs/opencode-oob-bridge/commit/1b564b88151c47a45725b87eb09a59ac70767757))
+* **telegram:** keep retrying a final reply through connection resets ([#213](https://github.com/mrmm-labs/opencode-oob-bridge/issues/213)) ([c825be1](https://github.com/mrmm-labs/opencode-oob-bridge/commit/c825be161f57d12c66b4deecf07bfd46a8e1ab2d))
+* **telegram:** stop retrying the close of a topic that is gone ([#208](https://github.com/mrmm-labs/opencode-oob-bridge/issues/208)) ([896071d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/896071d2bf99b47ccc976c741e15f6a51f0dcd50))
+
 ## [0.54.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.53.4...v0.54.0) (2026-12-23)
 
 
