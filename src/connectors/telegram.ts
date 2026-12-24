@@ -132,10 +132,12 @@ const FINAL_RETRY_STEPS = [1, 3, 15, 45]
 const transient = (err: Error) =>
   !(err instanceof Muted) && !/failed: HTTP 4(?!29)/.test(err.message)
 /** Why a send failed, fit for the log: a fetch error hides its code in `cause`. */
-const reasonOf = (err: Error & { code?: string; cause?: { code?: string } }) =>
-  filterSecrets(
-    [err.message, err.cause?.code ?? err.code].filter(Boolean).join(" "),
+const reasonOf = (err: Error) => {
+  const e = err as Error & { code?: string; cause?: { code?: string } }
+  return filterSecrets(
+    [e.message, e.cause?.code ?? e.code].filter(Boolean).join(" "),
   )
+}
 /** What a person reads of a message: its HTML without the tags. */
 const plain = (html: string) => html.replace(/<[^>]*>/g, "").trimEnd()
 // Streamed text moves to a new message past this many characters of HTML.
