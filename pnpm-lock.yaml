@@ -36,6 +36,9 @@ importers:
       oxlint:
         specifier: 1.56.0
         version: 1.56.0
+      semver:
+        specifier: ^7.8.6
+        version: 7.8.6
       solid-js:
         specifier: ^1.9.20
         version: 1.9.20
