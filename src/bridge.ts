@@ -471,6 +471,11 @@ const MAX_MAC_PROMPT = 500
 export const PERM_DIGEST_GAP_MS = 10_000
 
 /** A finished turn as another transport reports it: the answer text and the card's numbers, either may be absent. */
+/** The file side of a channel, for a transport that runs no channel here. */
+export type Outlet = Required<
+  Pick<Connector, "id" | "file" | "photos" | "document">
+>
+
 export type TurnReport = {
   session: string
   turn: string
@@ -1147,7 +1152,7 @@ export class Bridge {
 
   /** A channel never throws by contract; a bug in one must not stop the others. */
   private async safely<T>(
-    ch: Connector,
+    ch: { id: string },
     fn: () => Promise<T>,
   ): Promise<T | undefined> {
     try {
@@ -3002,7 +3007,7 @@ export class Bridge {
   ): Promise<FileOutcome> {
     const r = await this.routed(sessionID)
     if (!r) return { ok: false, error: "this session is not routed to a chat" }
-    const ch = r.to.find((c) => c.file)
+    const ch = this.outlet ?? r.to.find((c) => c.file)
     if (!ch)
       return { ok: false, error: "no chat channel of this session takes files" }
     const prep = await prepareFile({
@@ -3044,7 +3049,12 @@ export class Bridge {
       (v) => (v?.ok ? "sent" : "failed"),
     )
     return res?.ok
-      ? { ok: true, message: `sent ${file.kind} to the Telegram topic` }
+      ? {
+          ok: true,
+          message: this.outlet
+            ? `queued the ${file.kind} for the chat`
+            : `sent ${file.kind} to the Telegram topic`,
+        }
       : { ok: false, error: res?.error ?? "could not send the file" }
   }
 
@@ -3313,12 +3323,25 @@ export class Bridge {
     )
   }
 
+  /** Where files go when no channel runs here (transport `sb`); it stands in for the session's channel. */
+  private outlet?: Outlet
+
+  onFiles(o: Outlet): void {
+    this.outlet = o
+  }
+
+  /** The diff of a session's changes, as its card button sends it, through the file outlet. */
+  async sendDiff(root: string): Promise<Outcome> {
+    if (!this.outlet) return no("Could not send the diff.")
+    return this.cardButton(this.outlet, root, "diff")
+  }
+
   /** Draws the diff; a test replaces it to force a failure. */
   private drawer: typeof drawDiff = drawDiff
 
   /** A turn card's button: Diff, Continue, QA, Update or Stop. */
   private async cardButton(
-    ch: Connector,
+    ch: Connector | Outlet,
     root: string,
     what: string,
   ): Promise<Outcome> {
@@ -3364,8 +3387,9 @@ export class Bridge {
         theme: this.cfg.diff.theme,
         name: (f: string) => redact(f, mode),
       }
+      const out = this.outlet ?? (ch as Connector)
       let drawn: Awaited<ReturnType<typeof drawDiff>> | undefined
-      if (ch.photos && mode.mode !== "title")
+      if (out.photos && mode.mode !== "title")
         try {
           drawn = await this.drawer(files, o)
         } catch (err) {
@@ -3379,8 +3403,8 @@ export class Bridge {
       )
       const head = `📄 Diff · ${files.length} file${files.length === 1 ? "" : "s"} +${total.a} -${total.d}`
       if (drawn?.images.length)
-        await this.safely(ch, async () =>
-          ch.photos?.(
+        await this.safely(out, async () =>
+          out.photos?.(
             r.session,
             drawn.images,
             drawn.omitted
@@ -3393,7 +3417,7 @@ export class Bridge {
           ? redact(files.map((f) => f.patch).join("\n"), mode)
           : buildPatch(files, o)
       const caption =
-        ch.photos && !drawn && mode.mode !== "title"
+        out.photos && !drawn && mode.mode !== "title"
           ? truncate(
               `${head}, images unavailable: ${fileList(files, o).join(", ")}`,
               900,
@@ -3401,8 +3425,8 @@ export class Bridge {
           : drawn
             ? "📄 Patch"
             : head
-      const sent = await this.safely(ch, async () =>
-        ch.document?.(r.session, "changes.patch", patch, caption),
+      const sent = await this.safely(out, async () =>
+        out.document?.(r.session, "changes.patch", patch, caption),
       )
       return sent ? yes("Diff sent.") : no("Could not send the diff.")
     } catch (err) {

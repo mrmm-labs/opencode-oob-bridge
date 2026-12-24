@@ -2,11 +2,13 @@ import {
   questionBody,
   toQuestions,
   type BridgeEvent,
+  type Outlet,
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
 import type { Actions } from "./core/actions.ts"
 import { resolveAnswer, type Question } from "./inbound.ts"
+import { sbFiles } from "./sbfiles.ts"
 
 type Remote = Config["permissions"]["remote"]
 type Choice = "once" | "always" | "reject"
@@ -201,6 +203,8 @@ export type Sb = {
   onEvent(ev: BridgeEvent, root?: string): Promise<void>
   /** Publishes a finished turn: its text, then its card. */
   turn(t: TurnReport): Promise<void>
+  /** Where the bridge's files go. */
+  files: Outlet
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
   chat(session: string, on: boolean): Promise<void>
   /** Publishes the flag of every chat-on session again. */
@@ -326,6 +330,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     chat,
     republish,
     turn: report,
+    files: sbFiles({
+      dir: d.cfg.sb.filesDir,
+      publish: (type, data) => client.publish(type, data),
+      log: d.log,
+    }),
     async onEvent(ev, root) {
       const m = mapEvent(ev, remote, root)
       if (m) {

@@ -95,7 +95,7 @@ export type Config = {
   /** `direct`: the bridge runs its own channels. `sb`: it reports to an external message core and runs no channel (README, "Message core transport"). */
   transport: "direct" | "sb"
   /** Where the message-core bridge module and the core's sockets are, both absolute: required with `transport: "sb"`. */
-  sb?: { module: string; socketDir: string }
+  sb?: { module: string; socketDir: string; filesDir?: string }
   /** `service`: only the `opencode serve --service` process hosts the bridge; a child process (ACP, stdio) never does. `any`: the first process to take the lock. */
   owner: "any" | "service"
   /** The core API listener: off unless `bind` is set. */
@@ -427,9 +427,15 @@ function parseTransport(
     return {
       error: 'sb.socketDir must be an absolute path with transport "sb"',
     }
+  if (sb.filesDir !== undefined && !abs(sb.filesDir))
+    return { error: "sb.filesDir must be an absolute path" }
   return {
     transport: "sb",
-    sb: { module: sb.module, socketDir: sb.socketDir },
+    sb: {
+      module: sb.module,
+      socketDir: sb.socketDir,
+      ...(abs(sb.filesDir) ? { filesDir: sb.filesDir } : {}),
+    },
   }
 }
 

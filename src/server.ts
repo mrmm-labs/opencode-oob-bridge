@@ -631,6 +631,7 @@ async function boot(
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
   if (sb) bridge.onTurn((t) => sb.turn(t))
+  if (sb) bridge.onFiles(sb.files)
   await core.start()
   const link = startLink({ cfg, core, edge })
   control.link = link

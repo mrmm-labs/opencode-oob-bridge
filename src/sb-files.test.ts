@@ -1,0 +1,250 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, describe, it } from "node:test"
+
+import { Bridge, type Host } from "./bridge.ts"
+import { parseConfig, type Config } from "./config.ts"
+import { PendingStore } from "./pending.ts"
+import { Router } from "./routing.ts"
+import { startSb, type SbModule } from "./sb.ts"
+import { MAX_FILE_BYTES, MAX_PHOTO_BYTES } from "./sendfile.ts"
+
+const SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+const SB = { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" }
+
+const home0 = process.env.HOME
+const roots: string[] = []
+after(async () => {
+  process.env.HOME = home0
+  await Promise.all(roots.map((r) => rm(r, { recursive: true, force: true })))
+})
+
+type Sent = {
+  session: string
+  id: string
+  text: string
+  files: Array<{
+    ref: string
+    name: string
+    mime: string
+    size: number
+    sha256: string
+    as: string
+  }>
+}
+
+async function rig(o: { noDir?: boolean; refuse?: boolean } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "sbf-"))
+  roots.push(root)
+  const home = join(root, "home")
+  const spool = join(root, "spool")
+  await mkdir(home)
+  process.env.HOME = home
+  const cfg = parseConfig({
+    channels: {
+      ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+    },
+    transport: "sb",
+    sb: o.noDir ? SB : { ...SB, filesDir: spool },
+  }) as Config
+  const diff = [
+    {
+      file: "a.ts",
+      status: "modified" as const,
+      additions: 1,
+      deletions: 0,
+      patch: "diff --git a/a.ts b/a.ts\n@@ -0,0 +1 @@\n+const t = " + SECRET,
+    },
+    {
+      file: ".env.local",
+      status: "modified" as const,
+      additions: 1,
+      deletions: 0,
+      patch: "diff --git a/.env.local b/.env.local\n@@ -0,0 +1 @@\n+HIDDEN=1",
+    },
+  ]
+  const host: Host = {
+    session: async (id) => ({ id, directory: home, title: "Fix" }),
+    root: (id) => id,
+    replyForm: async () => {},
+    prompt: async () => {},
+    interrupt: async () => true,
+    busy: () => false,
+    diff: async () => diff,
+  }
+  const router = new Router(cfg, async () => true)
+  router.setAfk("on", Infinity)
+  router.set("root", true)
+  const bridge = new Bridge(cfg, host, [], new PendingStore(), router)
+  const sent: Sent[] = []
+  const logs: unknown[] = []
+  const mod = {
+    socketCore: () => ({}),
+    startBridgeClient: () => ({
+      publish: async (type: string, data: Sent) => {
+        if (o.refuse) throw new Error("bad_data " + JSON.stringify(data))
+        if (type === "local.opencode.file.send") sent.push(data)
+      },
+      answered: async () => {},
+      view: async () => [],
+      stop: async () => {},
+    }),
+    BridgeReader: class {
+      async stop() {}
+    },
+  } as unknown as SbModule
+  const sb = (await startSb({
+    cfg,
+    actions: bridge.actions,
+    log: (event, fields) => logs.push([event, fields]),
+    load: async () => mod,
+  }))!
+  bridge.onFiles(sb.files)
+  bridge.start()
+  await bridge.setChat("root", true)
+  const spooled = () => readdir(join(spool, "out")).catch(() => [])
+  const stop = async () => {
+    await bridge.stop()
+    await sb.stop()
+  }
+  return { bridge, home, spool, root, sent, logs, spooled, stop }
+}
+
+describe("sb transport: files out", () => {
+  it("writes the spool and publishes file.send", async () => {
+    const r = await rig()
+    const data = Buffer.from("hello")
+    await writeFile(join(r.home, "note.txt"), data)
+    const res = await r.bridge.sendFile("root", {
+      path: "~/note.txt",
+      caption: "key " + SECRET,
+    })
+    assert.ok(res.ok, JSON.stringify(res))
+    assert.equal(r.sent.length, 1)
+    const [m] = r.sent
+    assert.equal(m.session, "root")
+    assert.ok(m.id)
+    assert.ok(!m.text.includes(SECRET))
+    const [f] = m.files
+    assert.match(f.ref, /^file\/out\/[A-Za-z0-9_-]{8,64}\/note\.txt$/)
+    assert.deepEqual(
+      { ...f, ref: "" },
+      {
+        ref: "",
+        name: "note.txt",
+        mime: "application/octet-stream",
+        size: 5,
+        sha256: createHash("sha256").update(data).digest("hex"),
+        as: "document",
+      },
+    )
+    const path = join(r.spool, f.ref.slice("file/".length))
+    assert.deepEqual(await readFile(path), data)
+    assert.equal((await stat(path)).mode & 0o777, 0o600)
+    assert.equal((await stat(join(path, ".."))).mode & 0o777, 0o700)
+    await r.stop()
+  })
+
+  it("keeps a long or odd name within the contract", async () => {
+    const r = await rig()
+    const name = "a\\b" + "é".repeat(100) + ".png"
+    await writeFile(join(r.home, name), "p")
+    assert.ok((await r.bridge.sendFile("root", { path: name })).ok)
+    const [f] = r.sent[0].files
+    assert.ok(Buffer.byteLength(f.name) <= 128)
+    assert.ok(f.name.startsWith("a_b") && f.name.endsWith(".png"), f.name)
+    assert.equal(f.as, "photo")
+    assert.match(f.ref, /^file\/out\/[A-Za-z0-9_-]{8,64}\/[^/\\]+$/)
+    await r.stop()
+  })
+
+  it("keeps refused paths refused and leaves nothing behind", async () => {
+    const r = await rig()
+    await writeFile(join(r.root, "outside.txt"), "x")
+    await symlink(join(r.root, "outside.txt"), join(r.home, "link.txt"))
+    await writeFile(join(r.home, "big.bin"), "")
+    await truncate(join(r.home, "big.bin"), MAX_FILE_BYTES + 1)
+    await writeFile(join(r.home, "big.png"), "")
+    await truncate(join(r.home, "big.png"), MAX_PHOTO_BYTES)
+    await writeFile(join(r.home, "empty.txt"), "")
+    for (const input of [
+      { path: "link.txt" },
+      { path: "big.bin" },
+      { path: "big.png", as: "photo" },
+      { path: "empty.txt" },
+      { path: "." },
+    ])
+      assert.equal(
+        (await r.bridge.sendFile("root", input)).ok,
+        false,
+        input.path,
+      )
+    assert.deepEqual(r.sent, [])
+    assert.deepEqual(await r.spooled(), [])
+    await r.stop()
+  })
+
+  it("refuses without sb.filesDir", async () => {
+    const r = await rig({ noDir: true })
+    await writeFile(join(r.home, "note.txt"), "x")
+    const res = await r.bridge.sendFile("root", { path: "note.txt" })
+    assert.ok(!res.ok && /sb\.filesDir/.test(res.error), JSON.stringify(res))
+    assert.equal((await r.bridge.sendDiff("root")).ok, false)
+    assert.deepEqual(r.sent, [])
+    await r.stop()
+  })
+
+  it("removes the spooled file when the event is refused, and logs no name", async () => {
+    const r = await rig({ refuse: true })
+    await writeFile(join(r.home, "payroll-secret.txt"), "topbytes")
+    const res = await r.bridge.sendFile("root", { path: "payroll-secret.txt" })
+    assert.equal(res.ok, false)
+    assert.deepEqual(await r.spooled(), [])
+    assert.ok(r.logs.length > 0)
+    assert.doesNotMatch(JSON.stringify([r.logs, res]), /payroll|topbytes/)
+    await r.stop()
+  })
+
+  it("sends the diff as images and changes.patch, hidden files and secrets out", async () => {
+    const r = await rig()
+    const res = await r.bridge.sendDiff("root")
+    assert.ok(res.ok, JSON.stringify(res))
+    const files = r.sent.flatMap((m) => m.files)
+    assert.deepEqual(
+      files.map((f) => [f.name, f.mime, f.as]),
+      [
+        ["diff-1.png", "image/png", "photo"],
+        ["changes.patch", "text/x-diff", "document"],
+      ],
+    )
+    const patch = await readFile(
+      join(r.spool, files[1].ref.slice("file/".length)),
+      "utf8",
+    )
+    assert.match(patch, /a\/a\.ts/)
+    assert.doesNotMatch(patch, /HIDDEN/)
+    assert.ok(!patch.includes(SECRET))
+    await r.stop()
+  })
+
+  it("takes only an absolute sb.filesDir", () => {
+    const c = parseConfig({
+      transport: "sb",
+      sb: { ...SB, filesDir: "spool" },
+    }) as { error: string }
+    assert.match(c.error, /sb\.filesDir/)
+  })
+})

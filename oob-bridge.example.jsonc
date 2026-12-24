@@ -4,7 +4,7 @@
   // "direct" (default): this bridge runs the channels below. "sb": it runs none and
   // reports to an external message core (README, "Message core transport").
   // "transport": "sb",
-  // "sb": { "module": "/opt/core/integrations/opencode/src/bridge/index.ts", "socketDir": "/run/user/1000/core" },
+  // "sb": { "module": "/opt/core/integrations/opencode/src/bridge/index.ts", "socketDir": "/run/user/1000/core", "filesDir": "/var/lib/core/spool" },
 
   // Delivery channels. The key is the channel's name; "type" defaults to the
   // name ("ntfy", "telegram"), so a second instance of a type needs an
