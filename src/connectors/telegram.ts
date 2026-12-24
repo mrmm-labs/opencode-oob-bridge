@@ -1060,7 +1060,7 @@ export class TelegramConnector implements Connector {
     return drop.length
   }
 
-  /** Closes the session's topic. Never deletes it; a failure is logged and left for the next end. */
+  /** Closes the session's topic. Never deletes it; a failure is logged and left for the next end. A topic that is gone is forgotten. */
   async closeTopic(
     sessionID: string,
     why: "start" | "ended" | "idle" | "tidy",
@@ -1089,11 +1089,22 @@ export class TelegramConnector implements Connector {
           message_thread_id: t.thread,
         })
       } catch (err) {
-        if (!/TOPIC_NOT_MODIFIED/.test((err as Error).message)) {
+        // Dropped from the send queue because the person came back: the next tick tries again.
+        if (err instanceof Muted) return false
+        const { message } = err as Error
+        // The topic no longer exists: forget it, so the next message opens a new one.
+        if (/TOPIC_ID_INVALID/.test(message)) {
+          const key = this.topicKey(sessionID)
+          if (this.topics.get(key) === t) this.topics.delete(key)
+          await this.saveTopics()
+          log("telegram_topic_gone", { session: sessionID, thread: t.thread })
+          return true
+        }
+        if (!/TOPIC_NOT_MODIFIED/.test(message)) {
           log("telegram_topic_close_failed", {
             session: sessionID,
             thread: t.thread,
-            message: filterSecrets((err as Error).message),
+            message: filterSecrets(message),
           })
           return false
         }
