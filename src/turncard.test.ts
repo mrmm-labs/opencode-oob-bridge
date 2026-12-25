@@ -26,6 +26,14 @@ const CHAT = 4242
 const SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
 
 type F = { file: string; additions: number; deletions: number; patch: string }
+/** A key block with a blank line in it: its last paragraph alone has no BEGIN line. */
+const KEY_BLOCK = [
+  "-----BEGIN RSA " + "PRIVATE KEY-----",
+  "Proc-Type: 4,ENCRYPTED",
+  "",
+  "c2VjcmV0a2V5bWF0ZXJpYWw",
+  "-----END RSA " + "PRIVATE KEY-----",
+].join("\n")
 const file = (name: string, a = 1, d = 0): F => ({
   file: name,
   status: "modified",
@@ -225,6 +233,17 @@ describe("turn card: when one is posted", () => {
     const d = await h.tg.waitFor(() => h.cards()[0])
     assert.doesNotMatch(d.text, /secret\.ts|Rotated/)
     await h.done()
+  })
+})
+
+describe("turn card: a secret across paragraphs", () => {
+  it("is masked before the summary is cut", async () => {
+    const r = await rig()
+    await r.bridge.setChat("root", true)
+    await r.turn([file("a.ts")], "The key:\n\n" + KEY_BLOCK)
+    const c = await r.tg.waitFor(() => r.cards()[0])
+    assert.doesNotMatch(c.text, /c2VjcmV0/)
+    await r.done()
   })
 })
 

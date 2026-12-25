@@ -1,5 +1,6 @@
 /** A card for a finished turn: whether to post one, and what it says. */
 import type { TurnCard } from "./connectors/types.ts"
+import { filterSecrets } from "./filter.ts"
 
 export const DEFAULT_MIN_SECONDS = 20
 export const MAX_FILES = 15
@@ -40,10 +41,10 @@ export const shouldCard = (o: {
   changed?: number
 }): boolean => (o.changed ?? 0) > 0 || o.seconds >= o.minSeconds
 
-/** The last paragraph of a reply, cut at `max` characters. */
+/** The last paragraph of a reply, cut at `max` characters. Secrets are masked first: a block may span paragraphs. */
 export function lastParagraph(text: string, max: number): string {
   const p =
-    text
+    filterSecrets(text)
       .trim()
       .split(/\n\s*\n/)
       .at(-1)
