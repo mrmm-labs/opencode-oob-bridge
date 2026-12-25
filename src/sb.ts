@@ -6,6 +6,7 @@ import {
   toQuestions,
   type BridgeEvent,
   type Outlet,
+  type InputSeen,
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
@@ -227,6 +228,7 @@ export type Sb = {
   deleted(session: string): Promise<void>
   /** Publishes the flag of every chat-on session again. */
   republish(): Promise<void>
+  input(i: InputSeen): Promise<void>
   /** The `/oob status` and sidebar lines, as of the last refresh. */
   lines(): string[]
   refresh(): Promise<void>
@@ -407,6 +409,18 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     deleted,
     republish,
     turn: report,
+    async input({ source, at, until }) {
+      try {
+        await client.publish("local.opencode.input.seen", {
+          source,
+          at: new Date(at).toISOString(),
+          until:
+            until === undefined ? undefined : new Date(until).toISOString(),
+        })
+      } catch {
+        d.log("sb_input_failed", { source })
+      }
+    },
     files: sbFiles({
       dir: d.cfg.sb.filesDir,
       publish: (type, data) => client.publish(type, data),
