@@ -1,30 +1,37 @@
 /**
  * The chat events this machine applied, by id, so one the core hands on again is not applied twice, across restarts.
- * One line each, appended: the OpenCode processes share the file.
+ * One line each. Only the process that hosts the bridge writes it, so it is read once.
  */
-import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFile, readFile, rename, writeFile } from "node:fs/promises"
 
 /** The core owes at most 500 events, so this is ample. */
 const KEEP = 2000
 
-export function appliedLog(file: string) {
-  const ids = () => {
-    try {
-      return readFileSync(file, "utf8").split("\n").filter(Boolean)
-    } catch {
-      // Unreadable: `add` then fails too, and a command whose id cannot be written does not run.
-      return []
-    }
+export async function appliedLog(file: string) {
+  let text = ""
+  try {
+    text = await readFile(file, "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }
+  let ids = new Set(text.split("\n").filter(Boolean))
+  const write = async (id: string) => {
+    await appendFile(file, `${id}\n`, { mode: 0o600 })
+    ids.add(id)
+    if (ids.size <= KEEP * 2) return
+    ids = new Set([...ids].slice(-KEEP))
+    const tmp = `${file}.tmp`
+    await writeFile(tmp, `${[...ids].join("\n")}\n`, { mode: 0o600 })
+    await rename(tmp, file)
+  }
+  let last: Promise<unknown> = Promise.resolve()
   return {
-    has: (id: string) => ids().includes(id),
+    has: (id: string) => ids.has(id),
+    /** Rejects when the id could not be written: a command is then not run. */
     add(id: string) {
-      appendFileSync(file, `${id}\n`, { mode: 0o600 })
-      const all = ids()
-      if (all.length <= KEEP * 2) return
-      const tmp = `${file}.${process.pid}`
-      writeFileSync(tmp, `${all.slice(-KEEP).join("\n")}\n`, { mode: 0o600 })
-      renameSync(tmp, file)
+      const next = last.then(() => write(id))
+      last = next.catch(() => {})
+      return next
     },
   }
 }

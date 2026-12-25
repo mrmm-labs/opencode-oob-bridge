@@ -67,7 +67,7 @@ export type SbModule = {
     log: Log
     onAnswered: (a: { session: string; id: string; by: string }) => unknown
     /** With it the reader acknowledges an event only after it applied it. An older module ignores it. */
-    applied?: ReturnType<typeof appliedLog>
+    applied?: Awaited<ReturnType<typeof appliedLog>>
   }) => { stop(): Promise<void> }
 }
 
@@ -266,7 +266,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
 
   const open = new Map<string, Open>()
   const host = sbHost(d.actions, remote, open)
-  const applied = d.dir ? appliedLog(join(d.dir, "sb-applied")) : undefined
+  const applied = d.dir
+    ? await appliedLog(join(d.dir, "sb-applied"))
+    : undefined
   const readers = new Map<string, { stop(): Promise<void> }>()
   // Deleted while this process ran: the stored chat switch of such a session must not bring its reader back.
   const gone = new Set<string>()

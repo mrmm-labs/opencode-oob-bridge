@@ -317,7 +317,7 @@ describe("startSb", () => {
     }
     const first = await reader()
     assert.equal(first.has("e1"), false)
-    first.add("e1")
+    await first.add("e1")
     const second = await reader()
     assert.equal(second.has("e1"), true)
     assert.equal(second.has("e2"), false)
@@ -325,9 +325,12 @@ describe("startSb", () => {
 
   it("keeps the newest applied events only", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "sb-applied-")), "f")
-    await writeFile(file, Array.from({ length: 4000 }, (_, i) => i).join("\n") + "\n")
-    const log = appliedLog(file)
-    log.add("last")
+    await writeFile(
+      file,
+      Array.from({ length: 4000 }, (_, i) => i).join("\n") + "\n",
+    )
+    const log = await appliedLog(file)
+    await log.add("last")
     assert.equal(log.has("last"), true)
     assert.equal(log.has("3999"), true)
     assert.equal(log.has("0"), false)
