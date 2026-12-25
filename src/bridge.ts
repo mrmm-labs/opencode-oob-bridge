@@ -31,7 +31,13 @@ import { digestDue, isQuiet } from "./quiet.ts"
 import type { AgentOption } from "./agents.ts"
 import { Actions, Refused, type Result } from "./core/actions.ts"
 import type { Config, Delivery, SidebarMode } from "./config.ts"
-import { buildPatch, drawDiff, fileList } from "./diffimage.ts"
+import {
+  buildPatch,
+  drawDiff,
+  excluded,
+  fileList,
+  showable,
+} from "./diffimage.ts"
 import { filterSecrets, redact } from "./filter.ts"
 import { breakdown, permissionDigest } from "./permdigest.ts"
 import {
@@ -47,6 +53,7 @@ import { format, isCustomized, type Kind, type Vars } from "./messages.ts"
 import { noTelemetry, type Telemetry } from "./otel.ts"
 import type { Pending, PendingStore } from "./pending.ts"
 import { globToRegExp, type Router, type SessionFacts } from "./routing.ts"
+import { scrubClient } from "./scrub.ts"
 import {
   delta,
   lastParagraph,
@@ -3017,6 +3024,7 @@ export class Bridge {
       path: input.path,
       as: input.as,
       cwd: r.root?.directory,
+      secret: (name) => excluded(name, this.cfg.diff.exclude),
     })
     const refused = async (error: string): Promise<FileOutcome> => {
       // the caller gets the error; the topic is told here, under transport `sb` only
@@ -3385,14 +3393,27 @@ export class Bridge {
           delivered: { how: busy ? "steered" : "sent" },
         }
       }
-      const files = await this.actions.diffFiles(root)
-      if (files === undefined)
+      const changed = await this.actions.diffFiles(root)
+      if (changed === undefined)
         return no("This OpenCode cannot read the changes from here.")
-      if (!files.some((f) => f.patch.trim() || f.additions || f.deletions))
+      if (!changed.some((f) => f.patch.trim() || f.additions || f.deletions))
         return no("No changes to show.")
       const r = await this.routed(root)
       if (!r) return no("Could not send the diff.")
       const mode = this.cfg.chat.redact
+      let files: Awaited<ReturnType<typeof showable>>
+      try {
+        files = await showable(
+          changed,
+          this.cfg.diff.exclude,
+          this.cfg.scrub && scrubClient(this.cfg.scrub),
+        )
+      } catch {
+        log("diff_scrub_failed", { session: r.rootID })
+        const why = "The secret scrubber is unavailable: the diff was not sent."
+        await this.outlet?.notice(r.rootID, why)
+        return no(why)
+      }
       const o = {
         exclude: this.cfg.diff.exclude,
         theme: this.cfg.diff.theme,

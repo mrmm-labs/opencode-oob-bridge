@@ -17,6 +17,7 @@ const cfg = (over: Partial<Config["chat"]> = {}) =>
     core: { port: 0 },
     miniApp: { maxAgeSeconds: 3600 },
     permissions: { remote: "off" },
+    diff: { exclude: [] },
     chat: { deny: [], models: [], projects: {}, ...over },
   }) as unknown as Config
 

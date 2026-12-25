@@ -2,6 +2,7 @@ import { filterSecrets } from "./filter.ts"
 import { glyph, WRAP_MARK } from "./font.ts"
 import { encodePng, type Rgb } from "./png.ts"
 import { globToRegExp } from "./routing.ts"
+import { type Scrub, scrubAll } from "./scrub.ts"
 
 export type DiffFile = {
   file: string
@@ -28,6 +29,12 @@ export const DEFAULT_EXCLUDE = [
   "**/*secret*",
   "**/*secret*/**",
   "**/id_*",
+  "**/.npmrc",
+  "**/.netrc",
+  "**/credentials.json",
+  "**/*.p12",
+  "**/*kubeconfig*",
+  "**/.kube/config",
 ]
 
 /** 56 columns of 16 px: a phone shows the image about 390 pt wide. */
@@ -125,7 +132,8 @@ const matchers = (exclude: string[]) =>
   exclude.map((g) => new RegExp(globToRegExp(g).source, "i"))
 
 const hidden = (file: string, re: RegExp[]) => {
-  const f = file.replace(/\\/g, "/")
+  // git quotes a name with unusual characters
+  const f = file.replace(/\\/g, "/").replace(/"/g, "")
   return re.some((r) => r.test(f))
 }
 
@@ -140,7 +148,7 @@ const BODY = /^(?![-+]{3} )([-+ ])(.*)$/gm
  * The files with the hidden ones marked, and every line or assigned value of a
  * hidden file masked in the others: a secret renamed or copied keeps its text.
  */
-function guard(files: DiffFile[], o: DiffOptions) {
+function guard(files: DiffFile[], o: Pick<DiffOptions, "exclude">) {
   const re = matchers(o.exclude)
   const marked = files.map((f) => ({
     ...f,
@@ -170,6 +178,39 @@ function guard(files: DiffFile[], o: DiffOptions) {
           }),
         },
   )
+}
+
+/** Whether a file's content may never be shown or sent. */
+export const excluded = (file: string, exclude: string[]) =>
+  hidden(file, matchers(exclude))
+
+/**
+ * What of a diff may leave: a hidden file keeps only the names in its head, the
+ * rest is masked, by the scrubber too. It throws when the scrubber cannot answer.
+ */
+export async function showable(
+  files: DiffFile[],
+  exclude: string[],
+  scrub?: Scrub,
+) {
+  const safe = guard(files, { exclude }).map((f) => ({
+    ...f,
+    patch: f.hide
+      ? [...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)]
+          .map((m) => m[0])
+          .join("\n")
+      : filterSecrets(f.patch),
+  }))
+  if (!scrub) return safe
+  const out = await scrubAll(scrub, [
+    ...safe.map((f) => f.patch),
+    ...safe.map((f) => f.file),
+  ])
+  return safe.map((f, i) => ({
+    ...f,
+    patch: out[i],
+    file: out[safe.length + i],
+  }))
 }
 
 const BINARY = /^Binary files .* differ$|^GIT binary patch/m

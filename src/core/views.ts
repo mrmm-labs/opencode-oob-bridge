@@ -3,6 +3,8 @@
  * is not always available is filled from the first source that can answer and
  * says which one; when none can, it says why instead of coming back empty.
  */
+import { showable } from "../diffimage.ts"
+import { scrubClient } from "../scrub.ts"
 import type { Bridge, Host } from "../bridge.ts"
 import type { Config } from "../config.ts"
 import type { Control } from "../control.ts"
@@ -225,9 +227,22 @@ export class Views {
     if (s.blocked) return { blocked: s.blocked }
     const f = await ladder(this.o.sources.diff, id, await this.directory(id))
     if (!("value" in f)) return f
-    return {
-      source: f.source,
-      value: f.value.map((d) => ({ ...d, patch: this.text(d.patch) })),
+    const { cfg } = this.o
+    try {
+      const safe = await showable(
+        f.value,
+        cfg.diff.exclude,
+        cfg.scrub && scrubClient(cfg.scrub),
+      )
+      return {
+        source: f.source,
+        value: safe.map(({ hide, ...d }) => ({
+          ...d,
+          patch: hide ? "" : this.text(d.patch),
+        })),
+      }
+    } catch {
+      return { unavailable: "the secret scrubber is unavailable" }
     }
   }
 

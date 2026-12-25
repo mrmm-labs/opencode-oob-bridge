@@ -43,6 +43,8 @@ export async function prepareFile(o: {
   as?: unknown
   cwd?: string
   home?: string
+  /** Whether a file's name keeps its content from leaving. */
+  secret?: (name: string) => boolean
 }): Promise<Prepared> {
   const as = o.as ?? "auto"
   if (as !== "auto" && as !== "photo" && as !== "document")
@@ -67,6 +69,17 @@ export async function prepareFile(o: {
           error: "a symlink pointing outside your home is refused",
         }
     }
+    // under the working directory only the part below it counts
+    const cwd = resolve(o.cwd ?? process.cwd())
+    const named = async (p: string) => {
+      const base = p === path ? cwd : await realpath(cwd).catch(() => cwd)
+      return p.startsWith(base + sep) ? p.slice(base.length + 1) : p
+    }
+    if (o.secret?.(await named(path)) || o.secret?.(await named(real)))
+      return {
+        ok: false,
+        error: "it is on the secret-file list (diff.exclude), so not sent",
+      }
     const s = await stat(real)
     if (s.isDirectory()) return { ok: false, error: "that is a directory" }
     if (!s.isFile()) return { ok: false, error: "that is not a regular file" }
