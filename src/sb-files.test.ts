@@ -223,8 +223,8 @@ describe("sb transport: files out", () => {
 
   it("removes the spooled file when the event is refused, and logs no name", async () => {
     const r = await rig({ refuse: true })
-    await writeFile(join(r.home, "payroll-secret.txt"), "topbytes")
-    const res = await r.bridge.sendFile("root", { path: "payroll-secret.txt" })
+    await writeFile(join(r.home, "payroll-march.txt"), "topbytes")
+    const res = await r.bridge.sendFile("root", { path: "payroll-march.txt" })
     assert.equal(res.ok, false)
     assert.deepEqual(await r.spooled(), [])
     assert.ok(r.logs.length > 0)

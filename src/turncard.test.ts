@@ -595,6 +595,12 @@ describe("turn card: the Diff button draws images", () => {
       "**/*secret*",
       "**/*secret*/**",
       "**/id_*",
+      "**/.npmrc",
+      "**/.netrc",
+      "**/credentials.json",
+      "**/*.p12",
+      "**/*kubeconfig*",
+      "**/.kube/config",
     ])
   })
 })
