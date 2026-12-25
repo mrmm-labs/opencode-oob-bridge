@@ -553,7 +553,7 @@ describe("oob_send_file: contents", () => {
     })
     const spooled = await r.spooled()
     await r.stop()
-    return { res, spooled, ...r }
+    return { ...r, res, spooled }
   }
   /** A scrubber that masks `hunter`. */
   const scrubber = async () => {
