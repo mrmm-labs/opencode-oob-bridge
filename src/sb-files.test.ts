@@ -65,6 +65,7 @@ async function rig(
   const spool = join(root, "spool")
   await mkdir(home)
   process.env.HOME = home
+  delete process.env.XDG_CONFIG_HOME
   const cfg = parseConfig({
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
