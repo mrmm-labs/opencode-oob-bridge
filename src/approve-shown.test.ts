@@ -1,6 +1,6 @@
 /** Nothing can be approved from a place that did not show all of it, unmasked. */
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -11,7 +11,8 @@ import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { NtfyConnector, type Ntfy, type Publish } from "./connectors/ntfy.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
 import type { Connector } from "./connectors/types.ts"
-import { PendingStore } from "./pending.ts"
+import { PendingStore as OldPendingStore } from "./pending-v0540.test-util.ts"
+import { type Pending, PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { mapEvent, sbHost } from "./sb.ts"
 import { withScrub } from "./scrub.ts"
@@ -332,6 +333,60 @@ describe("sb mode: nothing proves what the chat showed", () => {
   })
 })
 
+describe("an edit permission", () => {
+  it("says the diff is not shown, in the chat, on ntfy and in the app", async () => {
+    const published: Publish[] = []
+    const r = await rig({ ntfy: published })
+    await r.ev("permission.asked", {
+      ...perm("src/a.ts"),
+      action: "edit",
+    })
+    const note = /Diff not shown, only the file path\./
+    assert.match((await r.card()).text, note)
+    await r.tg.waitFor(() => published[0])
+    assert.match(published[0].message, note)
+    assert.match(r.store.list()[0].request ?? "", note)
+    await r.done()
+  })
+})
+
+describe("a rollback", () => {
+  it("lets the v0.54.0 loader read what this version writes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-rollback-"))
+    const file = join(dir, "pending.jsonl")
+    const asked: Pending = {
+      id: "a1",
+      kind: "permission",
+      requestID: "per_1",
+      sessionID: "root",
+      rootSessionID: "root",
+      title: "Fix",
+      action: "bash",
+      refs: { telegram: "7" },
+      askedAt: Date.now(),
+      state: "pending",
+    }
+    const now = new PendingStore(file)
+    now.put({ ...asked, request: "bash: ls" })
+    now.update("a1", { shown: ["telegram"] })
+    await now.flush()
+
+    const before = new OldPendingStore(file)
+    await before.load()
+    const { request, shown, ...read } = before.get("a1") as Pending
+    assert.deepEqual(read, asked)
+    assert.equal(before.byRequest("per_1")?.id, "a1")
+    before.update("a1", { state: "answered" })
+    await before.flush()
+
+    const again = new PendingStore(file)
+    await again.load()
+    assert.equal(again.get("a1")?.state, "answered")
+    assert.equal(again.get("a1")?.request, "bash: ls")
+    await rm(dir, { recursive: true })
+  })
+})
+
 describe("a refused approval always arrives", () => {
   // Longer than any real reason, so the room is reserved and not merely left over.
   const why = "r".repeat(600)
@@ -348,6 +403,33 @@ describe("a refused approval always arrives", () => {
     const text = await sent({ message: "x".repeat(9000), unshown: why })
     assert.ok(text.length <= 4096, String(text.length))
     assert.ok(text.includes(why))
+  })
+
+  /** As Telegram counts: the text left after the markup is parsed, in UTF-16 units. */
+  const visible = (html: string) =>
+    html
+      .replace(/<[^>]*>/g, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&").length
+  const fixed = "\n\n⚠️ Not approvable here: . Answer at the Mac.".length
+
+  it("delivers a message of exactly 4096 untouched, though its markup is longer", async () => {
+    const message = "&".repeat(500) + "x".repeat(500)
+    const reason = "r".repeat(4096 - 1000 - fixed)
+    const text = await sent({ message, unshown: reason })
+    assert.equal(visible(text), 4096)
+    assert.ok(text.includes("x".repeat(500) + "\n\n⚠️"))
+  })
+
+  it("delivers one over in reduced form, without splitting a character", async () => {
+    const message = "😀".repeat(500)
+    const reason = "r".repeat(4097 - 1000 - fixed)
+    const text = await sent({ message, unshown: reason })
+    assert.ok(visible(text) <= 4096, String(visible(text)))
+    assert.ok(text.includes("…\n\n⚠️"))
+    assert.ok(text.includes(reason))
+    assert.doesNotMatch(text, /\p{Surrogate}/u)
   })
 
   it("keeps a many-question card under Telegram's limit", async () => {
