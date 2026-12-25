@@ -1,6 +1,11 @@
 /** The agent tool `oob_send_file`: which files may leave, and how they are sent. Never reads or logs contents here. */
-import { constants } from "node:fs"
-import { lstat, open, realpath, type FileHandle } from "node:fs/promises"
+import {
+  constants,
+  lstat,
+  open,
+  realpath,
+  type FileHandle,
+} from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, extname, resolve, sep } from "node:path"
 
