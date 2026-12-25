@@ -21,7 +21,12 @@ const VARIABLE = /^(?:\$(?:\{.*|\(.*|[A-Za-z_]\w*$)|\{|%|<)/
 const PLACEHOLDER =
   /^(?:x{3,}|\*{3,}|\.{3,}|…|change[-_]?me|redacted|\[redacted\]?|placeholder|example|dummy|none|null|undefined|bearer|basic|token|your[-_][\w-]+|\w+[-_]here)$/i
 const ENV = /^(?:process\.env|os\.environ|os\.Getenv|import\.meta\.env)\b/
-const CALL = /^[&*!]*(?:\[\])*[A-Za-z_][\w.?!:>-]*[([]/
+const CALL = /^[&*!]*[A-Za-z_][\w.?!:>-]*[([]/
+// a slice conversion of a variable; of a quoted text the value ends at the "("
+const CONVERSION = /^[&*!]*(?:\[\])+[A-Za-z_][\w.]*\([^)]/
+// a type, as `[]byte` or `[32]*pkg.Key`
+const TYPE =
+  /^[&*]*(?:\[\d*\]|map\[[A-Za-z_][\w.]*\])+\*?[A-Za-z_][\w.]*(?:\{\})?[)\]}.:]*$/
 // no digits: a generated secret nearly always has some
 const NAME = /^[&*!]*[A-Za-z_]+(?:(?:\?\.|\.|::|->)[A-Za-z_]+)*[!?)\]}.:]*$/
 
@@ -31,7 +36,7 @@ function isReference(value: string, quoted: boolean, file: string): boolean {
   if (PLACEHOLDER.test(bare.replace(/(?<![.,;:)}\]\x60])[.,;:)}\]\x60]+$/, "")))
     return true
   if (quoted || CONFIG.test(file)) return false
-  return ENV.test(bare) || CALL.test(bare) || NAME.test(bare)
+  return [ENV, CALL, CONVERSION, TYPE, NAME].some((re) => re.test(bare))
 }
 
 /** The first secret in the text of the file named \`file\`: the pattern and its line, never the value. */

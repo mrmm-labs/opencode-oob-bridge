@@ -17,6 +17,12 @@ const REFERENCES: Array<[string, string]> = [
   ["a.go", eq("token", "r.Header.Get(name)", " := ")],
   ["a.ts", eq("token", "getToken()")],
   ["a.go", eq("secret", "[]byte(v)")],
+  ["a.md", eq("Secret", "[]byte")],
+  ["a.md", eq("Token", "[]string,", ": ")],
+  ["a.go", eq("secret", "map[string]string")],
+  ["a.go", eq("Secret", "[32]byte")],
+  ["a.go", eq("Token", "[]*auth.Key)")],
+  ["a.go", eq("secret", "[]interface{}")],
   ["a.ts", eq("token", "cfg.token")],
   ["a.go", eq("Token", "accessToken,", ": ")],
   ["a.py", eq("secret", "self.secrets[i]")],
@@ -35,6 +41,10 @@ const REFERENCES: Array<[string, string]> = [
 
 const LITERALS: Array<[string, string, string]> = [
   ["a.ts", eq("token", q("s3cr3tvalue")), "generic-assignment"],
+  ["a.md", eq("secret", "[x9]kQ7rT2"), "generic-assignment"],
+  ["a.go", eq("secret", "[]byte(" + q("hunter2x") + ")"), "generic-assignment"],
+  ["a.go", eq("secret", "[]byte{0x41,0x42}"), "generic-assignment"],
+  ["a.yaml", eq("secret", "[]byte", ": "), "generic-assignment"],
   ["a.ts", eq("token", "'abcdefgh'", ": "), "generic-assignment"],
   ["a.go", eq(PW, q("correcthorse")), "generic-assignment"],
   ["a.go", "dsn := " + q(eq(PW, "hunter2x", "=")), "generic-assignment"],
