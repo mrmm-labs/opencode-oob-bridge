@@ -3,7 +3,7 @@ import { glyph, WRAP_MARK } from "./font.ts"
 import { encodePng, type Rgb } from "./png.ts"
 import { access, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 import { globToRegExp } from "./routing.ts"
 import { type Scrub, scrubAll } from "./scrub.ts"
@@ -190,10 +190,15 @@ const known = (path: string) => {
   return found && `folder ${found}`
 }
 
-/** The path from `base`, when it is under it. */
+/**
+ * The path from `base`, when it is under it. Letter case is ignored: a file
+ * system may not tell the two apart, and more is hidden that way.
+ */
 const under = (base: string, path: string) => {
-  const r = relative(base, path)
-  return r && !r.startsWith("..") && !isAbsolute(r) ? r : undefined
+  const prefix = slashed(base).replace(/\/?$/, "/")
+  return path.toLowerCase().startsWith(prefix.toLowerCase())
+    ? path.slice(prefix.length) || undefined
+    : undefined
 }
 
 const exists = (path: string) =>
@@ -213,8 +218,10 @@ async function repository(path: string): Promise<string | undefined> {
 
 /**
  * Which secret-file rule a path falls under. Built-in name globs see the path
- * from its repository root, never the repository's own folder or above; with no
- * repository, every level under home. Configured globs also see it in full and
+ * from the session's repository root, never that folder or above; with no
+ * repository, every level under home. A `.git` further down moves nothing, so
+ * a file cannot hide a folder's name. Outside the session's tree, the file's own
+ * repository counts. Configured globs also see it in full and
  * from the session's folder `dir`.
  */
 export function secretCheck(exclude: string[], dir: string, home = homedir()) {
@@ -223,11 +230,19 @@ export function secretCheck(exclude: string[], dir: string, home = homedir()) {
   const homes = Promise.all([resolve(home), resolved(home)])
   const dirs = Promise.all([resolve(dir), resolved(dir)])
 
+  /** The session's folders, each with the root of its repository. */
+  const trees = dirs.then((all) =>
+    Promise.all(
+      all.map(async (d) => ({ d, root: await repository(join(d, "x")) })),
+    ),
+  )
+
   /** For an absolute path, as it is given. */
   const path = async (abs: string): Promise<string | undefined> => {
     const folder = known(abs)
     if (folder) return folder
-    const root = await repository(abs)
+    const tree = (await trees).find((t) => under(t.root ?? t.d, abs))
+    const root = tree ? tree.root : await repository(abs)
     const from = root
       ? under(root, abs)
       : (await homes).map((h) => under(h, abs)).find(Boolean)
@@ -248,11 +263,9 @@ export function secretCheck(exclude: string[], dir: string, home = homedir()) {
   const name = async (file: string): Promise<string | undefined> => {
     const found = known(file) ?? matching(file, all)
     if (found) return found
-    const bases = new Set(await dirs)
-    for (const d of await dirs) {
-      const root = await repository(join(d, "x"))
-      if (root) bases.add(root)
-    }
+    const bases = new Set(
+      (await trees).flatMap((t) => [t.d, ...(t.root ? [t.root] : [])]),
+    )
     for (const b of bases) {
       const at = await path(join(b, file))
       if (at) return at
