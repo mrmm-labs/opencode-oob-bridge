@@ -3115,6 +3115,7 @@ export class Bridge {
     const scan = await scanContents(
       await file.read(),
       this.cfg.scrub && scrubClient(this.cfg.scrub),
+      file.name,
     )
     if (scan.error) return refused(`${file.name} ${scan.error}`)
     const note = scan.note ?? ""

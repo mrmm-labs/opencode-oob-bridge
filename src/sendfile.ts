@@ -9,7 +9,7 @@ import {
 import { homedir } from "node:os"
 import { basename, extname, resolve, sep } from "node:path"
 
-import { filterSecrets } from "./filter.ts"
+import { findSecretWithin, type Finding } from "./filescan.ts"
 import type { Scrub } from "./scrub.ts"
 
 export const TOOL_NAME = "oob_send_file"
@@ -48,23 +48,53 @@ export type Prepared =
 
 const mb = (n: number) => (n / (1024 * 1024)).toFixed(1) + " MB"
 
+// A UTF-16 text is full of NUL bytes, so it is told by its mark.
+function decode(data: Uint8Array): string | undefined {
+  const be = data[0] === 0xfe && data[1] === 0xff
+  if (be || (data[0] === 0xff && data[1] === 0xfe)) {
+    const copy = Buffer.from(data.subarray(2, data.length - (data.length % 2)))
+    return (be ? copy.swap16() : copy).toString("utf16le")
+  }
+  return data.includes(0) ? undefined : Buffer.from(data).toString("utf8")
+}
+
+/** The line, from 1, of the first difference between two texts. */
+function changedLine(a: string, b: string): number {
+  const other = b.split("\n")
+  return a.split("\n").findIndex((line, i) => line !== other[i]) + 1
+}
+
 /**
- * Whether contents may leave, by the same secret detection as messages. A file
- * is refused or sent as it is, never altered; `note` says that it was not read.
+ * Whether the contents of the file `name` may leave. A file is refused or sent
+ * as it is, never altered; `note` says that it was not read.
  */
 export async function scanContents(
   data: Uint8Array,
-  scrub?: Scrub,
+  scrub: Scrub | undefined,
+  name: string,
+  timeoutMs?: number,
 ): Promise<{ error?: string; note?: string }> {
   if (data.length > MAX_SCAN_BYTES)
     return { note: "Not scanned for secrets: over 4 MB." }
-  if (data.includes(0)) return { note: "Not scanned for secrets: binary file." }
-  const text = Buffer.from(data).toString("utf8")
-  const found = { error: "contains what looks like a secret, so not sent" }
-  if (filterSecrets(text) !== text) return found
+  const text = decode(data)
+  if (text === undefined)
+    return { note: "Not scanned for secrets: binary file." }
+  const found = ({ pattern, line }: Finding) => ({
+    error: `contains what looks like a secret (${pattern}, line ${line}), so not sent`,
+  })
+  let finding: Finding | undefined
+  try {
+    finding = await findSecretWithin(text, name, timeoutMs)
+  } catch {
+    return { error: "could not be scanned for secrets in time, so not sent" }
+  }
+  if (finding) return found(finding)
   if (!scrub) return {}
   try {
-    return (await scrub(text)) === text ? {} : found
+    const clean = await scrub(text)
+    return clean === text
+      ? {}
+      : found({ pattern: "scrubber", line: changedLine(text, clean) })
   } catch {
     return {
       error:
