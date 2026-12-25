@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.56.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.55.1...v0.56.0) (2026-12-25)
+
+
+### Features
+
+* **sb:** remember applied chat events so the core can hand one on again ([#221](https://github.com/mrmm-labs/opencode-oob-bridge/issues/221)) ([119ea35](https://github.com/mrmm-labs/opencode-oob-bridge/commit/119ea3580c229d22ef5cadde36041c37aa76805d))
+
+
+### Bug Fixes
+
+* approve only what was shown in full ([#224](https://github.com/mrmm-labs/opencode-oob-bridge/issues/224)) ([f31de24](https://github.com/mrmm-labs/opencode-oob-bridge/commit/f31de24a14b64afe3005e4547257f0583d386404))
+* one secret-file exclusion for every diff and file ([#225](https://github.com/mrmm-labs/opencode-oob-bridge/issues/225)) ([105c55a](https://github.com/mrmm-labs/opencode-oob-bridge/commit/105c55ab4c082027df5878b2995b4e0a509bfd85))
+* **sb:** answer a question asked before a restart ([#223](https://github.com/mrmm-labs/opencode-oob-bridge/issues/223)) ([1d30d1d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/1d30d1defc4d9c652efee4664760fbc84d2c2169))
+* timing flakes in the reply and reaction tests ([#226](https://github.com/mrmm-labs/opencode-oob-bridge/issues/226)) ([92e650b](https://github.com/mrmm-labs/opencode-oob-bridge/commit/92e650bc980f2995867039f4bde5ea7f8013695e))
+
 ## [0.55.1](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.55.0...v0.55.1) (2026-12-24)
 
 
