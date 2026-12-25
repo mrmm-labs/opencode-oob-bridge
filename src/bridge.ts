@@ -751,6 +751,23 @@ export class Bridge {
   }
 
   /** Mirrored sessions the plugin knows of: chat-enabled, or routed and seen working. */
+  private async sessionCounts(): Promise<{
+    running: number
+    waiting: number
+  }> {
+    const waiting = new Set(
+      this.store
+        .list()
+        .filter((p) => p.state === "pending")
+        .map((p) => p.rootSessionID),
+    )
+    const sessions = await this.activeSessions()
+    return {
+      running: sessions.filter((s) => this.host.busy(s.id)).length,
+      waiting: waiting.size,
+    }
+  }
+
   private async activeSessions(): Promise<
     Array<{ id: string; label: string }>
   > {
@@ -925,12 +942,15 @@ export class Bridge {
       resume: this.host.resume !== undefined,
       digest: this.cfg.digest !== undefined,
       night: true,
+      station: this.channels.some((ch) => ch.hasStation),
     })
     const app = this.cfg.miniApp
     if (app?.url)
       for (const ch of this.channels)
         ch.launch?.({ url: app.url, link: app.link })
     for (const ch of this.channels) ch.menu?.(list)
+    for (const ch of this.channels)
+      ch.sessionCounts?.(() => this.sessionCounts())
     for (const ch of this.channels) ch.silence?.(() => this.quietNow())
     for (const ch of this.channels) ch.mute?.(() => !this.router.away())
     for (const ch of this.channels) ch.home?.((id) => this.homeOf(id))
