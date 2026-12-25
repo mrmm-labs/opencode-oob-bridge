@@ -48,7 +48,12 @@ type Sent = {
 }
 
 async function rig(
-  o: { noDir?: boolean; refuse?: boolean; diff?: DiffFile[] } = {},
+  o: {
+    noDir?: boolean
+    refuse?: boolean
+    diff?: DiffFile[]
+    scrub?: string
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "sbf-"))
   roots.push(root)
@@ -61,6 +66,7 @@ async function rig(
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
     transport: "sb",
+    scrub: o.scrub ? { socket: o.scrub } : undefined,
     sb: o.noDir ? SB : { ...SB, filesDir: spool },
   }) as Config
   const diff = [
@@ -272,6 +278,36 @@ describe("sb transport: files out", () => {
       assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
     }
     assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
+    await r.stop()
+  })
+
+  it("refuses to send a secret file, behind a link too", async () => {
+    const r = await rig()
+    await mkdir(join(r.home, ".kube"))
+    const names = [
+      ".env",
+      ".netrc",
+      "credentials.json",
+      "a.p12",
+      ".kube/config",
+    ]
+    for (const n of names) await writeFile(join(r.home, n), "x")
+    await symlink(join(r.home, ".netrc"), join(r.home, "notes.txt"))
+    for (const path of [...names, "notes.txt", join(r.home, ".netrc")]) {
+      const res = await r.bridge.sendFile("root", { path })
+      assert.ok(!res.ok, path)
+      assert.match(res.error, /secret/, path)
+    }
+    assert.equal(r.sent.length, 0)
+    await r.stop()
+  })
+
+  it("sends no diff at all when the configured scrubber cannot answer", async () => {
+    const r = await rig({ scrub: "/nonexistent/scrub.sock" })
+    const out = await r.bridge.sendDiff("root")
+    assert.ok(!out.ok)
+    assert.match(out.text, /scrubber/)
+    assert.equal(r.sent.length, 0)
     await r.stop()
   })
 
