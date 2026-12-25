@@ -451,6 +451,35 @@ describe("sb transport: files out", () => {
       await r.stop()
     })
 
+  for (const [what, outer] of [
+    ["a repository", true],
+    ["a folder with no repository", false],
+  ] as const)
+    for (const git of ["secrets/.git/HEAD", "secrets/.git"])
+      it(`ignores ${git} below a session in ${what}`, async () => {
+        const r = await rig({ sub: "project" })
+        if (outer) await put(r.home, "project/.git/HEAD")
+        await put(r.home, `project/${git}`, "project/secrets/prod.yaml")
+        await symlink(
+          join(r.home, "project/secrets"),
+          join(r.home, "project/k"),
+        )
+        await symlink(join(r.home, "project/secrets"), join(r.home, "other"))
+        for (const path of [
+          "secrets/prod.yaml",
+          "k/prod.yaml",
+          "../other/prod.yaml",
+          join(r.home, "PROJECT/secrets/prod.yaml"),
+        ]) {
+          // a file system that tells cases apart has no such file
+          const res = await r.bridge.sendFile("root", { path })
+          assert.ok(!res.ok, path)
+          if (!path.includes("PROJECT"))
+            assert.ok(res.error.includes("**/*secret*"), res.error)
+        }
+        await r.stop()
+      })
+
   it("matches a custom glob from the repository root in a session below it", async () => {
     const r = await rig({ sub: "app/config", exclude: ["config/prod.yaml"] })
     await put(r.home, "app/.git/HEAD", "app/config/prod.yaml")
