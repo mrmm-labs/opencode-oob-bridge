@@ -152,6 +152,13 @@ describe("approve only what was shown in full", () => {
     await r.done()
   })
 
+  it("shows what Always would save", async () => {
+    const r = await rig()
+    await r.ev("permission.asked", { ...perm("git status"), save: ["git *"] })
+    assert.match((await r.card()).text, /git \*/)
+    await r.done()
+  })
+
   it("offers only Deny when the file could not be sent, and refuses a forged Allow", async () => {
     const r = await rig()
     r.tg.fail("sendDocument", 500)
