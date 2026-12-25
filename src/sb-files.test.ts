@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, dirname } from "node:path"
 import { after, describe, it } from "node:test"
 
 import { Bridge, type Host } from "./bridge.ts"
@@ -364,6 +364,97 @@ describe("sb transport: files out", () => {
       const body = await readFile(join(r.spool, f.ref.slice("file/".length)))
       assert.doesNotMatch(body.toString("latin1"), /Value4xq/, f.name)
     }
+    await r.stop()
+  })
+
+  const hunk = (file: string, line: string): DiffFile => ({
+    file,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    patch: `diff --git a/${file} b/${file}\n@@ -0,0 +1 @@\n+${line}`,
+  })
+  const put = async (home: string, ...files: string[]) => {
+    for (const f of files) {
+      await mkdir(dirname(join(home, f)), { recursive: true })
+      await writeFile(join(home, f), "x")
+    }
+  }
+  type Rig = Awaited<ReturnType<typeof rig>>
+  const sends = async (r: Rig, path: string) =>
+    assert.ok((await r.bridge.sendFile("root", { path })).ok, path)
+  const refuses = async (r: Rig, path: string, rule: string) => {
+    const res = await r.bridge.sendFile("root", { path })
+    const name = path.split("/").at(-1)!
+    assert.ok(!res.ok && res.error.includes(name), path)
+    assert.ok(res.error.includes(rule), res.error)
+  }
+
+  it("shows a repository in a secret-named folder, and names what it hides", async () => {
+    const r = await rig({
+      sub: "code/secret-tool",
+      diff: [hunk(".env", "Value5xq"), hunk("a.ts", "const t = 5")],
+    })
+    await put(r.home, "code/secret-tool/.git/HEAD")
+    await put(r.home, "code/secret-tool/.env", "code/secret-tool/a.ts")
+    assert.ok((await r.bridge.sendDiff("root")).ok)
+    const patch = r.sent
+      .flatMap((m) => m.files)
+      .find((f) => f.name === "changes.patch")
+    const body = await readFile(
+      join(r.spool, patch!.ref.slice("file/".length)),
+      "utf8",
+    )
+    assert.match(body, /const t = 5/)
+    assert.doesNotMatch(body, /Value5xq/)
+    assert.ok(body.includes("content of .env left out: **/.env*"), body)
+    await sends(r, "a.ts")
+    await refuses(r, ".env", "**/.env*")
+    await r.stop()
+  })
+
+  it("refuses everything under a known secret folder, by its real path too", async () => {
+    const r = await rig()
+    for (const dir of [".ssh", ".gnupg", ".aws", ".config/gh", ".kube"]) {
+      await put(r.home, `${dir}/tool/.git/HEAD`, `${dir}/tool/a.txt`)
+      await refuses(r, `${dir}/tool/a.txt`, `folder ${dir}`)
+    }
+    await symlink(join(r.home, ".aws/tool"), join(r.home, "k"))
+    await refuses(r, "k/a.txt", "folder .aws")
+    await r.stop()
+  })
+
+  it("checks every folder under home where there is no repository", async () => {
+    const r = await rig()
+    await put(r.home, "secret-things/sub/a.txt", "work/a.txt")
+    await refuses(r, "secret-things/sub/a.txt", "**/*secret*")
+    await sends(r, "work/a.txt")
+    await r.stop()
+  })
+
+  for (const [sub, repo] of [
+    ["code/app", true],
+    ["plain", false],
+  ] as const)
+    it(`refuses custom globs without **/ in ${sub}`, async () => {
+      const exclude = ["private/**", "config/prod.yaml", "*.sqlite"]
+      const r = await rig({ sub, exclude })
+      if (repo) await put(r.home, `${sub}/.git/HEAD`)
+      for (const [path, rule] of [
+        ["private/a.txt", "private/**"],
+        ["config/prod.yaml", "config/prod.yaml"],
+        ["db.sqlite", "*.sqlite"],
+      ]) {
+        await put(r.home, `${sub}/${path}`)
+        await refuses(r, path, rule)
+      }
+      await r.stop()
+    })
+
+  it("matches a custom glob from the repository root in a session below it", async () => {
+    const r = await rig({ sub: "app/config", exclude: ["config/prod.yaml"] })
+    await put(r.home, "app/.git/HEAD", "app/config/prod.yaml")
+    await refuses(r, "prod.yaml", "config/prod.yaml")
     await r.stop()
   })
 

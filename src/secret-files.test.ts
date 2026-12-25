@@ -228,6 +228,18 @@ describe("secret files in a diff", () => {
       )
     })
 
+  it("are not shown when the session's folder is unknown", async () => {
+    const changed = [change("config", "value-kube-zz")]
+    const v = views(undefined, undefined, changed, "")
+    assert.doesNotMatch(await shown(v), /value-/)
+  })
+
+  it("say in the app which rule left them out", async () => {
+    const changed = [change(".env", "value-env-zz")]
+    const v = views(undefined, undefined, changed)
+    assert.ok((await shown(v)).includes("content of .env left out: **/.env*"))
+  })
+
   it("are found by the folder the repository is in", async () => {
     const dir = await home()
     await mkdir(join(dir, ".kube", ".git"))
