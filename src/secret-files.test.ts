@@ -27,6 +27,11 @@ const SECRET_FILES = [
   "kubeconfig",
   "ci/prod.kubeconfig",
   "home/.kube/config",
+  "db/.pgpass",
+  ".git-credentials",
+  "infra/terraform.tfstate",
+  "infra/terraform.tfstate.backup",
+  "infra/prod.tfstate.1700000000.backup",
 ]
 
 const change = (file: string, line: string, head = ""): DiffFile => ({
@@ -208,6 +213,28 @@ describe("oob_send_file and secret folders", () => {
       },
     })
     assert.ok(!got.ok && /secret/.test(got.error), JSON.stringify(got))
+    await rm(dir, { recursive: true })
+  })
+})
+
+describe("secret files as a file to send", () => {
+  it("are refused", async () => {
+    const dir = await home()
+    for (const path of [
+      ".pgpass",
+      ".git-credentials",
+      "terraform.tfstate",
+      "terraform.tfstate.backup",
+    ]) {
+      await writeFile(join(dir, path), "x")
+      const got = await prepareFile({
+        path,
+        cwd: dir,
+        home: dir,
+        secret: secretCheck(DEFAULT_EXCLUDE, dir, dir).path,
+      })
+      assert.ok(!got.ok && /secret/.test(got.error), path)
+    }
     await rm(dir, { recursive: true })
   })
 })

@@ -602,6 +602,10 @@ describe("turn card: the Diff button draws images", () => {
       "**/*.p12",
       "**/*kubeconfig*",
       "**/.kube/config",
+      "**/.pgpass",
+      "**/.git-credentials",
+      "**/*.tfstate",
+      "**/*.tfstate.*",
     ])
   })
 })
