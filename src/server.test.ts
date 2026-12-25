@@ -202,6 +202,14 @@ describe("the server half", () => {
       server.emit("form.created", form)
       const pub = await t.n.waitFor(() => t.n.published[0])
       await t.n.waitFor(() => t.n.subscribes.length > 0)
+      // An answer counts only once the bridge knows the question arrived.
+      await t.n.waitFor(() => {
+        const file = join(t.dir, "pending.jsonl")
+        return existsSync(file) &&
+          readFileSync(file, "utf8").includes('"shown"')
+          ? true
+          : undefined
+      })
       t.n.send("r1", (pub.body.actions as Array<{ body: string }>)[0].body)
       await t.n.waitFor(() => relayed[0])
       assert.equal(relayed[0].to, "win")

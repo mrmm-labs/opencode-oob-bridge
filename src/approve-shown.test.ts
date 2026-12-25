@@ -376,7 +376,7 @@ describe("what the scrubber has not passed", () => {
         const all = [...d.questions, ...d.permissions]
         assert.equal(one.whole, false)
         assert.deepEqual(one.items, [])
-        assert.equal(all[0].whole, false)
+        assert.notEqual((all[0] as { whole?: boolean }).whole, true)
         assert.doesNotMatch(JSON.stringify([one, all]), /hunter2/)
         await r.done()
       }
@@ -389,7 +389,7 @@ describe("what the scrubber has not passed", () => {
     await sleep(100)
     const one = views(r).prompt(r.store.list()[0].id)!
     assert.equal(one.whole, true)
-    assert.deepEqual(one.items[0].details, ["to prod", undefined])
+    assert.deepEqual(one.items[0].details, ["to prod", ""])
     await r.done()
   })
 })

@@ -480,6 +480,7 @@ describe("http api", () => {
                 id,
                 kind: "question",
                 state: "pending",
+                request: "t",
                 rootSessionID: "ses_1",
                 title: "ask",
                 askedAt: 1,
