@@ -16,6 +16,7 @@ const REFERENCES: Array<[string, string]> = [
   ["a.go", eq("token", 'os.Getenv("API_TOKEN")', " := ")],
   ["a.go", eq("token", "r.Header.Get(name)", " := ")],
   ["a.ts", eq("token", "getToken()")],
+  ["a.go", eq("secret", "[]byte(v)")],
   ["a.ts", eq("token", "cfg.token")],
   ["a.go", eq("Token", "accessToken,", ": ")],
   ["a.py", eq("secret", "self.secrets[i]")],

@@ -21,7 +21,7 @@ const VARIABLE = /^(?:\$(?:\{.*|\(.*|[A-Za-z_]\w*$)|\{|%|<)/
 const PLACEHOLDER =
   /^(?:x{3,}|\*{3,}|\.{3,}|…|change[-_]?me|redacted|\[redacted\]?|placeholder|example|dummy|none|null|undefined|bearer|basic|token|your[-_][\w-]+|\w+[-_]here)$/i
 const ENV = /^(?:process\.env|os\.environ|os\.Getenv|import\.meta\.env)\b/
-const CALL = /^[&*!]*[A-Za-z_][\w.?!:>-]*[([]/
+const CALL = /^[&*!]*(?:\[\])*[A-Za-z_][\w.?!:>-]*[([]/
 // no digits: a generated secret nearly always has some
 const NAME = /^[&*!]*[A-Za-z_]+(?:(?:\?\.|\.|::|->)[A-Za-z_]+)*[!?)\]}.:]*$/
 
