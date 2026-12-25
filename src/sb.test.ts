@@ -78,33 +78,29 @@ describe("events to the core", () => {
     assert.deepEqual(m.data, {
       session: "root",
       id: "f1",
-      text: "Pick\n1. red\n2. blue",
-      options: ["red", "blue"],
+      text: "Pick\n1. red\n2. blue\n\n⚠ Answer at the Mac: this chat cannot prove it shows all of the request.",
       multiple: false,
-      free_text: true,
+      free_text: false,
     })
     assert.equal(m.open?.kind, "question")
   })
 
-  it("maps a permission, offering the choices the policy allows", () => {
+  it("maps a permission, offering only reject", () => {
     const e: BridgeEvent = {
       type: "permission.asked",
       data: { id: "p1", sessionID: "root", action: "bash", resources: ["ls"] },
     }
-    assert.deepEqual(mapEvent(e, "off")!.data, {
-      session: "root",
-      id: "p1",
-      action: "bash",
-      resources: ["ls"],
-    })
-    assert.deepEqual(
-      (mapEvent(e, "once")!.data as { choices: string[] }).choices,
-      ["once", "reject"],
-    )
-    assert.deepEqual(
-      (mapEvent(e, "all")!.data as { choices: string[] }).choices,
-      ["once", "always", "reject"],
-    )
+    for (const remote of ["off", "once", "all"] as const)
+      assert.deepEqual(mapEvent(e, remote)!.data, {
+        session: "root",
+        id: "p1",
+        action: "bash",
+        resources: [
+          "ls",
+          "⚠ Answer at the Mac: this chat cannot prove it shows all of the request.",
+        ],
+        choices: ["reject"],
+      })
   })
 
   it("ignores a form that is not a question and events it does not map", () => {
@@ -182,52 +178,48 @@ describe("the host the core commands run against", () => {
     )
   })
 
-  it("answers a question by the option text and says gone for an id it does not hold", async () => {
+  it("refuses a question's answer and says gone for an id it does not hold", async () => {
     const { actions, calls } = fakeHost()
     const open = new Map<string, Open>([["f1", mapEvent(form(), "off")!.open!]])
     const h = sbHost(actions, "off", open)
-    assert.equal(
-      await h.answer({ session: "root", id: "f1", choice: "blue", by }),
-      "ok",
+    await assert.rejects(
+      h.answer({ session: "root", id: "f1", choice: "blue", by }),
     )
-    assert.deepEqual(calls, [["replyForm", "root", "f1", { q: "blue" }]])
+    assert.deepEqual(calls, [])
     assert.equal(
       await h.answer({ session: "root", id: "nope", choice: "blue", by }),
       "gone",
     )
   })
 
-  it("answers a permission only as far as permissions.remote allows", async () => {
+  it("answers a permission only with reject, and only as permissions.remote allows", async () => {
     const { actions, calls } = fakeHost()
     const open = new Map<string, Open>([
       ["p1", { kind: "permission", session: "root" }],
     ])
-    await assert.rejects(
-      sbHost(actions, "off", open).answer({
-        session: "root",
-        id: "p1",
-        choice: "once",
-        by,
-      }),
-    )
-    await assert.rejects(
-      sbHost(actions, "once", open).answer({
-        session: "root",
-        id: "p1",
-        choice: "always",
-        by,
-      }),
-    )
+    for (const [remote, choice] of [
+      ["off", "reject"],
+      ["once", "once"],
+      ["all", "always"],
+    ] as const)
+      await assert.rejects(
+        sbHost(actions, remote, open).answer({
+          session: "root",
+          id: "p1",
+          choice,
+          by,
+        }),
+      )
     assert.equal(
       await sbHost(actions, "once", open).answer({
         session: "root",
         id: "p1",
-        choice: "once",
+        choice: "reject",
         by,
       }),
       "ok",
     )
-    assert.deepEqual(calls, [["replyPermission", "root", "p1", "once"]])
+    assert.deepEqual(calls, [["replyPermission", "root", "p1", "reject"]])
   })
 
   it("maps the host commands", async () => {
@@ -301,7 +293,7 @@ const cfgOf = () => parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
 const noop = () => {}
 
 describe("startSb", () => {
-  it("applies an answer to a question asked before a restart", async () => {
+  it("refuses an answer to a question asked before a restart", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sb-open-"))
     const { actions, calls } = fakeHost()
     const start = async () => {
@@ -321,16 +313,15 @@ describe("startSb", () => {
     await first.sb.onEvent(form(), "root")
     await first.sb.stop()
     const second = await start()
-    assert.equal(
-      await second.f.readers[0].host.answer({
+    await assert.rejects(
+      second.f.readers[0].host.answer({
         session: "root",
         id: "f1",
         choice: "blue",
         by,
       }),
-      "ok",
     )
-    assert.deepEqual(calls, [["replyForm", "root", "f1", { q: "blue" }]])
+    assert.deepEqual(calls, [])
     await second.sb.stop()
   })
 

@@ -9,7 +9,7 @@ import {
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
 import type { Actions } from "./core/actions.ts"
-import { resolveAnswer, type Question } from "./inbound.ts"
+import { type Question } from "./inbound.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { openStore } from "./sbopen.ts"
@@ -89,7 +89,6 @@ export function mapEvent(
     if (f.metadata?.kind !== "question") return undefined
     const questions = toQuestions(f.fields)
     if (questions.length === 0) return undefined
-    const one = questions.length === 1 ? questions[0] : undefined
     const data: Record<string, unknown> = {
       session: root ?? f.sessionID,
       id: f.id,

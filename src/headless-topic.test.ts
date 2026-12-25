@@ -211,7 +211,10 @@ describe("headless sessions share one topic per project", () => {
     })
     await r.ask("ses_abcdef123456")
     assert.ok(!/secret plan/.test(JSON.stringify(r.tg.calls)))
-    assert.match(r.asked()[0].body.text, /^🏷 <i>123456<\/i>/)
+    const [m] = r.tg.of("sendMessage")
+    assert.match(m.body.text, /^🏷 <i>123456<\/i>/)
+    assert.match(m.body.text, /Answer at the Mac/)
+    assert.deepEqual(r.asked(), [])
     await r.done()
   })
 

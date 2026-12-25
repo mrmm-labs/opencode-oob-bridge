@@ -429,6 +429,7 @@ function stubChannel(id: string) {
     hint: () => `answer via ${id}`,
     send: async (p) => {
       sent.push(p)
+      if (p.full !== undefined && p.stats) p.stats.whole = true
       return `${id}${sent.length}`
     },
     update: async (ref, p) => {

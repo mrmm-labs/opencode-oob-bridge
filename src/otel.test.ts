@@ -351,6 +351,7 @@ function stub(
     hint: () => "tap",
     send: async (p) => {
       if (p.stats) p.stats.httpStatus = 200
+      if (p.full !== undefined && p.stats) p.stats.whole = true
       return `${id}-ref`
     },
     update: async () => true,

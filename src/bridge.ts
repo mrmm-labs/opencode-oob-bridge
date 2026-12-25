@@ -626,8 +626,7 @@ export class Bridge {
   private resumePollMs = 500
   private readonly watchers = new Set<AbortController>()
   private stuckSource:
-    | (() => Array<{ id: string; label: string; pending: number }>)
-    | undefined
+    (() => Array<{ id: string; label: string; pending: number }>) | undefined
   /** What each connector was last told of a session, to show a change of watch state. */
   private readonly lastStates = new Map<string, SessionState>()
   /** When each session this process created was created, and which of them failed at once. */
@@ -2143,6 +2142,12 @@ export class Bridge {
       p?.request === undefined
         ? "part of it was hidden, or it was asked before this version"
         : "it did not reach this chat in full"
+    log("not_approvable", {
+      id,
+      via,
+      whole: p?.request !== undefined,
+      shown: p?.shown,
+    })
     return no(`#${id}: not approvable from here, ${why}. Answer at the Mac.`)
   }
 
