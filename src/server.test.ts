@@ -220,7 +220,7 @@ describe("the server half", () => {
   })
 
   it("answers with JSON values only: a connector status holding undefined is not refused by the host", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const dir = await mkdtemp(join(tmpdir(), "oobb-json-"))
     const cfg = join(dir, "c.jsonc")
     await writeFile(

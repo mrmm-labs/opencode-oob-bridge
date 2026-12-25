@@ -1562,6 +1562,7 @@ describe("chat from Telegram: the reaction follows the message", () => {
       const r = await chatRig({ chat: { stream: false } })
       await chatOn(r)
       r.tg.message(CHAT, "run the tests", undefined, 9001)
+      const sent = r.tg.lastMessageId
       await reactions(r, 2)
       await turn(r, "all green")
       // A line is written after Telegram answers, so wait for the log, not for the server.
@@ -1573,9 +1574,7 @@ describe("chat from Telegram: the reaction follows the message", () => {
           .filter(Boolean)
           .map((l) => JSON.parse(l))
           .filter(
-            (l) =>
-              l.event === "telegram_reaction" &&
-              l.message_id === r.tg.lastMessageId,
+            (l) => l.event === "telegram_reaction" && l.message_id === sent,
           )
       }
       let stages = await logged()
