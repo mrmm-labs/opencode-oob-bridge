@@ -13,6 +13,7 @@ import { sidebarRows, type SidebarState } from "./sidebar.ts"
 import { startServer } from "./server.ts"
 import { mapEvent, sbHost, startSb, type Open, type SbModule } from "./sb.ts"
 import type { Snapshot } from "./rpc.ts"
+import { appliedLog } from "./sbapplied.ts"
 
 const SB = { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" }
 const CH = { server: "https://ntfy.example/", topics: { out: "o", in: "i" } }
@@ -299,6 +300,42 @@ const cfgOf = () => parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
 const noop = () => {}
 
 describe("startSb", () => {
+  it("gives a reader a memory of applied events that survives a restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-applied-"))
+    const reader = async () => {
+      const { mod, f } = fakeModule()
+      const sb = (await startSb({
+        cfg: cfgOf(),
+        actions: fakeHost().actions,
+        log: noop,
+        dir,
+        load: async () => mod,
+      }))!
+      await sb.chat("a", true)
+      await sb.stop()
+      return f.readers[0].applied
+    }
+    const first = await reader()
+    assert.equal(first.has("e1"), false)
+    await first.add("e1")
+    const second = await reader()
+    assert.equal(second.has("e1"), true)
+    assert.equal(second.has("e2"), false)
+  })
+
+  it("keeps the newest applied events only", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "sb-applied-")), "f")
+    await writeFile(
+      file,
+      Array.from({ length: 4000 }, (_, i) => i).join("\n") + "\n",
+    )
+    const log = await appliedLog(file)
+    await log.add("last")
+    assert.equal(log.has("last"), true)
+    assert.equal(log.has("3999"), true)
+    assert.equal(log.has("0"), false)
+  })
+
   it("builds nothing and loads nothing for direct", async () => {
     let loaded = 0
     const sb = await startSb({

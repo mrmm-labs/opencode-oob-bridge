@@ -1,3 +1,5 @@
+import { join } from "node:path"
+
 import {
   questionBody,
   toQuestions,
@@ -8,6 +10,7 @@ import {
 import type { Config } from "./config.ts"
 import type { Actions } from "./core/actions.ts"
 import { resolveAnswer, type Question } from "./inbound.ts"
+import { appliedLog } from "./sbapplied.ts"
 import { sbFiles } from "./sbfiles.ts"
 
 type Remote = Config["permissions"]["remote"]
@@ -63,6 +66,8 @@ export type SbModule = {
     host: SbHost
     log: Log
     onAnswered: (a: { session: string; id: string; by: string }) => unknown
+    /** With it the reader acknowledges an event only after it applied it. An older module ignores it. */
+    applied?: Awaited<ReturnType<typeof appliedLog>>
   }) => { stop(): Promise<void> }
 }
 
@@ -221,6 +226,8 @@ export type SbDeps = {
   cfg: Config
   actions: Actions
   log: Log
+  /** The state directory: where the applied chat events are remembered. */
+  dir?: string
   load?: (module: string) => Promise<SbModule>
   now?: () => number
   /** The sessions chat is on for now. */
@@ -259,6 +266,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
 
   const open = new Map<string, Open>()
   const host = sbHost(d.actions, remote, open)
+  const applied = d.dir
+    ? await appliedLog(join(d.dir, "sb-applied"))
+    : undefined
   const readers = new Map<string, { stop(): Promise<void> }>()
   // Deleted while this process ran: the stored chat switch of such a session must not bring its reader back.
   const gone = new Set<string>()
@@ -284,6 +294,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         host,
         log: d.log,
         onAnswered: (a) => closed(a.session, a.id, a.by),
+        applied,
       }),
     )
   }
