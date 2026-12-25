@@ -79,14 +79,14 @@ async function rig() {
     } as unknown as BridgeEvent)
     await sleep(10)
   }
-  const turn = async () => {
+  const turn = async (text = "Done.\n\nAll green.") => {
     state.files = []
     await ev("session.execution.started")
     state.files = [file("a.ts")]
     await ev("session.text.ended", {
       assistantMessageID: "m1",
       ordinal: 0,
-      text: "Done.\n\nAll green.",
+      text,
     })
     await ev("session.execution.succeeded")
   }
@@ -118,6 +118,23 @@ describe("bridge: sb card buttons run", () => {
       "update",
       "stop",
     ])
+    await r.stop()
+  })
+
+  it("masks a key block with a blank line before cutting the summary", async () => {
+    const r = await rig()
+    await r.turn(
+      [
+        "The key:",
+        "",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
+        "Proc-Type: 4,ENCRYPTED",
+        "",
+        "c2VjcmV0a2V5bWF0ZXJpYWw",
+        "-----END RSA " + "PRIVATE KEY-----",
+      ].join("\n"),
+    )
+    assert.doesNotMatch(String(r.of("turn.card")[0]!.summary), /c2VjcmV0/)
     await r.stop()
   })
 
