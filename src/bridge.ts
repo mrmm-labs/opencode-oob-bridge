@@ -3124,7 +3124,7 @@ export class Bridge {
         : ""
     // the note is never what the limit cuts off
     const caption = [
-      said.slice(0, CAPTION_MAX - (note && note.length + 1)),
+      said.slice(0, CAPTION_MAX - (note ? note.length + 1 : 0)),
       note,
     ]
       .filter(Boolean)
