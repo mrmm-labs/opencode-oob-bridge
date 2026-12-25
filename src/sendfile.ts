@@ -49,8 +49,8 @@ export async function prepareFile(o: {
   as?: unknown
   cwd?: string
   home?: string
-  /** Whether a file's name keeps its content from leaving. */
-  secret?: (name: string) => boolean
+  /** The secret-file rule an absolute path falls under. */
+  secret?: (path: string) => string | undefined | Promise<string | undefined>
 }): Promise<Prepared> {
   const as = o.as ?? "auto"
   if (as !== "auto" && as !== "photo" && as !== "document")
@@ -63,14 +63,16 @@ export async function prepareFile(o: {
     o.cwd ?? process.cwd(),
     raw === "~" || raw.startsWith("~/") ? home + raw.slice(1) : raw,
   )
-  const secret = {
-    ok: false,
-    error: "it is on the secret-file list (diff.exclude), so not sent",
-  } as const
+  const secret = (rule: string) =>
+    ({
+      ok: false,
+      error: `${basename(path)} is on the secret-file list (${rule}), so not sent`,
+    }) as const
   let handle: FileHandle | undefined
   try {
     const link = (await lstat(path)).isSymbolicLink()
-    if (o.secret?.(path)) return secret
+    const given = await o.secret?.(path)
+    if (given) return secret(given)
     // checked, measured and read through one handle, so a swap changes nothing
     handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
     const s = await handle.stat()
@@ -84,7 +86,8 @@ export async function prepareFile(o: {
           error: "a symlink pointing outside your home is refused",
         }
     }
-    if (o.secret?.(real)) return secret
+    const found = await o.secret?.(real)
+    if (found) return secret(found)
     const now = await lstat(real)
     if (now.ino !== s.ino || now.dev !== s.dev)
       return { ok: false, error: "that file changed while it was checked" }

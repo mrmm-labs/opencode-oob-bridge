@@ -34,8 +34,8 @@ import type { Config, Delivery, SidebarMode } from "./config.ts"
 import {
   buildPatch,
   drawDiff,
-  excluded,
   fileList,
+  secretCheck,
   showable,
 } from "./diffimage.ts"
 import { filterSecrets, redact } from "./filter.ts"
@@ -3024,7 +3024,10 @@ export class Bridge {
       path: input.path,
       as: input.as,
       cwd: r.root?.directory,
-      secret: (name) => excluded(name, this.cfg.diff.exclude),
+      secret: secretCheck(
+        this.cfg.diff.exclude,
+        r.root?.directory ?? process.cwd(),
+      ).path,
     })
     const refused = async (error: string): Promise<FileOutcome> => {
       // the caller gets the error; the topic is told here, under transport `sb` only

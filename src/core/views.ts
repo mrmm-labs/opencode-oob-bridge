@@ -3,7 +3,7 @@
  * is not always available is filled from the first source that can answer and
  * says which one; when none can, it says why instead of coming back empty.
  */
-import { showable } from "../diffimage.ts"
+import { showable, leftOut } from "../diffimage.ts"
 import { scrubClient } from "../scrub.ts"
 import type { Bridge, Host } from "../bridge.ts"
 import type { Config } from "../config.ts"
@@ -239,7 +239,7 @@ export class Views {
         source: f.source,
         value: safe.map(({ hide, ...d }) => ({
           ...d,
-          patch: hide ? "" : this.text(d.patch),
+          patch: hide ? leftOut(d.file, hide) : this.text(d.patch),
         })),
       }
     } catch {

@@ -2,7 +2,8 @@ import { filterSecrets } from "./filter.ts"
 import { glyph, WRAP_MARK } from "./font.ts"
 import { encodePng, type Rgb } from "./png.ts"
 import { access, realpath } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { homedir } from "node:os"
+import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 
 import { globToRegExp } from "./routing.ts"
 import { type Scrub, scrubAll } from "./scrub.ts"
@@ -13,6 +14,8 @@ export type DiffFile = {
   additions: number
   deletions: number
   patch: string
+  /** The rule that hides the content. */
+  hide?: string
 }
 
 export type DiffTheme = "dark" | "light"
@@ -132,10 +135,24 @@ const BACKGROUND: Record<Kind, number> = {
 }
 
 // a configured list adds to the built-in one, never replaces it
-const matchers = (exclude: string[]) =>
-  [...DEFAULT_EXCLUDE, ...exclude].map(
-    (g) => new RegExp(globToRegExp(g).source, "i"),
-  )
+type Rule = { name: string; re: RegExp }
+
+const rule = (glob: string, name = glob): Rule => ({
+  name,
+  re: new RegExp(globToRegExp(glob).source, "i"),
+})
+
+const BUILT_IN = DEFAULT_EXCLUDE.map((g) => rule(g))
+
+/** The configured globs that are not built in: they add, never replace. */
+const added = (exclude: string[]) =>
+  exclude
+    .filter((g) => !DEFAULT_EXCLUDE.includes(g))
+    .map((g) => rule(g, `diff.exclude ${g}`))
+
+/** Folders that hold credentials: everything under one is hidden, at any level. */
+const KNOWN =
+  /(?:^|\/)(\.ssh|\.kube|\.gnupg|\.aws|\.azure|\.password-store|\.config\/gh|\.config\/gcloud)(?=\/|$)/i
 
 const ESCAPES: Record<string, string> = {
   a: "\x07",
@@ -159,32 +176,91 @@ function unquote(name: string) {
   return Buffer.from(bytes, "latin1").toString("utf8")
 }
 
-/** Whether the name, or a folder on the way to it, is on the list. */
-const hidden = (file: string, re: RegExp[]) => {
-  const parts = unquote(file).replace(/\\/g, "/").split("/")
-  return parts.some((_, i) => {
-    const path = parts.slice(0, i + 1).join("/")
-    return path !== "" && re.some((r) => r.test(path))
-  })
+const slashed = (path: string) => path.replace(/\\/g, "/")
+
+/** The first rule the path, or a folder on the way to it, falls under. */
+function matching(path: string, rules: Rule[]): string | undefined {
+  const parts = slashed(path).split("/")
+  const paths = parts.map((_, i) => parts.slice(0, i + 1).join("/"))
+  return rules.find((r) => paths.some((p) => p !== "" && r.re.test(p)))?.name
+}
+
+const known = (path: string) => {
+  const found = KNOWN.exec(slashed(path))?.[1]
+  return found && `folder ${found}`
+}
+
+/** The path from `base`, when it is under it. */
+const under = (base: string, path: string) => {
+  const r = relative(base, path)
+  return r && !r.startsWith("..") && !isAbsolute(r) ? r : undefined
+}
+
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+
+const resolved = (path: string) => realpath(path).catch(() => resolve(path))
+
+async function repository(path: string): Promise<string | undefined> {
+  for (let at = dirname(path); ; at = dirname(at)) {
+    if (await exists(join(at, ".git"))) return at
+    if (at === dirname(at)) return undefined
+  }
 }
 
 /**
- * The folders a diff's names may be relative to: the session's, as given and
- * resolved, and the root of the repository it is in.
+ * Which secret-file rule a path falls under. Built-in name globs see the path
+ * from its repository root, never the repository's own folder or above; with no
+ * repository, every level under home. Configured globs also see it in full and
+ * from the session's folder `dir`.
  */
-async function bases(dir: string) {
-  const out = new Set<string>()
-  const real = await realpath(dir).catch(() => resolve(dir))
-  for (const start of [resolve(dir), real])
-    for (let at = start; ; at = dirname(at)) {
-      const root = await access(join(at, ".git")).then(
-        () => true,
-        () => false,
-      )
-      if (at === start || root) out.add(at)
-      if (at === dirname(at)) break
+export function secretCheck(exclude: string[], dir: string, home = homedir()) {
+  const own = added(exclude)
+  const all = [...BUILT_IN, ...own]
+  const homes = Promise.all([resolve(home), resolved(home)])
+  const dirs = Promise.all([resolve(dir), resolved(dir)])
+
+  /** For an absolute path, as it is given. */
+  const path = async (abs: string): Promise<string | undefined> => {
+    const folder = known(abs)
+    if (folder) return folder
+    const root = await repository(abs)
+    const from = root
+      ? under(root, abs)
+      : (await homes).map((h) => under(h, abs)).find(Boolean)
+    const found = matching(from ?? abs, BUILT_IN)
+    if (found) return found
+    for (const p of [
+      abs,
+      root && under(root, abs),
+      ...(await dirs).map((d) => under(d, abs)),
+    ]) {
+      const custom = p && matching(p, own)
+      if (custom) return custom
     }
-  return [...out]
+    return undefined
+  }
+
+  /** For a name in a diff: relative to the session's folder or its repository. */
+  const name = async (file: string): Promise<string | undefined> => {
+    const found = known(file) ?? matching(file, all)
+    if (found) return found
+    const bases = new Set(await dirs)
+    for (const d of await dirs) {
+      const root = await repository(join(d, "x"))
+      if (root) bases.add(root)
+    }
+    for (const b of bases) {
+      const at = await path(join(b, file))
+      if (at) return at
+    }
+    return undefined
+  }
+
+  return { path, name }
 }
 
 /** The names in a patch's head: a renamed or copied file keeps its old one there. */
@@ -198,26 +274,25 @@ const BODY = /^(?![-+]{3} )([-+ ])(.*)$/gm
  * The files with the hidden ones marked, and every line or assigned value of a
  * hidden file masked in the others: a secret renamed or copied keeps its text.
  */
-function guard(
-  files: Array<DiffFile & { hide?: boolean }>,
-  o: Pick<DiffOptions, "exclude">,
-  at: string[] = [],
-) {
-  const re = matchers(o.exclude)
+/** A file's names, old and new, as git may write them. */
+const names = (f: DiffFile) =>
+  [
+    f.file,
+    ...[...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)].map((m) => m[1]),
+  ]
+    .map(unquote)
+    // git heads a name with a/ or b/; the folder may also be really named so
+    .flatMap((n) => [n, n.replace(/^[ab]\//, "")])
+
+function guard(files: DiffFile[], o: Pick<DiffOptions, "exclude">) {
+  const rules = [...BUILT_IN, ...added(o.exclude)]
   const marked = files.map((f) => ({
     ...f,
     hide:
-      f.hide ||
-      [
-        f.file,
-        ...[...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)].map((m) => m[1]),
-      ]
-        .map(unquote)
-        // git heads a name with a/ or b/; the folder may also be really named so
-        .flatMap((n) => [n, n.replace(/^[ab]\//, "")])
-        .some((n) =>
-          [n, ...at.map((b) => join(b, n))].some((p) => hidden(p, re)),
-        ),
+      f.hide ??
+      names(f)
+        .map((n) => known(n) ?? matching(n, rules))
+        .find(Boolean),
   }))
   const secrets = new Set<string>()
   for (const f of marked.filter((f) => f.hide))
@@ -242,9 +317,9 @@ function guard(
   )
 }
 
-/** Whether a file's content may never be shown or sent. */
-export const excluded = (file: string, exclude: string[]) =>
-  hidden(file, matchers(exclude))
+/** What is said instead of a hidden file's content. */
+export const leftOut = (file: string, rule: string) =>
+  `content of ${file} left out: ${rule}`
 
 /**
  * What of a diff may leave: a hidden file keeps only the names in its head, the
@@ -254,19 +329,28 @@ export async function showable(
   files: DiffFile[],
   exclude: string[],
   scrub?: Scrub,
-  /** The folder the diff was taken in. */
+  /** The folder the diff was taken in; unknown, nothing is shown. */
   dir?: string,
 ) {
-  const safe = guard(files, { exclude }, dir ? await bases(dir) : []).map(
-    (f) => ({
-      ...f,
-      patch: f.hide
-        ? [...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)]
-            .map((m) => m[0])
-            .join("\n")
-        : filterSecrets(f.patch),
+  const check = dir ? secretCheck(exclude, dir) : undefined
+  const ruled = await Promise.all(
+    files.map(async (f) => {
+      if (!check) return { ...f, hide: "the session's folder is unknown" }
+      for (const n of names(f)) {
+        const hide = await check.name(n)
+        if (hide) return { ...f, hide }
+      }
+      return f
     }),
   )
+  const safe = guard(ruled, { exclude }).map((f) => ({
+    ...f,
+    patch: f.hide
+      ? [...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)]
+          .map((m) => m[0])
+          .join("\n")
+      : filterSecrets(f.patch),
+  }))
   if (!scrub) return safe
   const out = await scrubAll(scrub, [
     ...safe.map((f) => f.patch),
@@ -301,10 +385,11 @@ function wrap(kind: Kind, text: string, width: number, number?: number): Row[] {
   return rows
 }
 
-function rowsOf(f: DiffFile & { hide: boolean }, o: DiffOptions): Row[] {
+function rowsOf(f: DiffFile, o: DiffOptions): Row[] {
   const name = o.name ? o.name(f.file) : f.file
   const out = wrap("file", header(f, name), COLUMNS)
-  if (f.hide) return [...out, ...wrap("note", "content hidden", COLUMNS)]
+  if (f.hide)
+    return [...out, ...wrap("note", `content hidden: ${f.hide}`, COLUMNS)]
   const patch = filterSecrets(f.patch)
   if (BINARY.test(patch) || (!patch.trim() && !f.additions && !f.deletions))
     return [...out, ...wrap("note", "binary, not shown", COLUMNS)]
@@ -423,9 +508,16 @@ export function buildPatch(
   o: DiffOptions,
   limit = MAX_PATCH_BYTES,
 ): string {
-  const text = guard(files, o)
-    .filter((f) => !f.hide)
-    .map((f) => filterSecrets(f.patch).replace(/\s+$/, ""))
+  const safe = guard(files, o)
+  // the notes come first, so a cut never takes them
+  const text = [
+    ...safe
+      .filter((f) => f.hide)
+      .map((f) => "# " + leftOut(o.name ? o.name(f.file) : f.file, f.hide!)),
+    ...safe
+      .filter((f) => !f.hide)
+      .map((f) => filterSecrets(f.patch).replace(/\s+$/, "")),
+  ]
     .filter(Boolean)
     .join("\n")
   if (Buffer.byteLength(text) <= limit) return text
@@ -439,6 +531,6 @@ export function buildPatch(
 export function fileList(files: DiffFile[], o: DiffOptions): string[] {
   return guard(files, o).map((f) => {
     const name = o.name ? o.name(f.file) : f.file
-    return f.hide ? `${name} (content hidden)` : name
+    return f.hide ? `${name} (content hidden: ${f.hide})` : name
   })
 }

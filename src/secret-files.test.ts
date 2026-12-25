@@ -11,7 +11,7 @@ import { Views } from "./core/views.ts"
 import {
   buildPatch,
   DEFAULT_EXCLUDE,
-  excluded,
+  secretCheck,
   type DiffFile,
 } from "./diffimage.ts"
 import { prepareFile } from "./sendfile.ts"
@@ -147,7 +147,7 @@ async function home() {
   return dir
 }
 
-const secret = (name: string) => excluded(name, DEFAULT_EXCLUDE)
+const secret = secretCheck(DEFAULT_EXCLUDE, tmpdir()).path
 
 const refused = async (dir: string, path: string, cwd = dir) => {
   const got = await prepareFile({ path, cwd, home: dir, secret })
@@ -200,8 +200,8 @@ describe("oob_send_file and secret folders", () => {
       path: "note.txt",
       cwd: dir,
       home: dir,
-      secret: (name) => {
-        const no = secret(name)
+      secret: async (name) => {
+        const no = await secret(name)
         if (!swapped) renameSync(join(dir, "trap"), join(dir, "note.txt"))
         swapped = true
         return no

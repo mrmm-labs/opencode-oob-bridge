@@ -201,9 +201,12 @@ describe("diff image: what is not drawn", () => {
   it("names a hidden file, draws none of it, and leaves it out of the patch", async () => {
     const [img] = await pixels([env])
     assert.equal(rowsHigh(img.height), 2)
-    assert.equal(buildPatch([env, plain], O), plain.patch)
+    assert.equal(
+      buildPatch([env, plain], O),
+      "# content of .env.local left out: **/.env*\n" + plain.patch,
+    )
     assert.deepEqual(fileList([env, plain], O), [
-      ".env.local (content hidden)",
+      ".env.local (content hidden: **/.env*)",
       "src/a.ts",
     ])
   })
