@@ -3407,6 +3407,7 @@ export class Bridge {
           changed,
           this.cfg.diff.exclude,
           this.cfg.scrub && scrubClient(this.cfg.scrub),
+          r.root?.directory,
         )
       } catch {
         log("diff_scrub_failed", { session: r.rootID })

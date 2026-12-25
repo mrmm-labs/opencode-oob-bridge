@@ -1,6 +1,9 @@
 import { filterSecrets } from "./filter.ts"
 import { glyph, WRAP_MARK } from "./font.ts"
 import { encodePng, type Rgb } from "./png.ts"
+import { existsSync, realpathSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+
 import { globToRegExp } from "./routing.ts"
 import { type Scrub, scrubAll } from "./scrub.ts"
 
@@ -128,13 +131,65 @@ const BACKGROUND: Record<Kind, number> = {
   note: BG,
 }
 
+// a configured list adds to the built-in one, never replaces it
 const matchers = (exclude: string[]) =>
-  exclude.map((g) => new RegExp(globToRegExp(g).source, "i"))
+  [...DEFAULT_EXCLUDE, ...exclude].map(
+    (g) => new RegExp(globToRegExp(g).source, "i"),
+  )
 
+const ESCAPES: Record<string, string> = {
+  a: "\x07",
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+}
+
+/** A name as git quotes it, C escapes and octal bytes, back to the name. */
+function unquote(name: string) {
+  const quoted = /^"(.*)"$/s.exec(name)?.[1]
+  if (quoted === undefined) return name
+  const bytes = Buffer.from(quoted, "utf8")
+    .toString("latin1")
+    .replace(/\\([0-7]{3}|.)/gs, (_, c: string) =>
+      c.length === 3 ? String.fromCharCode(parseInt(c, 8)) : (ESCAPES[c] ?? c),
+    )
+  return Buffer.from(bytes, "latin1").toString("utf8")
+}
+
+/** Whether the name, or a folder on the way to it, is on the list. */
 const hidden = (file: string, re: RegExp[]) => {
-  // git quotes a name with unusual characters
-  const f = file.replace(/\\/g, "/").replace(/"/g, "")
-  return re.some((r) => r.test(f))
+  const parts = unquote(file).replace(/\\/g, "/").split("/")
+  return parts.some((_, i) => {
+    const path = parts.slice(0, i + 1).join("/")
+    return path !== "" && re.some((r) => r.test(path))
+  })
+}
+
+/**
+ * The folders a diff's names may be relative to: the session's, as given and
+ * resolved, and the root of the repository it is in.
+ */
+function bases(dir: string) {
+  const out = new Set<string>()
+  for (const start of [resolve(dir), real(dir)]) {
+    out.add(start)
+    for (let at = start; ; at = dirname(at)) {
+      if (existsSync(join(at, ".git"))) out.add(at)
+      if (at === dirname(at)) break
+    }
+  }
+  return [...out]
+}
+
+const real = (path: string) => {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
 }
 
 /** The names in a patch's head: a renamed or copied file keeps its old one there. */
@@ -148,14 +203,27 @@ const BODY = /^(?![-+]{3} )([-+ ])(.*)$/gm
  * The files with the hidden ones marked, and every line or assigned value of a
  * hidden file masked in the others: a secret renamed or copied keeps its text.
  */
-function guard(files: DiffFile[], o: Pick<DiffOptions, "exclude">) {
+function guard(
+  files: Array<DiffFile & { hide?: boolean }>,
+  o: Pick<DiffOptions, "exclude">,
+  dir?: string,
+) {
   const re = matchers(o.exclude)
+  const at = dir ? bases(dir) : []
   const marked = files.map((f) => ({
     ...f,
-    hide: [
-      f.file,
-      ...[...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)].map((m) => m[1]),
-    ].some((n) => hidden(n, re)),
+    hide:
+      f.hide ||
+      [
+        f.file,
+        ...[...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)].map((m) => m[1]),
+      ]
+        .map(unquote)
+        // git heads a name with a/ or b/; the folder may also be really named so
+        .flatMap((n) => [n, n.replace(/^[ab]\//, "")])
+        .some((n) =>
+          [n, ...at.map((b) => join(b, n))].some((p) => hidden(p, re)),
+        ),
   }))
   const secrets = new Set<string>()
   for (const f of marked.filter((f) => f.hide))
@@ -192,8 +260,10 @@ export async function showable(
   files: DiffFile[],
   exclude: string[],
   scrub?: Scrub,
+  /** The folder the diff was taken in. */
+  dir?: string,
 ) {
-  const safe = guard(files, { exclude }).map((f) => ({
+  const safe = guard(files, { exclude }, dir).map((f) => ({
     ...f,
     patch: f.hide
       ? [...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)]

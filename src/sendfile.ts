@@ -1,5 +1,6 @@
 /** The agent tool `oob_send_file`: which files may leave, and how they are sent. Never reads or logs contents here. */
-import { lstat, readFile, realpath, stat } from "node:fs/promises"
+import { constants } from "node:fs"
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, extname, resolve, sep } from "node:path"
 
@@ -57,11 +58,20 @@ export async function prepareFile(o: {
     o.cwd ?? process.cwd(),
     raw === "~" || raw.startsWith("~/") ? home + raw.slice(1) : raw,
   )
-  let real = path
+  const secret = {
+    ok: false,
+    error: "it is on the secret-file list (diff.exclude), so not sent",
+  } as const
+  let handle: FileHandle | undefined
   try {
-    const l = await lstat(path)
-    if (l.isSymbolicLink()) {
-      real = await realpath(path)
+    const link = (await lstat(path)).isSymbolicLink()
+    if (o.secret?.(path)) return secret
+    // checked, measured and read through one handle, so a swap changes nothing
+    handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
+    const s = await handle.stat()
+    // every link followed, those of the parent folders too
+    const real = await realpath(path)
+    if (link) {
       const root = await realpath(home).catch(() => home)
       if (real !== root && !real.startsWith(root + sep))
         return {
@@ -69,18 +79,10 @@ export async function prepareFile(o: {
           error: "a symlink pointing outside your home is refused",
         }
     }
-    // under the working directory only the part below it counts
-    const cwd = resolve(o.cwd ?? process.cwd())
-    const named = async (p: string) => {
-      const base = p === path ? cwd : await realpath(cwd).catch(() => cwd)
-      return p.startsWith(base + sep) ? p.slice(base.length + 1) : p
-    }
-    if (o.secret?.(await named(path)) || o.secret?.(await named(real)))
-      return {
-        ok: false,
-        error: "it is on the secret-file list (diff.exclude), so not sent",
-      }
-    const s = await stat(real)
+    if (o.secret?.(real)) return secret
+    const now = await lstat(real)
+    if (now.ino !== s.ino || now.dev !== s.dev)
+      return { ok: false, error: "that file changed while it was checked" }
     if (s.isDirectory()) return { ok: false, error: "that is a directory" }
     if (!s.isFile()) return { ok: false, error: "that is not a regular file" }
     if (s.size > MAX_FILE_BYTES)
@@ -100,7 +102,10 @@ export async function prepareFile(o: {
       as === "photo" || (as === "auto" && image && s.size < MAX_PHOTO_BYTES)
         ? "photo"
         : "document"
-    const size = s.size
+    const data = await handle.readFile()
+    if (data.length > MAX_FILE_BYTES)
+      return { ok: false, error: "file grew past the limit" }
+    const size = data.length
     return {
       ok: true,
       file: {
@@ -108,12 +113,7 @@ export async function prepareFile(o: {
         kind,
         type: image ?? "application/octet-stream",
         size,
-        async read() {
-          const data = await readFile(real)
-          if (data.length > MAX_FILE_BYTES)
-            throw new Error("file grew past the limit")
-          return data
-        },
+        read: async () => data,
       },
     }
   } catch (err) {
@@ -122,6 +122,8 @@ export async function prepareFile(o: {
       ok: false,
       error: code === "ENOENT" ? "file not found" : "cannot read that file",
     }
+  } finally {
+    await handle?.close()
   }
 }
 

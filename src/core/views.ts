@@ -233,6 +233,7 @@ export class Views {
         f.value,
         cfg.diff.exclude,
         cfg.scrub && scrubClient(cfg.scrub),
+        await this.directory(id),
       )
       return {
         source: f.source,
