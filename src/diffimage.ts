@@ -303,14 +303,14 @@ function guard(files: DiffFile[], o: Pick<DiffOptions, "exclude">) {
       if (value) secrets.add(value)
     }
   // longest first, so a whole line goes before the value inside it
-  const known = [...secrets].sort((a, b) => b.length - a.length)
+  const masked = [...secrets].sort((a, b) => b.length - a.length)
   return marked.map((f) =>
     f.hide
       ? f
       : {
           ...f,
           patch: f.patch.replace(BODY, (_, sign: string, line: string) => {
-            for (const s of known) line = line.split(s).join("[redacted]")
+            for (const s of masked) line = line.split(s).join("[redacted]")
             return sign + line
           }),
         },
