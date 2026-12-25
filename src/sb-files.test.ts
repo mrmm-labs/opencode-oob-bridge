@@ -54,6 +54,8 @@ async function rig(
     diff?: DiffFile[]
     scrub?: string
     exclude?: string[]
+    /** The session's directory, under home. */
+    sub?: string
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "sbf-"))
@@ -88,7 +90,11 @@ async function rig(
     },
   ]
   const host: Host = {
-    session: async (id) => ({ id, directory: home, title: "Fix" }),
+    session: async (id) => ({
+      id,
+      directory: join(home, o.sub ?? ""),
+      title: "Fix",
+    }),
     root: (id) => id,
     replyForm: async () => {},
     prompt: async () => {},
@@ -335,6 +341,28 @@ describe("sb transport: files out", () => {
       await writeFile(join(r.home, name), "x")
       const res = await r.bridge.sendFile("root", { path: name })
       assert.ok(!res.ok && /secret/.test(res.error), name)
+    }
+    await r.stop()
+  })
+
+  it("leaves a kube config out of the diff of a repository in .kube", async () => {
+    const r = await rig({
+      sub: ".kube",
+      diff: [
+        {
+          file: "config",
+          status: "modified",
+          additions: 1,
+          deletions: 0,
+          patch: "diff --git a/config b/config\n@@ -0,0 +1 @@\n+Value4xq",
+        },
+      ],
+    })
+    await r.bridge.sendDiff("root")
+    assert.ok(r.sent.length > 0)
+    for (const f of r.sent.flatMap((m) => m.files)) {
+      const body = await readFile(join(r.spool, f.ref.slice("file/".length)))
+      assert.doesNotMatch(body.toString("latin1"), /Value4xq/, f.name)
     }
     await r.stop()
   })

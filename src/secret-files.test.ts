@@ -1,6 +1,6 @@
 /** One exclusion and one scrubber for every place that shows file content. */
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -8,7 +8,13 @@ import { describe, it } from "node:test"
 
 import { parseConfig, type Config } from "./config.ts"
 import { Views } from "./core/views.ts"
-import { buildPatch, DEFAULT_EXCLUDE, type DiffFile } from "./diffimage.ts"
+import {
+  buildPatch,
+  DEFAULT_EXCLUDE,
+  excluded,
+  type DiffFile,
+} from "./diffimage.ts"
+import { prepareFile } from "./sendfile.ts"
 
 const SECRET_FILES = [
   ".env",
@@ -41,7 +47,12 @@ const files = [
   change("src/a.ts", "const host = 'hunter2'"),
 ]
 
-const views = (scrub?: string, exclude?: string[]) => {
+const views = (
+  scrub?: string,
+  exclude?: string[],
+  changed = files,
+  directory = "/w",
+) => {
   const row = { id: "s", prompts: [], chat: true }
   return new Views({
     control: {
@@ -49,7 +60,7 @@ const views = (scrub?: string, exclude?: string[]) => {
     } as never,
     bridge: { known: () => [], openPromptList: () => [] } as never,
     host: {
-      session: async () => ({ id: "s", directory: "/w" }),
+      session: async () => ({ id: "s", directory }),
     } as never,
     cfg: parseConfig({
       channels: {
@@ -61,7 +72,7 @@ const views = (scrub?: string, exclude?: string[]) => {
     sources: {
       tail: [],
       todos: [],
-      diff: [["server", async () => files]],
+      diff: [["server", async () => changed]],
     } as never,
   })
 }
@@ -122,5 +133,112 @@ describe("secret files", () => {
   it("serves the app nothing when the configured scrubber cannot answer", async () => {
     const d = await views("/nonexistent/scrub.sock").diff("s")
     assert.match((d as { unavailable: string }).unavailable, /scrubber/)
+  })
+})
+
+/** A home with a kube config and a folder of secrets in it. */
+async function home() {
+  const dir = await mkdtemp(join(tmpdir(), "oobb-home-"))
+  await mkdir(join(dir, ".kube", "sub"), { recursive: true })
+  await mkdir(join(dir, "my-secrets"))
+  await writeFile(join(dir, ".kube", "config"), "value-kube-zz")
+  await writeFile(join(dir, "my-secrets", "a.txt"), "value-dir-zz")
+  await writeFile(join(dir, "note.txt"), "plain")
+  return dir
+}
+
+const secret = (name: string) => excluded(name, DEFAULT_EXCLUDE)
+
+const refused = async (dir: string, path: string, cwd = dir) => {
+  const got = await prepareFile({ path, cwd, home: dir, secret })
+  assert.ok(!got.ok && /secret/.test(got.error), path)
+}
+
+describe("oob_send_file and secret folders", () => {
+  it("refuses through a linked parent folder", async () => {
+    const dir = await home()
+    await symlink(join(dir, ".kube"), join(dir, "k"))
+    await refused(dir, "k/config")
+    await rm(dir, { recursive: true })
+  })
+
+  it("refuses through a link to a secret folder", async () => {
+    const dir = await home()
+    await symlink(join(dir, "my-secrets"), join(dir, "s"))
+    await refused(dir, "s/a.txt")
+    await rm(dir, { recursive: true })
+  })
+
+  it("refuses from inside the secret folder", async () => {
+    const dir = await home()
+    await refused(dir, "config", join(dir, ".kube"))
+    await refused(dir, "a.txt", join(dir, "my-secrets"))
+    await rm(dir, { recursive: true })
+  })
+
+  it("sends the bytes it checked when the file is swapped afterwards", async () => {
+    const dir = await home()
+    const got = await prepareFile({
+      path: "note.txt",
+      cwd: dir,
+      home: dir,
+      secret,
+    })
+    assert.ok(got.ok)
+    await rm(join(dir, "note.txt"))
+    await symlink(join(dir, ".kube", "config"), join(dir, "note.txt"))
+    assert.equal(Buffer.from(await got.file.read()).toString(), "plain")
+    await rm(dir, { recursive: true })
+  })
+
+  it("refuses a file swapped while it is being checked", async () => {
+    const dir = await home()
+    await symlink(join(dir, ".kube", "config"), join(dir, "trap"))
+    const { renameSync } = await import("node:fs")
+    let swapped = false
+    const got = await prepareFile({
+      path: "note.txt",
+      cwd: dir,
+      home: dir,
+      secret: (name) => {
+        const no = secret(name)
+        if (!swapped) renameSync(join(dir, "trap"), join(dir, "note.txt"))
+        swapped = true
+        return no
+      },
+    })
+    assert.ok(!got.ok && /secret/.test(got.error), JSON.stringify(got))
+    await rm(dir, { recursive: true })
+  })
+})
+
+describe("secret files in a diff", () => {
+  for (const name of [".env.", "id_"])
+    it(`are left out after a rename from a quoted ${name} name`, async () => {
+      const moved = change(
+        "notes.txt",
+        "value-oct-zz",
+        `rename from "${name}\\303\\251"\nrename to notes.txt\n`,
+      )
+      const opts = { exclude: DEFAULT_EXCLUDE, theme: "dark" as const }
+      assert.doesNotMatch(buildPatch([moved], opts), /value-/)
+      assert.doesNotMatch(
+        await shown(views(undefined, undefined, [moved])),
+        /value-/,
+      )
+    })
+
+  it("are found by the folder the repository is in", async () => {
+    const dir = await home()
+    await mkdir(join(dir, ".kube", ".git"))
+    const changed = [change("config", "value-kube-zz")]
+    for (const at of [".kube", ".kube/sub"]) {
+      const v = views(undefined, undefined, changed, join(dir, at))
+      assert.doesNotMatch(await shown(v), /value-/, at)
+    }
+    await symlink(join(dir, ".kube"), join(dir, "k"))
+    const v = views(undefined, undefined, changed, join(dir, "k"))
+    assert.doesNotMatch(await shown(v), /value-/)
+    await rm(dir, { recursive: true })
   })
 })
