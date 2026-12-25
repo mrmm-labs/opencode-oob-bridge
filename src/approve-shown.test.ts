@@ -1,6 +1,6 @@
 /** Nothing can be approved from a place that did not show all of it, unmasked. */
 import assert from "node:assert/strict"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -12,6 +12,7 @@ import { NtfyConnector, type Ntfy, type Publish } from "./connectors/ntfy.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
 import type { Connector } from "./connectors/types.ts"
 import { PendingStore as OldPendingStore } from "./pending-v0540.test-util.ts"
+import { Views } from "./core/views.ts"
 import { type Pending, PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { mapEvent, sbHost } from "./sb.ts"
@@ -28,6 +29,10 @@ async function rig(
     redact?: string
     wrap?: (c: Connector) => Connector
     ntfy?: Publish[]
+    file?: string
+    /** A scrubber that replaces the connector's text. */
+    scrub?: (text: string) => Promise<string>
+    remote?: string
   } = {},
 ) {
   const tg = await fakeTelegram()
@@ -44,7 +49,11 @@ async function rig(
   })
   const cfg = parseConfig({
     channels: { telegram: { token: { env: "X" } } },
-    permissions: { remote: "all", notify: "all" },
+    permissions: {
+      remote: o.remote ?? "all",
+      notify: o.remote === "off" ? "digest" : "all",
+    },
+    scrub: o.scrub ? { socket: "/run/scrub.sock" } : undefined,
     redact: o.redact,
   }) as Config
   const seen = { forms: [] as unknown[], permissions: [] as string[] }
@@ -64,8 +73,9 @@ async function rig(
   const router = new Router(cfg, async () => true)
   router.setAfk("on", Infinity)
   router.set("root", true)
-  const store = new PendingStore()
-  const channels: Connector[] = [o.wrap ? o.wrap(channel) : channel]
+  const store = new PendingStore(o.file)
+  const wrapped = o.scrub ? withScrub(channel, o.scrub, () => {}) : channel
+  const channels: Connector[] = [o.wrap ? o.wrap(wrapped) : wrapped]
   if (o.ntfy) {
     const published = o.ntfy
     const ntfy = {
@@ -89,6 +99,8 @@ async function rig(
   return {
     tg,
     bridge,
+    cfg,
+    host,
     store,
     seen,
     sends,
@@ -278,6 +290,106 @@ describe("approve only what was shown in full", () => {
     assert.equal(out.ok, false)
     assert.equal(r.store.get(id)!.request, undefined)
     assert.deepEqual(r.seen.permissions, [])
+    await r.done()
+  })
+})
+
+const views = (r: Awaited<ReturnType<typeof rig>>) =>
+  new Views({
+    control: {
+      snapshot: () => ({
+        sessions: [{ id: "root", prompts: [], chat: true }],
+        stuck: [],
+      }),
+    } as never,
+    bridge: r.bridge,
+    host: r.host,
+    cfg: r.cfg,
+    sources: { tail: [], todos: [], diff: [] } as never,
+  })
+
+const scrubbers = {
+  masks: async (t: string) => t.replaceAll("hunter2", "***"),
+  "is down": async (): Promise<string> => {
+    throw new Error("down")
+  },
+}
+
+describe("what the scrubber has not passed", () => {
+  const onDisk = async (
+    o: Parameters<typeof rig>[0],
+    type: string,
+    data: Record<string, unknown>,
+  ) => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-disk-"))
+    const file = join(dir, "pending.jsonl")
+    const r = await rig({ ...o, file })
+    await r.ev(type, data)
+    await sleep(300)
+    await r.store.flush()
+    const bytes = await readFile(file, "utf8")
+    assert.equal(r.store.list().length, 1)
+    await r.done()
+    await rm(dir, { recursive: true })
+    return bytes
+  }
+  const asked = [
+    ["permission.asked", perm("login hunter2")],
+    ["form.created", form("Run hunter2?")],
+  ] as const
+
+  for (const [type, data] of asked)
+    for (const [how, scrub] of Object.entries(scrubbers))
+      it(`stays off disk when the scrubber ${how} (${type})`, async () => {
+        assert.doesNotMatch(await onDisk({ scrub }, type, data), /hunter2/)
+      })
+
+  it("stays off disk when a permission is sent nowhere", async () => {
+    const bytes = await onDisk(
+      { scrub: scrubbers.masks, remote: "off" },
+      ...asked[0],
+    )
+    assert.doesNotMatch(bytes, /hunter2/)
+  })
+
+  it("keeps a request on disk once a chat showed it", async () => {
+    for (const [type, data] of asked)
+      assert.match(
+        await onDisk({ scrub: scrubbers.masks }, type, {
+          ...data,
+          ...(type === "form.created" ? form("Ship it?") : perm("ls -la")),
+        }),
+        /"request":/,
+      )
+  })
+
+  for (const [type, data] of asked)
+    it(`is not served to the app (${type})`, async () => {
+      for (const scrub of Object.values(scrubbers)) {
+        const r = await rig({ scrub })
+        await r.ev(type, data)
+        await sleep(300)
+        const id = r.store.list()[0].id
+        const v = views(r)
+        const one = v.prompt(id)!
+        const d = (await v.detail("root"))!
+        const all = [...d.questions, ...d.permissions]
+        assert.equal(one.whole, false)
+        assert.deepEqual(one.items, [])
+        assert.equal(all[0].whole, false)
+        assert.doesNotMatch(JSON.stringify([one, all]), /hunter2/)
+        await r.done()
+      }
+    })
+
+  it("is served once a chat showed it", async () => {
+    const r = await rig({ scrub: scrubbers.masks })
+    await r.ev("form.created", form("Ship it?", "to prod"))
+    await r.card()
+    await sleep(100)
+    const one = views(r).prompt(r.store.list()[0].id)!
+    assert.equal(one.whole, true)
+    assert.deepEqual(one.items[0].details, ["to prod", undefined])
     await r.done()
   })
 })
