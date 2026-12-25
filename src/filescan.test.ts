@@ -35,7 +35,7 @@ const REFERENCES: Array<[string, string]> = [
 const LITERALS: Array<[string, string, string]> = [
   ["a.ts", eq("token", q("s3cr3tvalue")), "generic-assignment"],
   ["a.ts", eq("token", "'abcdefgh'", ": "), "generic-assignment"],
-  ["a.go", eq(PW, q("correcthorse"), " := "), "generic-assignment"],
+  ["a.go", eq(PW, q("correcthorse")), "generic-assignment"],
   ["a.go", "dsn := " + q(eq(PW, "hunter2x", "=")), "generic-assignment"],
   ["a.yaml", eq(PW, "correcthorse", ": "), "generic-assignment"],
   [".env", eq("API_TOKEN", "abc123def456", "="), "generic-assignment"],

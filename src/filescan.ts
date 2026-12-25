@@ -26,7 +26,7 @@ const CALL = /^[&*!]*[A-Za-z_][\w.?!:>-]*[([]/
 const NAME = /^[&*!]*[A-Za-z_]+(?:(?:\?\.|\.|::|->)[A-Za-z_]+)*[!?)\]}.:]*$/
 
 function isReference(value: string, quoted: boolean, file: string): boolean {
-  const bare = value.replace(/^\x60/, "")
+  const bare = value.startsWith("\x60") ? value.slice(1) : value
   if (VARIABLE.test(bare)) return true
   if (PLACEHOLDER.test(bare.replace(/(?<![.,;:)}\]\x60])[.,;:)}\]\x60]+$/, "")))
     return true
@@ -49,7 +49,8 @@ export function findSecret(text: string, file: string): Finding | undefined {
       if (value) {
         const given = value === "second" ? m[2] : m[0].slice(m[1].length)
         const quoted =
-          value === "after" && (/["'\x60]$/.test(m[1]) || /^\x60/.test(given))
+          value === "after" &&
+          (/["'\x60]$/.test(m[1]) || given.startsWith("\x60"))
         if (isReference(given, quoted, file)) continue
       }
       return at(name, m.index)
