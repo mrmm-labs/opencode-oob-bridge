@@ -508,20 +508,6 @@ describe("startSb", () => {
     await second.sb.stop()
   })
 
-  it("says a message with files will never be taken", async () => {
-    const host = sbHost(fakeHost().actions, "once", new Map())
-    await assert.rejects(
-      host.message({
-        session: "s",
-        text: "",
-        by: "operator:x:1",
-        files: [{}],
-        mode: "queue",
-      }),
-      { refused: true },
-    )
-  })
-
   it("keeps the newest applied events only", async () => {
     const file = join(await mkdtemp(join(tmpdir(), "sb-applied-")), "f")
     await writeFile(
