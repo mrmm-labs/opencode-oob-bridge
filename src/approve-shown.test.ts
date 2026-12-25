@@ -373,7 +373,11 @@ describe("a rollback", () => {
 
     const before = new OldPendingStore(file)
     await before.load()
-    const { request, shown, ...read } = before.get("a1") as Pending
+    const {
+      request: _request,
+      shown: _shown,
+      ...read
+    } = before.get("a1") as Pending
     assert.deepEqual(read, asked)
     assert.equal(before.byRequest("per_1")?.id, "a1")
     before.update("a1", { state: "answered" })
