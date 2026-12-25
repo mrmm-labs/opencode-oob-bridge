@@ -492,9 +492,23 @@ export type Outlet = Required<
   notice(session: string, text: string): Promise<void>
 }
 
+/** Partial text of a running turn goes to the sink at most this often, per session. */
+const PARTIAL_MS = 2000
+/** What a partial may hold: one chat message, so nothing is split or made into a file while the reply still grows. */
+const PARTIAL_MAX = 3000
+
+const oneMessage = (text: string) => {
+  const chars = Array.from(text)
+  return chars.length <= PARTIAL_MAX
+    ? text
+    : chars.slice(0, PARTIAL_MAX).join("") + "\n…"
+}
+
 export type TurnReport = {
   session: string
   turn: string
+  /** False while the turn still runs; a later report with the same turn replaces the text. */
+  final?: boolean
   text?: string
   card?: {
     outcome: "done" | "failed"
@@ -2946,6 +2960,7 @@ export class Bridge {
     if (!buf) this.turns.set(root, (buf = { parts: new Map() }))
     // A new assistant message (a later step) replaces what was shown.
     if (buf.msg !== d.assistantMessageID) {
+      this.settle(root)
       buf.msg = d.assistantMessageID
       buf.parts = new Map()
     }
@@ -2955,6 +2970,7 @@ export class Bridge {
     )
     if (!this.cfg.chat.stream) return
     if (this.cfg.chat.mirror === "remote-only" && !this.remote.has(root)) return
+    if (this.turnSink) return this.partial(root)
     const feed = this.feeds.get(root) ?? {}
     this.feeds.set(root, feed)
     // The first text of a turn is shown at once; later text is coalesced briefly.
@@ -3010,6 +3026,76 @@ export class Bridge {
     this.turnSink = fn
   }
 
+  /** Running turns whose text went to the sink: when last, and of which assistant message. */
+  private readonly partials = new Map<
+    string,
+    { at: number; msg?: string; timer?: ReturnType<typeof setTimeout> }
+  >()
+
+  private partial(root: string): void {
+    let st = this.partials.get(root)
+    if (!st) this.partials.set(root, (st = { at: -Infinity }))
+    const wait = st.at + PARTIAL_MS - this.now()
+    if (wait <= 0) {
+      clearTimeout(st.timer)
+      st.timer = undefined
+      void this.sendPartial(root, st)
+      return
+    }
+    if (st.timer) return
+    st.timer = setTimeout(() => {
+      st.timer = undefined
+      void this.sendPartial(root, st)
+    }, wait)
+    ;(st.timer as { unref?: () => void }).unref?.()
+  }
+
+  private async sendPartial(
+    root: string,
+    st: { at: number; msg?: string },
+  ): Promise<void> {
+    try {
+      st.at = this.now()
+      const s = await this.host.session(root)
+      const decision = await this.router.decide({
+        id: root,
+        agent: s?.agent,
+        directory: s?.directory,
+        chat: true,
+      })
+      const buf = this.turns.get(root)
+      const text = this.joined(root).trim()
+      // Settled while this waited: the whole text has gone already.
+      if (this.partials.get(root) !== st || !this.chat.has(root)) return
+      if (!decision.routes || !buf?.msg || !text) return
+      st.msg = buf.msg
+      void this.turnSink!({
+        session: root,
+        turn: buf.msg,
+        text: oneMessage(redact(text, this.cfg.chat.redact)),
+        final: false,
+      })
+    } catch (err) {
+      log("stream_error", { message: (err as Error).message })
+    }
+  }
+
+  /** Ends the partials of a turn that gets no report of its own: the message shown takes all the text there is. */
+  private settle(root: string): void {
+    const st = this.partials.get(root)
+    if (!st) return
+    clearTimeout(st.timer)
+    this.partials.delete(root)
+    const text = this.joined(root).trim()
+    if (!st.msg || !this.chat.has(root) || !text) return
+    void this.turnSink!({
+      session: root,
+      turn: st.msg,
+      text: redact(text, this.cfg.chat.redact),
+      final: true,
+    })
+  }
+
   private watchTurn(root: string): void {
     if (!this.turnSink || this.host.root(root) !== root) return
     this.live.set(root, {
@@ -3032,6 +3118,12 @@ export class Bridge {
     const turn = this.live.get(root)
     this.live.delete(root)
     const text = this.joined(root).trim()
+    // A message already shown takes the whole text, of a failed turn too.
+    const st = this.partials.get(root)
+    clearTimeout(st?.timer)
+    this.partials.delete(root)
+    const streamed =
+      st?.msg !== undefined && st.msg === this.turns.get(root)?.msg
     this.turns.delete(root)
     const remote = this.remote.delete(root)
     const chat = this.chat.has(root)
@@ -3045,7 +3137,7 @@ export class Bridge {
     if (!decision.routes) return
     const reply =
       chat &&
-      !failed &&
+      (!failed || streamed) &&
       text &&
       (this.cfg.chat.mirror !== "remote-only" || remote)
         ? redact(text, this.cfg.chat.redact)
@@ -3079,7 +3171,7 @@ export class Bridge {
     // Not waited for: a core that is slow or down must not hold up the end of the turn.
     void sink({
       session: root,
-      turn: randomUUID(),
+      turn: streamed ? st.msg! : randomUUID(),
       ...(reply ? { text: reply } : {}),
       ...(card ? { card } : {}),
     })
@@ -3087,6 +3179,7 @@ export class Bridge {
 
   private async endTurn(sessionID: string, r?: Routed, final = false) {
     if (this.host.root(sessionID) !== sessionID) return
+    this.settle(sessionID)
     const feed = this.feeds.get(sessionID)
     clearTimeout(feed?.timer)
     this.feeds.delete(sessionID)

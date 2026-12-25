@@ -352,14 +352,20 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       d.log("sb_chat_failed", { session })
     }
   }
-  const report = async ({ session, turn, text, card }: TurnReport) => {
+  const publishTurn = async ({
+    session,
+    turn,
+    text,
+    card,
+    final = true,
+  }: TurnReport) => {
     try {
       if (text)
         await client.publish("local.opencode.turn.text", {
           session,
           turn,
           text: turnText(text),
-          final: true,
+          final,
         })
       if (card)
         await client.publish("local.opencode.turn.card", {
@@ -370,6 +376,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     } catch {
       d.log("sb_turn_failed", { session, turn, chars: text?.length ?? 0 })
     }
+  }
+  // One at a time for a session: a partial published late must not replace the text that ended the turn.
+  const tails = new Map<string, Promise<void>>()
+  const report = (t: TurnReport) => {
+    const p = (tails.get(t.session) ?? Promise.resolve()).then(() =>
+      publishTurn(t),
+    )
+    tails.set(t.session, p)
+    return p
   }
   const republish = async () => {
     for (const s of d.chats?.() ?? []) await chat(s, true)
