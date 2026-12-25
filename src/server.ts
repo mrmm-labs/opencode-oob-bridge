@@ -626,6 +626,7 @@ async function boot(
     cfg,
     actions: bridge.actions,
     log,
+    dir,
     chats: () => bridge.chatSessions(),
   })
   control.sb = sb

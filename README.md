@@ -1085,6 +1085,10 @@ channels, and it runs what the core sends back.
   in the TUI. A chat can send a message, `/steer`, `/qa`, `/update`, `/stop`, `/resume`,
   `/compact`, `/rename`, `/agent`, `/model` and `/undo`. A permission answer follows
   `permissions.remote`: `off` refuses it, `once` takes allow once and deny, `all` takes all three.
+- A message, answer or command from chat is acknowledged to the core after it was applied, so one the process was
+  killed on comes again. The ids applied are kept in `sb-applied` in the state directory; a command's is written
+  before it runs, so it never runs twice. A message can be applied twice if the process dies between applying it and
+  writing its id. A core bridge module from before acknowledgements behaves as before.
 - `/oob status` and the sidebar show the transport's lines: the bridge's queue and the core's
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.
