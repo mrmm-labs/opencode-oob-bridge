@@ -141,6 +141,11 @@ export class Views {
     return redact(s, this.o.cfg.redact)
   }
 
+  /** The app has no scrubber: it gets all of a request only after a chat's passed it. */
+  private whole(p: Pending): boolean {
+    return p.request !== undefined && (!this.o.cfg.scrub || !!p.shown?.length)
+  }
+
   private rows(snap: Snapshot): Summary[] {
     const { bridge } = this.o
     const states = new Map(bridge.known().map((k) => [k.id, k.state]))
@@ -241,7 +246,7 @@ export class Views {
   }
 
   private items(p: Pending) {
-    return (p.questions ?? []).map((q) => ({
+    return ((this.whole(p) && p.questions) || []).map((q) => ({
       key: q.key,
       header: this.text(q.header),
       text: this.text(q.text),
@@ -263,7 +268,7 @@ export class Views {
           session: p.rootSessionID,
           title: this.text(p.title),
           askedAt: p.askedAt,
-          whole: p.request !== undefined,
+          whole: this.whole(p),
           items: p.kind === "question" ? this.items(p) : [],
         }
       : undefined
@@ -306,7 +311,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
-          whole: p.request !== undefined,
+          whole: this.whole(p),
           items: this.items(p),
         })),
       permissions: prompts
@@ -315,7 +320,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
-          detail: this.o.cfg.scrub && !p.shown?.length ? undefined : p.request,
+          detail: this.whole(p) ? p.request : undefined,
         })),
     }
   }

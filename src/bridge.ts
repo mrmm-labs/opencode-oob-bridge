@@ -659,6 +659,7 @@ export class Bridge {
     this.router = router
     this.now = now
     store.onChange = () => this.notify()
+    store.scrubbed = cfg.scrub !== undefined
     const prompt = host.prompt
     const synthetic = host.synthetic
     const sent = (sessionID: string, text: string) => {

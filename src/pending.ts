@@ -27,7 +27,7 @@ export type Pending = {
   /** The agent that asked, which may be a subagent. */
   agent?: string
   questions?: Question[]
-  /** All of what an approval covers, only when none of it is masked. Older bridges ignore this and `shown`. */
+  /** All of what an approval covers, only when none of it is masked. On disk only once `shown`. Older bridges ignore this and `shown`. */
   request?: string
   /** The channels that showed all of `request`. */
   shown?: string[]
@@ -53,6 +53,8 @@ export class PendingStore {
   private readonly file?: string
   /** Called after an entry is added or changed. */
   onChange?: () => void
+  /** A scrubber guards the channels: what none of them showed stays in memory. */
+  scrubbed = false
 
   constructor(file?: string) {
     this.file = file
@@ -132,7 +134,15 @@ export class PendingStore {
 
   private persist(p: Pending): void {
     if (!this.file) return
-    const line = `${JSON.stringify(p)}\n`
+    // Until a chat showed it, it may hold what only the scrubber knows is secret.
+    const kept = p.shown?.length
+      ? p
+      : {
+          ...p,
+          request: undefined,
+          questions: this.scrubbed ? undefined : p.questions,
+        }
+    const line = `${JSON.stringify(kept)}\n`
     this.write(() => appendFile(this.file!, line))
   }
 
