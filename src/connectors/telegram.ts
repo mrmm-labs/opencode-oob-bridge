@@ -1343,24 +1343,37 @@ export class TelegramConnector implements Connector {
         : why === "idle"
           ? sw?.closeIdle === false
           : sw?.closeHeadless === false
-    if (!this.chatId || off) return false
+    /** A tidy was asked for, so what it leaves open is said; the automatic close skips quietly. */
+    const skip = (reason: string) => {
+      if (why === "tidy") closeFailed(reason)
+      return false
+    }
+    const closeFailed = (message: string, thread?: number) =>
+      log("telegram_topic_close_failed", {
+        session: sessionID,
+        thread,
+        why,
+        message,
+      })
+    if (!this.chatId) return skip("no chat is paired")
+    if (off) return false
     const since = this.now() - (this.reopenedAt.get(sessionID) ?? -Infinity)
     if (why === "idle" && since < (this.opts.reopenDwellMs ?? REOPEN_DWELL_MS))
       return false
     this.topics ??= await this.loadTopics()
     const t = this.topics.get(this.topicKey(sessionID))
-    if (!t || t.closed || this.closing.has(sessionID)) return false
+    if (!t || t.closed) return skip("no open topic is recorded")
+    if (this.closing.has(sessionID)) return skip("a close is already running")
     this.closing.add(sessionID)
     try {
-      if (!(await this.isForum())) return false
+      if (!(await this.isForum()))
+        return skip("the chat has no topics, or could not be read")
       try {
         await this.call("closeForumTopic", {
           chat_id: this.chatId,
           message_thread_id: t.thread,
         })
       } catch (err) {
-        // Dropped from the send queue because the person came back: the next tick tries again.
-        if (err instanceof Muted) return false
         const { message } = err as Error
         // The topic no longer exists: forget it, so the next message opens a new one.
         if (/TOPIC_ID_INVALID/.test(message)) {
@@ -1371,11 +1384,7 @@ export class TelegramConnector implements Connector {
           return true
         }
         if (!/TOPIC_NOT_MODIFIED/.test(message)) {
-          log("telegram_topic_close_failed", {
-            session: sessionID,
-            thread: t.thread,
-            message: filterSecrets(message),
-          })
+          closeFailed(filterSecrets(message), t.thread)
           return false
         }
       }
