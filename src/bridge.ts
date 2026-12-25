@@ -248,6 +248,8 @@ export type BridgeEvent =
         sessionID: string
         action: string
         resources?: string[]
+        /** The patterns "always" would keep allowing. */
+        save?: string[]
         message?: string
       }
     }
@@ -2421,12 +2423,17 @@ export class Bridge {
     })
     if (!r) return
     const id = this.store.newId()
-    const detail = [`${d.action}: ${(d.resources ?? []).join(", ")}`, d.message]
+    const detail = [
+      `${d.action}: ${(d.resources ?? []).join(", ")}`,
+      d.message,
+      d.save?.length && `Always also allows: ${d.save.join(", ")}`,
+    ]
       .filter(Boolean)
       .join("\n")
     const whole = this.whole(detail, [
       d.action,
       ...(d.resources ?? []),
+      ...(d.save ?? []),
       d.message ?? "",
     ])
     const f = this.fmt(
