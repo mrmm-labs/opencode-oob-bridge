@@ -516,7 +516,20 @@ export type TurnReport = {
     files?: number
     added?: number
     removed?: number
+    /** The end of the reply, only while chat is on. */
+    summary?: string
+    file_names?: string[]
+    commands?: CardCommand[]
   }
+}
+
+export type CardCommand = "diff" | "continue" | "qa" | "update" | "stop"
+
+/** What a session's topic shows now: its status card, name and whether it is closed. */
+export type StatusReport = {
+  state: SessionState
+  title: string
+  closed?: boolean
 }
 
 export class Bridge {
@@ -1545,8 +1558,14 @@ export class Bridge {
     try {
       const root = this.host.root(id)
       if (root !== id && why === "start") return
-      if (!this.active().some((c) => c.closeTopic)) return
+      const last = this.lastStates.get(root)
+      if (
+        !(this.statusSink && last) &&
+        !this.active().some((c) => c.closeTopic)
+      )
+        return
       if (!(await this.idleHeadless(root))) return
+      if (last) this.reportStatus(last, true)
       for (const c of this.active())
         await this.safely(c, async () => c.closeTopic?.(root, why))
     } catch (err) {
@@ -2656,12 +2675,31 @@ export class Bridge {
       watch: this.watchOf(r.rootID),
     }
     this.lastStates.set(r.rootID, s)
+    this.reportStatus(s)
     await Promise.all(
       r.to.map((c) =>
         c.track ? this.safely(c, () => c.track!(s)) : undefined,
       ),
     )
     return next
+  }
+
+  private statusSink?: (s: StatusReport) => Promise<void>
+
+  /** Hands every change of a session's status to `fn` (the `sb` transport keeps the status card and topic). */
+  onStatus(fn: (s: StatusReport) => Promise<void>): void {
+    this.statusSink = fn
+  }
+
+  private reportStatus(state: SessionState, closed?: boolean): void {
+    const mark = this.openSessions?.().has(state.id) ? "🟢 " : ""
+    const name = (state.unstarted ? "⚪ " : "") + filterSecrets(state.name)
+    // Not waited for, as a turn's report is not.
+    void this.statusSink?.({
+      state,
+      title: truncate(mark + name, 128),
+      closed: closed ?? (state.state === "working" ? false : undefined),
+    })
   }
 
   /** How a session is watched: forced on through a channel, by the away rule, or not at all. */
@@ -2687,6 +2725,7 @@ export class Bridge {
       watch: this.watchOf(root),
     }
     this.lastStates.set(root, s)
+    this.reportStatus(s)
     await Promise.all(
       this.targets(root).map((c) =>
         c.track ? this.safely(c, () => c.track!(s)) : undefined,
@@ -3165,6 +3204,24 @@ export class Bridge {
           ...(d && d.files.length > 0
             ? { files: d.files.length, added: d.added, removed: d.removed }
             : {}),
+          ...(chat && text
+            ? {
+                summary: redact(
+                  lastParagraph(text, MAX_SUMMARY),
+                  this.cfg.chat.redact,
+                ),
+              }
+            : {}),
+          ...(d && d.files.length > 0 && this.cfg.chat.redact.mode !== "title"
+            ? {
+                file_names: d.files
+                  .slice(0, 15)
+                  .map((f) => filterSecrets(f).slice(0, 200)),
+              }
+            : {}),
+          commands: chat
+            ? ["diff", "continue", "qa", "update", "stop"]
+            : ["diff", "stop"],
         }
     }
     if (!reply && !card) return
@@ -3561,11 +3618,27 @@ export class Bridge {
   /** Draws the diff; a test replaces it to force a failure. */
   private drawer: typeof drawDiff = drawDiff
 
+  /** A card button tapped in a chat under `sb`: what came of it is a file, or a line in the session's topic. */
+  async cardCommand(root: string, what: CardCommand): Promise<void> {
+    const out = this.outlet
+    if (!out) return
+    let said = false
+    const r = await this.cardButton(out, root, what, {
+      ...out,
+      notice: async (session, text) => {
+        said = true
+        await out.notice(session, text)
+      },
+    })
+    if (!said && !(what === "diff" && r.ok)) await out.notice(root, r.text)
+  }
+
   /** A turn card's button: Diff, Continue, QA, Update or Stop. */
   private async cardButton(
     ch: Connector | Outlet,
     root: string,
     what: string,
+    outlet = this.outlet,
   ): Promise<Outcome> {
     try {
       if (what === "stop")
@@ -3615,7 +3688,7 @@ export class Bridge {
       } catch {
         log("diff_scrub_failed", { session: r.rootID })
         const why = "The secret scrubber is unavailable: the diff was not sent."
-        await this.outlet?.notice(r.rootID, why)
+        await outlet?.notice(r.rootID, why)
         return no(why)
       }
       const o = {
@@ -3623,7 +3696,7 @@ export class Bridge {
         theme: this.cfg.diff.theme,
         name: (f: string) => redact(f, mode),
       }
-      const out = this.outlet ?? (ch as Connector)
+      const out = outlet ?? (ch as Connector)
       let drawn: Awaited<ReturnType<typeof drawDiff>> | undefined
       if (out.photos && mode.mode !== "title")
         try {
@@ -3666,7 +3739,7 @@ export class Bridge {
         out.document?.(r.session, "changes.patch", patch, caption),
       )
       if (!sent || !photos)
-        await this.outlet?.notice(r.rootID, "The diff was not sent in full.")
+        await outlet?.notice(r.rootID, "The diff was not sent in full.")
       return sent ? yes("Diff sent.") : no("Could not send the diff.")
     } catch (err) {
       if (err instanceof Refused) return no(err.message)

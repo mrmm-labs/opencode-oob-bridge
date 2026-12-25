@@ -205,8 +205,16 @@ describe("turn reports for the core", () => {
     assert.deepEqual(
       r.out.map((t) => t.card),
       [
-        { outcome: "done", seconds: 4, files: 2, added: 5, removed: 1 },
-        { outcome: "failed", seconds: 25 },
+        {
+          outcome: "done",
+          seconds: 4,
+          files: 2,
+          added: 5,
+          removed: 1,
+          file_names: ["a.ts", "b.ts"],
+          commands: ["diff", "stop"],
+        },
+        { outcome: "failed", seconds: 25, commands: ["diff", "stop"] },
       ],
     )
     assert.notEqual(r.out[0].turn, r.out[1].turn)
