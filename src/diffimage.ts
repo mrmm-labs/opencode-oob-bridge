@@ -1,7 +1,7 @@
 import { filterSecrets } from "./filter.ts"
 import { glyph, WRAP_MARK } from "./font.ts"
 import { encodePng, type Rgb } from "./png.ts"
-import { existsSync, realpathSync } from "node:fs"
+import { access, realpath } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 import { globToRegExp } from "./routing.ts"
@@ -172,24 +172,19 @@ const hidden = (file: string, re: RegExp[]) => {
  * The folders a diff's names may be relative to: the session's, as given and
  * resolved, and the root of the repository it is in.
  */
-function bases(dir: string) {
+async function bases(dir: string) {
   const out = new Set<string>()
-  for (const start of [resolve(dir), real(dir)]) {
-    out.add(start)
+  const real = await realpath(dir).catch(() => resolve(dir))
+  for (const start of [resolve(dir), real])
     for (let at = start; ; at = dirname(at)) {
-      if (existsSync(join(at, ".git"))) out.add(at)
+      const root = await access(join(at, ".git")).then(
+        () => true,
+        () => false,
+      )
+      if (at === start || root) out.add(at)
       if (at === dirname(at)) break
     }
-  }
   return [...out]
-}
-
-const real = (path: string) => {
-  try {
-    return realpathSync(path)
-  } catch {
-    return resolve(path)
-  }
 }
 
 /** The names in a patch's head: a renamed or copied file keeps its old one there. */
@@ -206,10 +201,9 @@ const BODY = /^(?![-+]{3} )([-+ ])(.*)$/gm
 function guard(
   files: Array<DiffFile & { hide?: boolean }>,
   o: Pick<DiffOptions, "exclude">,
-  dir?: string,
+  at: string[] = [],
 ) {
   const re = matchers(o.exclude)
-  const at = dir ? bases(dir) : []
   const marked = files.map((f) => ({
     ...f,
     hide:
@@ -263,14 +257,16 @@ export async function showable(
   /** The folder the diff was taken in. */
   dir?: string,
 ) {
-  const safe = guard(files, { exclude }, dir).map((f) => ({
-    ...f,
-    patch: f.hide
-      ? [...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)]
-          .map((m) => m[0])
-          .join("\n")
-      : filterSecrets(f.patch),
-  }))
+  const safe = guard(files, { exclude }, dir ? await bases(dir) : []).map(
+    (f) => ({
+      ...f,
+      patch: f.hide
+        ? [...f.patch.split(/^@@/m)[0].matchAll(HEAD_NAME)]
+            .map((m) => m[0])
+            .join("\n")
+        : filterSecrets(f.patch),
+    }),
+  )
   if (!scrub) return safe
   const out = await scrubAll(scrub, [
     ...safe.map((f) => f.patch),
