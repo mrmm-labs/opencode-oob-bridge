@@ -300,6 +300,39 @@ const cfgOf = () => parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
 const noop = () => {}
 
 describe("startSb", () => {
+  it("applies an answer to a question asked before a restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-open-"))
+    const { actions, calls } = fakeHost()
+    const start = async () => {
+      const { mod, f } = fakeModule()
+      const sb = (await startSb({
+        cfg: cfgOf(),
+        actions,
+        log: noop,
+        dir,
+        chats: () => ["root"],
+        load: async () => mod,
+      }))!
+      await sb.chat("root", true)
+      return { sb, f }
+    }
+    const first = await start()
+    await first.sb.onEvent(form(), "root")
+    await first.sb.stop()
+    const second = await start()
+    assert.equal(
+      await second.f.readers[0].host.answer({
+        session: "root",
+        id: "f1",
+        choice: "blue",
+        by,
+      }),
+      "ok",
+    )
+    assert.deepEqual(calls, [["replyForm", "root", "f1", { q: "blue" }]])
+    await second.sb.stop()
+  })
+
   it("gives a reader a memory of applied events that survives a restart", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sb-applied-"))
     const reader = async () => {
