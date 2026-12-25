@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
 import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -154,6 +155,14 @@ describe("the server half", () => {
       assert.ok(actions?.length >= 1, "buttons")
       assert.ok(!/no OpenCode window/i.test(JSON.stringify(pub.body)))
       await t.n.waitFor(() => t.n.subscribes.length > 0)
+      // An answer counts only once the bridge knows the question arrived.
+      await t.n.waitFor(() => {
+        const file = join(t.dir, "pending.jsonl")
+        return existsSync(file) &&
+          readFileSync(file, "utf8").includes('"shown"')
+          ? true
+          : undefined
+      })
       t.n.send("r1", actions[0].body)
       const reply = await t.n.waitFor(() => s.replies[0])
       assert.equal(reply.sessionID, "root")
@@ -193,6 +202,14 @@ describe("the server half", () => {
       server.emit("form.created", form)
       const pub = await t.n.waitFor(() => t.n.published[0])
       await t.n.waitFor(() => t.n.subscribes.length > 0)
+      // An answer counts only once the bridge knows the question arrived.
+      await t.n.waitFor(() => {
+        const file = join(t.dir, "pending.jsonl")
+        return existsSync(file) &&
+          readFileSync(file, "utf8").includes('"shown"')
+          ? true
+          : undefined
+      })
       t.n.send("r1", (pub.body.actions as Array<{ body: string }>)[0].body)
       await t.n.waitFor(() => relayed[0])
       assert.equal(relayed[0].to, "win")

@@ -317,7 +317,7 @@ describe("Bridge outbound", () => {
       [
         "[A very long session title that keeps go…]",
         "Which context fixes should I apply first?",
-        "1. Read cap + prefix trim (Recommended) — Cap file reads at 2000 lines and trim the repeated prefix o…",
+        "1. Read cap + prefix trim (Recommended) — Cap file reads at 2000 lines and trim the repeated prefix of every tool result",
         "2. Also compaction tuning",
         "3. Nothing yet — Wait",
         "",

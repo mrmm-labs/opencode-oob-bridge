@@ -145,17 +145,26 @@ async function scrubPush(push: Push, scrub: Scrub): Promise<Push> {
     all.map((s) => s.get()),
   )
   all.forEach((s, i) => s.set(masked[i]))
+  const shows = (p: Push) => JSON.stringify([p.full, p.card, p.prompt])
+  if (push.full !== undefined && shows(copy) !== shows(rest as Push)) {
+    delete copy.full
+    copy.unshown = "part of it is masked as a secret"
+    if (stats) stats.masked = true
+  }
   return { ...copy, stats }
 }
 
 /** What goes out when the scrubber cannot answer: the title and a fixed notice. */
 function titleOnly(push: Push): Push {
+  if (push.full !== undefined && push.stats) push.stats.masked = true
   return {
     title: push.title,
     message: WITHHELD,
     priority: push.priority,
     session: push.session && { id: push.session.id, name: "session" },
     stats: push.stats,
+    permission: push.permission,
+    unshown: "the secret scrubber could not check it",
   }
 }
 

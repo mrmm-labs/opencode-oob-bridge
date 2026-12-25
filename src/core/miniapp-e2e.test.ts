@@ -39,6 +39,7 @@ async function bridge() {
   const prompts = [
     {
       id: "q1",
+      request: "Where? Which flags?",
       kind: "question",
       state: "pending",
       title: "Deploy",

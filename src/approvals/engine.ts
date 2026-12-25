@@ -118,6 +118,9 @@ type Live = {
   subs: Set<(e: Ev) => void>
 }
 
+const HIDDEN =
+  "Part of this request is masked, so it cannot be approved: deny it, or answer at the Mac."
+
 const str = (v: unknown, max: number) =>
   typeof v === "string" && v.length <= max ? v : undefined
 
@@ -183,6 +186,8 @@ export class Approvals {
       level: rec.level,
       scope: m(r.scope_summary),
       reason: m(r.reason),
+      hidden:
+        m(r.scope_summary) !== r.scope_summary || m(r.reason) !== r.reason,
       expiresAt: rec.expiresAt,
     }
   }
@@ -548,6 +553,7 @@ export class Approvals {
       await this.finish(l, "deny", 1, t.userId)
       return { ok: true, text: "Denied." }
     }
+    if (l.view.hidden) return { ok: false, text: HIDDEN }
     if (rec.level <= 1) {
       await this.finish(l, "approve", 1, t.userId)
       return { ok: true, text: "Approved." }
@@ -741,6 +747,7 @@ export class Approvals {
         action_class: l.view.action_class,
         scope: l.view.scope,
         reason: l.view.reason,
+        hidden: l.view.hidden,
         expires_at: iso(r.expiresAt),
         request_hash: r.requestHash,
         level: r.level,
@@ -784,6 +791,7 @@ export class Approvals {
         body: { ok: true, text: "Denied.", state: "denied" },
       }
     }
+    if (l.view.hidden) return no(409, HIDDEN)
     if (b.action === "approve" && l.rec.level <= 1) {
       await this.finish(l, "approve", 1, op)
       return {
@@ -803,6 +811,7 @@ export class Approvals {
       return no(404, "Not waiting for a factor.")
     const stale = await this.stale(l)
     if (stale) return stale
+    if (l.view.hidden) return no(409, HIDDEN)
     if (l.rec.level < 2) return no(409, "This request needs no second factor.")
     const factor = b.factor
     if (!isFactor(factor) || !(await this.offered(ch)).includes(factor))

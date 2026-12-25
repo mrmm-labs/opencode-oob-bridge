@@ -135,7 +135,14 @@ export type SessionState = {
 }
 
 /** Filled in by the connector during `send`/`update`, for the trace. */
-export type SendStats = { httpStatus?: number; retries?: number }
+export type SendStats = {
+  httpStatus?: number
+  retries?: number
+  /** The whole of `Push.full` arrived, and its answer controls with it. Unset: nothing may be approved from there. */
+  whole?: boolean
+  /** The scrubber masked, or could not check, part of `Push.full`: not approvable anywhere. */
+  masked?: boolean
+}
 
 export type Push = {
   title?: string
@@ -146,6 +153,10 @@ export type Push = {
   session?: { id: string; name: string; project?: string; agent?: string }
   /** A question to offer answer buttons for. Only set for connectors with `buttons`. */
   prompt?: { id: string; questions: Question[] }
+  /** Everything a question or permission covers, unmasked: show all of it or offer nothing that approves. */
+  full?: string
+  /** Why it cannot be approved away from the Mac: show this, and offer only refusal. */
+  unshown?: string
   /** Set only for connectors with `rich`. */
   card?: Card
   /** Permission buttons, only for connectors with `buttons`: the choices the policy allows (`decision` comes back on an inbound of kind `answer`). */

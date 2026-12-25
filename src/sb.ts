@@ -9,7 +9,7 @@ import {
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
 import type { Actions } from "./core/actions.ts"
-import { resolveAnswer, type Question } from "./inbound.ts"
+import { type Question } from "./inbound.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { openStore } from "./sbopen.ts"
@@ -89,14 +89,12 @@ export function mapEvent(
     if (f.metadata?.kind !== "question") return undefined
     const questions = toQuestions(f.fields)
     if (questions.length === 0) return undefined
-    const one = questions.length === 1 ? questions[0] : undefined
     const data: Record<string, unknown> = {
       session: root ?? f.sessionID,
       id: f.id,
-      text: questionBody(questions),
-      ...(one && one.options.length > 0 ? { options: one.options } : {}),
-      multiple: one?.multiple ?? false,
-      free_text: one ? one.custom : true,
+      text: `${questionBody(questions)}\n\n${AT_MAC}`,
+      multiple: false,
+      free_text: false,
     }
     if (f.title) data.title = f.title
     return {
@@ -107,15 +105,17 @@ export function mapEvent(
   }
   if (ev.type === "permission.asked") {
     const d = ev.data
-    const choices = CHOICES[remote]
     const data: Record<string, unknown> = {
       session: root ?? d.sessionID,
       id: d.id,
       action: d.action,
-      ...(d.resources && d.resources.length > 0
-        ? { resources: d.resources }
-        : {}),
-      ...(choices.length > 0 ? { choices } : {}),
+      resources: [
+        ...(d.resources ?? []),
+        ...(d.message ? [d.message] : []),
+        AT_MAC,
+      ],
+      // Never empty: the core would offer all three.
+      choices: ["reject"],
     }
     return {
       type: "local.opencode.permission.asked",
@@ -127,6 +127,10 @@ export function mapEvent(
 }
 
 const bad = (what: string) => new Error(what)
+
+/** The core masks and lays out what it is given and reports back neither, so nothing shown through it can be approved. */
+const AT_MAC =
+  "⚠ Answer at the Mac: this chat cannot prove it shows all of the request."
 
 /** The schema's bound of `turn.text`, in characters (code points, as the core counts them). */
 const TEXT_MAX = 100_000
@@ -168,12 +172,8 @@ export function sbHost(
     async answer({ id, choice }) {
       const o = open.get(id)
       if (!o) return "gone"
-      if (o.kind === "question") {
-        const answer = resolveAnswer(o.questions, { id, text: choice })
-        if (!answer) throw bad("choice")
-        await actions.answerForm(o.session, id, answer)
-        return "ok"
-      }
+      if (o.kind === "question" || choice !== "reject")
+        throw Object.assign(bad("unshown"), { refused: true })
       if (!(CHOICES[remote] as string[]).includes(choice)) throw bad("choice")
       await actions.replyPermission(o.session, id, choice as Choice)
       return "ok"

@@ -50,6 +50,9 @@ import {
   renderApproval,
   renderApprovalCode,
   renderPush,
+  renderWhole,
+  LIMIT,
+  withNote,
   renderStatus,
   renderTurnCard,
   starred,
@@ -925,22 +928,83 @@ export class TelegramConnector implements Connector {
         const thread = await this.thread(push.session)
         const tag = push.session && this.tagOf(push.session.id)
         try {
+          const opts = {
+            inTopic: thread !== undefined,
+            footer: push.unshown
+              ? undefined
+              : q && push.card?.kind === "question"
+                ? this.hint(q.id, q.questions)
+                : push.permission
+                  ? "Tap a button to answer. Each answer is logged."
+                  : undefined,
+          }
+          const head = tag ? tagHtml(tag) : ""
+          let why = push.unshown
+          let body = renderPush(push, opts)
+          if (push.full !== undefined && !why) {
+            const whole = renderWhole(push, opts)
+            if (whole && (head + whole).length <= LIMIT - 96) body = whole
+            else
+              try {
+                await this.upload(
+                  "sendDocument",
+                  {
+                    chat_id: this.chatId,
+                    message_thread_id: thread,
+                    caption: "📄 The full request: read it before answering",
+                  },
+                  {
+                    field: "document",
+                    name: "request.txt",
+                    data: push.full,
+                    type: "text/plain",
+                  },
+                )
+              } catch (err) {
+                if (/thread/i.test((err as Error).message)) throw err
+                this.fail(err)
+                why = "the full request could not be sent"
+              }
+          }
+          if (why)
+            body = withNote(
+              head,
+              body,
+              `\n\n⚠️ Not approvable here: ${esc(why)}. Answer at the Mac.`,
+            )
+          const choices = push.permission?.choices.filter(
+            (c) => !why || c === "reject",
+          )
+          const markup =
+            live && one && !why
+              ? this.keyboard(live.id, one.options)
+              : push.permission
+                ? {
+                    inline_keyboard: [
+                      this.decisions({ ...push.permission, choices: choices! }),
+                    ],
+                  }
+                : push.action
+                  ? {
+                      inline_keyboard: [
+                        [
+                          {
+                            text: push.action.label,
+                            callback_data: "ctl:" + push.action.control,
+                          },
+                        ],
+                      ],
+                    }
+                  : // An empty keyboard keeps the send budget from merging two own messages into one.
+                    push.own
+                    ? { inline_keyboard: [] }
+                    : undefined
           const m = await this.call<{ message_id: number }>(
             "sendMessage",
             {
               chat_id: this.chatId,
               message_thread_id: thread,
-              text:
-                (tag ? tagHtml(tag) : "") +
-                renderPush(push, {
-                  inTopic: thread !== undefined,
-                  footer:
-                    q && push.card?.kind === "question"
-                      ? this.hint(q.id, q.questions)
-                      : push.permission
-                        ? "Tap a button to answer. Each answer is logged."
-                        : undefined,
-                }),
+              text: head + body,
               parse_mode: "HTML",
               link_preview_options: { is_disabled: true },
               ...(push.replyTo
@@ -957,34 +1021,15 @@ export class TelegramConnector implements Connector {
                 (push.card?.kind === "failed"
                   ? false
                   : (push.priority ?? 3) <= 2),
-              reply_markup: this.withOpen(
-                push,
-                live && one
-                  ? this.keyboard(live.id, one.options)
-                  : push.permission
-                    ? { inline_keyboard: [this.decisions(push.permission)] }
-                    : push.action
-                      ? {
-                          inline_keyboard: [
-                            [
-                              {
-                                text: push.action.label,
-                                callback_data: "ctl:" + push.action.control,
-                              },
-                            ],
-                          ],
-                        }
-                      : // An empty keyboard keeps the send budget from merging two own messages into one.
-                        push.own
-                        ? { inline_keyboard: [] }
-                        : undefined,
-              ),
+              reply_markup: why ? markup : this.withOpen(push, markup),
             },
             undefined,
             undefined,
             push.stats,
           )
           const ref = String(m.message_id)
+          if (push.full !== undefined && !why && push.stats)
+            push.stats.whole = true
           if (push.session) this.remember(ref, push.session.id)
           if (tag) this.tagged(ref, tag)
           return ref

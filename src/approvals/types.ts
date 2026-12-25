@@ -20,6 +20,8 @@ export type ApprovalView = {
   level: number
   scope: string
   reason: string
+  /** Part of the scope or reason is masked: it cannot be approved. */
+  hidden?: boolean
   expiresAt: number
   /** Set on a view that asks for a code only. */
   code?: boolean
