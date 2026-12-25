@@ -3109,7 +3109,7 @@ export class Bridge {
     try {
       st.at = this.now()
       const s = await this.host.session(root)
-      const decision = await this.router.decide({
+      const excluded = await this.router.excluded({
         id: root,
         agent: s?.agent,
         directory: s?.directory,
@@ -3119,8 +3119,8 @@ export class Bridge {
       const text = this.joined(root).trim()
       // Settled while this waited: the whole text has gone already.
       if (this.partials.get(root) !== st || !this.chat.has(root)) return
-      // The core alone decides away; only a session turned off stays silent.
-      if (decision.mode === "off" || !buf?.msg || !text) return
+      // The core alone decides away; only an excluded session stays silent.
+      if (excluded || !buf?.msg || !text) return
       st.msg = buf.msg
       void this.turnSink!({
         session: root,
@@ -3181,13 +3181,8 @@ export class Bridge {
     const remote = this.remote.delete(root)
     const chat = this.chat.has(root)
     const s = await this.host.session(root)
-    const decision = await this.router.decide({
-      id: root,
-      agent: s?.agent,
-      directory: s?.directory,
-      chat,
-    })
-    if (decision.mode === "off") return
+    const facts = { id: root, agent: s?.agent, directory: s?.directory, chat }
+    if (await this.router.excluded(facts)) return
     const reply =
       chat &&
       (!failed || streamed) &&
