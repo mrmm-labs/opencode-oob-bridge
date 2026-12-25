@@ -422,9 +422,18 @@ describe("a refused approval always arrives", () => {
     assert.ok(text.includes("x".repeat(500) + "\n\n⚠️"))
   })
 
-  it("delivers one over in reduced form, without splitting a character", async () => {
-    const message = "😀".repeat(500)
+  it("delivers one over in reduced form", async () => {
     const reason = "r".repeat(4097 - 1000 - fixed)
+    const text = await sent({ message: "x".repeat(1000), unshown: reason })
+    assert.equal(visible(text), 4096)
+    assert.ok(text.includes("x…\n\n⚠️"))
+    assert.ok(text.includes(reason))
+  })
+
+  it("never cuts a character in two", async () => {
+    const message = "😀".repeat(500)
+    // Over by two, so the cut lands inside a pair.
+    const reason = "r".repeat(4098 - 1000 - fixed)
     const text = await sent({ message, unshown: reason })
     assert.ok(visible(text) <= 4096, String(visible(text)))
     assert.ok(text.includes("…\n\n⚠️"))

@@ -175,6 +175,27 @@ export function renderWhole(
   return title + esc(clean(push.message))
 }
 
+/** What Telegram counts against `LIMIT`: the text left after parsing, in UTF-16 units. */
+const parsed = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+
+/**
+ * `body` then `note`, fit for one message behind `head`: Telegram refuses a
+ * longer one whole. Too long, the body loses its formatting and its end.
+ */
+export function withNote(head: string, body: string, note: string): string {
+  if (parsed(head + body + note).length <= LIMIT) return body + note
+  const room = LIMIT - parsed(head + note).length - 1
+  const cut = parsed(body)
+    .slice(0, Math.max(0, room))
+    .replace(/[\uD800-\uDBFF]$/, "")
+  return `${esc(cut)}…${note}`
+}
+
 /** The card as HTML, at most 4096 characters, shrinking the body as needed. */
 export function renderCard(card: Card, o: RenderOptions = {}): string {
   for (const st of STAGES) {

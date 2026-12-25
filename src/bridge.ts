@@ -2429,6 +2429,7 @@ export class Bridge {
     const id = this.store.newId()
     const detail = [
       `${d.action}: ${(d.resources ?? []).join(", ")}`,
+      d.action === "edit" && "Diff not shown, only the file path.",
       d.message,
       d.save?.length && `Always also allows: ${d.save.join(", ")}`,
     ]

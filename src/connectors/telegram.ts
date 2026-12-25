@@ -52,6 +52,7 @@ import {
   renderPush,
   renderWhole,
   LIMIT,
+  withNote,
   renderStatus,
   renderTurnCard,
   starred,
@@ -963,7 +964,11 @@ export class TelegramConnector implements Connector {
               }
           }
           if (why)
-            body += `\n\n⚠️ Not approvable here: ${esc(why)}. Answer at the Mac.`
+            body = withNote(
+              head,
+              body,
+              `\n\n⚠️ Not approvable here: ${esc(why)}. Answer at the Mac.`,
+            )
           const choices = push.permission?.choices.filter(
             (c) => !why || c === "reject",
           )
