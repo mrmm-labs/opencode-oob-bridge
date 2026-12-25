@@ -130,6 +130,28 @@ describe("held replies", () => {
     await t.close()
   })
 
+  it("go out as one summary even when the retry is due while they are still being read", async () => {
+    const t = await setup({
+      retryMs: 0,
+      entries: Array.from({ length: 20 }, (_, n) =>
+        entry(`k${n}`, (20 - n) * 60_000, `answer number ${n}`),
+      ),
+    })
+    t.start(t.connect())
+    await t.until(async () => (await t.kept()).length === 0)
+    assert.equal(t.tg.of("sendDocument").length, 1)
+    assert.deepEqual(t.texts(), [])
+    await t.close()
+  })
+
+  it("is a bot of its own for each fake, so a test left running never holds up the next one's polling", async () => {
+    const a = await fakeTelegram()
+    const b = await fakeTelegram()
+    assert.notEqual(a.token, b.token)
+    await a.close()
+    await b.close()
+  })
+
   it("go out as one summary with every full text when more than three wait", async () => {
     const t = await setup({
       entries: [4, 3, 2, 1].map((n) =>

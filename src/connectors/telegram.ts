@@ -585,11 +585,14 @@ export class TelegramConnector implements Connector {
 
   /** What a previous run left is delayed: it is held, and goes out in order. */
   private async resumeReplies(): Promise<void> {
+    const held: Array<Promise<boolean>> = []
     for (const [key, r] of await this.replies.load(this.now())) {
       r.attempt ||= 1
       if (r.mutedFirst) this.retryLater(this.holdTick(), key, r, true)
-      else await this.hold(key, r)
+      // not awaited one by one: all are marked before a retry can fire, so none goes out apart from the others
+      else held.push(this.hold(key, r))
     }
+    await Promise.all(held)
   }
 
   private retryLater(
