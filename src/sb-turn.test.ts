@@ -22,8 +22,9 @@ const file = (name: string, a: number, d: number) => ({
   patch: "",
 })
 
-async function rig(o: { chat?: boolean } = {}) {
+async function rig(o: { chat?: boolean; stream?: boolean } = {}) {
   const cfg = parseConfig({
+    chat: { stream: o.stream ?? false },
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
@@ -76,8 +77,95 @@ async function rig(o: { chat?: boolean } = {}) {
       })
     await ev("session.execution." + (t.end ?? "succeeded"))
   }
-  return { bridge, ev, turn, out }
+  const delta = async (text: string, msg = "m1") => {
+    await ev("session.text.delta", {
+      assistantMessageID: msg,
+      ordinal: 0,
+      delta: text,
+    })
+    await sleep(5)
+  }
+  return { bridge, ev, turn, delta, out, state }
 }
+
+const said = (out: TurnReport[]) =>
+  out.map(({ turn, text, final }) => ({ turn, text, final }))
+
+describe("sb streams and attaches long replies", () => {
+  it("publishes the growing text at most once per 2 s, then the whole of it", async () => {
+    const r = await rig({ stream: true })
+    await r.ev("session.execution.started")
+    await r.delta("Looking")
+    await r.delta(" at it")
+    r.state.now += 2000
+    await r.delta(" now")
+    assert.deepEqual(said(r.out), [
+      { turn: "m1", text: "Looking", final: false },
+      { turn: "m1", text: "Looking at it now", final: false },
+    ])
+    // Over the plugin's three messages: it makes reply.md from the text it is given, so the text stays whole.
+    const long = "word ".repeat(4000).trim()
+    await r.ev("session.text.ended", {
+      assistantMessageID: "m1",
+      ordinal: 0,
+      text: long,
+    })
+    await r.ev("session.execution.succeeded")
+    assert.deepEqual(said(r.out).at(-1), {
+      turn: "m1",
+      text: long,
+      final: undefined,
+    })
+    await r.bridge.stop()
+  })
+
+  it("keeps a partial to one message, so no file is made while it grows", async () => {
+    const r = await rig({ stream: true })
+    await r.ev("session.execution.started")
+    await r.delta("token " + SECRET + " " + "😀".repeat(5000))
+    const t = r.out[0].text!
+    assert.equal([...t].length, 3002)
+    assert.ok(t.endsWith("\n…") && t.isWellFormed())
+    assert.ok(!t.includes(SECRET))
+    await r.bridge.stop()
+  })
+
+  it("leaves each step's message whole when the next step starts", async () => {
+    const r = await rig({ stream: true })
+    await r.ev("session.execution.started")
+    await r.delta("First")
+    await r.delta(" step")
+    await r.delta("Second", "m2")
+    assert.deepEqual(said(r.out), [
+      { turn: "m1", text: "First", final: false },
+      { turn: "m1", text: "First step", final: true },
+      { turn: "m2", text: "Second", final: false },
+    ])
+    await r.bridge.stop()
+  })
+
+  it("settles what was streamed when the turn fails or is interrupted", async () => {
+    for (const end of ["failed", "interrupted"]) {
+      const r = await rig({ stream: true })
+      await r.ev("session.execution.started")
+      await r.delta("Half")
+      await r.delta(" done")
+      await r.ev("session.execution." + end)
+      const last = r.out.findLast((t) => t.text)!
+      assert.equal(last.text, "Half done", end)
+      assert.equal(last.turn, "m1", end)
+      await r.bridge.stop()
+    }
+  })
+
+  it("publishes no partial with chat off", async () => {
+    const r = await rig({ chat: false, stream: true })
+    await r.ev("session.execution.started")
+    await r.delta("Hi")
+    assert.deepEqual(r.out, [])
+    await r.bridge.stop()
+  })
+})
 
 describe("turn reports for the core", () => {
   it("reports the final text once, under the session id, redacted", async () => {
@@ -195,6 +283,19 @@ describe("turn reports published under sb", () => {
         { session: "root", turn: "t1", outcome: "done", seconds: 30 },
       ],
     ])
+    // A partial goes as one, and what follows it waits for it.
+    published.length = 0
+    await Promise.all([
+      sb.turn({ session: "root", turn: "t2", text: "Look", final: false }),
+      sb.turn({ session: "root", turn: "t2", text: "Looked" }),
+    ])
+    assert.deepEqual(
+      published.map(([, d]) => d),
+      [
+        { session: "root", turn: "t2", text: "Look", final: false },
+        { session: "root", turn: "t2", text: "Looked", final: true },
+      ],
+    )
     fail = true
     await sb.turn(report)
     assert.ok(logs.length > 0)

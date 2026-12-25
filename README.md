@@ -1112,7 +1112,11 @@ channels, and it runs what the core sends back.
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.
 - Chat can be switched on for a session without a channel selected here: the channel is the core's.
-- A finished turn is reported too: the final answer (only with chat on and a turn that did not fail,
+- With chat on and `chat.stream` on, the reply is shown while it grows: at most one update every 2
+  seconds, its first 3000 characters, in one message that the final answer then replaces. A step
+  that used tools keeps its own message. The core needs to edit messages, or each update arrives as
+  a new one.
+- A finished turn is reported too: the final answer (only with chat on and a turn that did not fail or had text shown,
   redacted by `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers
   (outcome, files, lines added and removed, seconds) under the same `turnCard` rules as `direct`.
   The card carries no file names, summary or buttons, and the core may shorten the text further.
@@ -1129,7 +1133,7 @@ channels, and it runs what the core sends back.
   to the agent, and the text still arrives. The size limit is the channel plugin's
   `max_inbound_file_bytes`. This needs a core whose OpenCode bridge module (`sb.module`) accepts a file
   hash; update it with the bridge.
-- Not carried yet: streaming of a running turn, session state. A session with chat on reads
+- Not carried yet: session state. A session with chat on reads
   what the chat sends from the moment the bridge starts, under the name `chat:SESSION` on the core; a
   session with chat off, from the first question or permission it asks.
 - Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart
