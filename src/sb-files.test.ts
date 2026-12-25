@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, dirname } from "node:path"
 import { after, describe, it } from "node:test"
 
 import { Bridge, type Host } from "./bridge.ts"
@@ -48,7 +48,15 @@ type Sent = {
 }
 
 async function rig(
-  o: { noDir?: boolean; refuse?: boolean; diff?: DiffFile[] } = {},
+  o: {
+    noDir?: boolean
+    refuse?: boolean
+    diff?: DiffFile[]
+    scrub?: string
+    exclude?: string[]
+    /** The session's directory, under home. */
+    sub?: string
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "sbf-"))
   roots.push(root)
@@ -61,6 +69,8 @@ async function rig(
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
     transport: "sb",
+    scrub: o.scrub ? { socket: o.scrub } : undefined,
+    diff: o.exclude ? { exclude: o.exclude } : undefined,
     sb: o.noDir ? SB : { ...SB, filesDir: spool },
   }) as Config
   const diff = [
@@ -80,7 +90,11 @@ async function rig(
     },
   ]
   const host: Host = {
-    session: async (id) => ({ id, directory: home, title: "Fix" }),
+    session: async (id) => ({
+      id,
+      directory: join(home, o.sub ?? ""),
+      title: "Fix",
+    }),
     root: (id) => id,
     replyForm: async () => {},
     prompt: async () => {},
@@ -217,8 +231,8 @@ describe("sb transport: files out", () => {
 
   it("removes the spooled file when the event is refused, and logs no name", async () => {
     const r = await rig({ refuse: true })
-    await writeFile(join(r.home, "payroll-secret.txt"), "topbytes")
-    const res = await r.bridge.sendFile("root", { path: "payroll-secret.txt" })
+    await writeFile(join(r.home, "payroll-march.txt"), "topbytes")
+    const res = await r.bridge.sendFile("root", { path: "payroll-march.txt" })
     assert.equal(res.ok, false)
     assert.deepEqual(await r.spooled(), [])
     assert.ok(r.logs.length > 0)
@@ -272,6 +286,213 @@ describe("sb transport: files out", () => {
       assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
     }
     assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
+    await r.stop()
+  })
+
+  it("refuses to send a secret file, behind a link too", async () => {
+    const r = await rig()
+    await mkdir(join(r.home, ".kube"))
+    const names = [
+      ".env",
+      ".netrc",
+      "credentials.json",
+      "a.p12",
+      ".kube/config",
+    ]
+    for (const n of names) await writeFile(join(r.home, n), "x")
+    await symlink(join(r.home, ".netrc"), join(r.home, "notes.txt"))
+    for (const path of [...names, "notes.txt", join(r.home, ".netrc")]) {
+      const res = await r.bridge.sendFile("root", { path })
+      assert.ok(!res.ok, path)
+      assert.match(res.error, /secret/, path)
+    }
+    assert.equal(r.sent.length, 0)
+    await r.stop()
+  })
+
+  it("keeps the built-in secret files out under a custom list", async () => {
+    const hunk = (file: string, line: string): DiffFile => ({
+      file,
+      status: "modified",
+      additions: 1,
+      deletions: 0,
+      patch: `diff --git a/${file} b/${file}\n@@ -0,0 +1 @@\n+${line}`,
+    })
+    const r = await rig({
+      exclude: ["**/*.tfvars"],
+      diff: [
+        hunk(".env", "Value1xq"),
+        hunk("tls/a.key", "Value2xq"),
+        hunk("prod.tfvars", "Value3xq"),
+        hunk("a.ts", "const t = 1"),
+      ],
+    })
+    assert.ok((await r.bridge.sendDiff("root")).ok)
+    const patch = r.sent
+      .flatMap((m) => m.files)
+      .find((f) => f.name === "changes.patch")
+    const body = await readFile(
+      join(r.spool, patch!.ref.slice("file/".length)),
+      "utf8",
+    )
+    assert.match(body, /const t/)
+    assert.doesNotMatch(body, /Value\dxq/)
+    for (const name of [".env", "a.key", "prod.tfvars"]) {
+      await writeFile(join(r.home, name), "x")
+      const res = await r.bridge.sendFile("root", { path: name })
+      assert.ok(!res.ok && /secret/.test(res.error), name)
+    }
+    await r.stop()
+  })
+
+  it("leaves a kube config out of the diff of a repository in .kube", async () => {
+    const r = await rig({
+      sub: ".kube",
+      diff: [
+        {
+          file: "config",
+          status: "modified",
+          additions: 1,
+          deletions: 0,
+          patch: "diff --git a/config b/config\n@@ -0,0 +1 @@\n+Value4xq",
+        },
+      ],
+    })
+    await r.bridge.sendDiff("root")
+    assert.ok(r.sent.length > 0)
+    for (const f of r.sent.flatMap((m) => m.files)) {
+      const body = await readFile(join(r.spool, f.ref.slice("file/".length)))
+      assert.doesNotMatch(body.toString("latin1"), /Value4xq/, f.name)
+    }
+    await r.stop()
+  })
+
+  const hunk = (file: string, line: string): DiffFile => ({
+    file,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    patch: `diff --git a/${file} b/${file}\n@@ -0,0 +1 @@\n+${line}`,
+  })
+  const put = async (home: string, ...files: string[]) => {
+    for (const f of files) {
+      await mkdir(dirname(join(home, f)), { recursive: true })
+      await writeFile(join(home, f), "x")
+    }
+  }
+  type Rig = Awaited<ReturnType<typeof rig>>
+  const sends = async (r: Rig, path: string) =>
+    assert.ok((await r.bridge.sendFile("root", { path })).ok, path)
+  const refuses = async (r: Rig, path: string, rule: string) => {
+    const res = await r.bridge.sendFile("root", { path })
+    const name = path.split("/").at(-1)!
+    assert.ok(!res.ok && res.error.includes(name), path)
+    assert.ok(res.error.includes(rule), res.error)
+  }
+
+  it("shows a repository in a secret-named folder, and names what it hides", async () => {
+    const r = await rig({
+      sub: "code/secret-tool",
+      diff: [hunk(".env", "Value5xq"), hunk("a.ts", "const t = 5")],
+    })
+    await put(r.home, "code/secret-tool/.git/HEAD")
+    await put(r.home, "code/secret-tool/.env", "code/secret-tool/a.ts")
+    assert.ok((await r.bridge.sendDiff("root")).ok)
+    const patch = r.sent
+      .flatMap((m) => m.files)
+      .find((f) => f.name === "changes.patch")
+    const body = await readFile(
+      join(r.spool, patch!.ref.slice("file/".length)),
+      "utf8",
+    )
+    assert.match(body, /const t = 5/)
+    assert.doesNotMatch(body, /Value5xq/)
+    assert.ok(body.includes("content of .env left out: **/.env*"), body)
+    await sends(r, "a.ts")
+    await refuses(r, ".env", "**/.env*")
+    await r.stop()
+  })
+
+  it("refuses everything under a known secret folder, by its real path too", async () => {
+    const r = await rig()
+    for (const dir of [".ssh", ".gnupg", ".aws", ".config/gh", ".kube"]) {
+      await put(r.home, `${dir}/tool/.git/HEAD`, `${dir}/tool/a.txt`)
+      await refuses(r, `${dir}/tool/a.txt`, `folder ${dir}`)
+    }
+    await symlink(join(r.home, ".aws/tool"), join(r.home, "k"))
+    await refuses(r, "k/a.txt", "folder .aws")
+    await r.stop()
+  })
+
+  it("checks every folder under home where there is no repository", async () => {
+    const r = await rig()
+    await put(r.home, "secret-things/sub/a.txt", "work/a.txt")
+    await refuses(r, "secret-things/sub/a.txt", "**/*secret*")
+    await sends(r, "work/a.txt")
+    await r.stop()
+  })
+
+  for (const [sub, repo] of [
+    ["code/app", true],
+    ["plain", false],
+  ] as const)
+    it(`refuses custom globs without **/ in ${sub}`, async () => {
+      const exclude = ["private/**", "config/prod.yaml", "*.sqlite"]
+      const r = await rig({ sub, exclude })
+      if (repo) await put(r.home, `${sub}/.git/HEAD`)
+      for (const [path, rule] of [
+        ["private/a.txt", "private/**"],
+        ["config/prod.yaml", "config/prod.yaml"],
+        ["db.sqlite", "*.sqlite"],
+      ]) {
+        await put(r.home, `${sub}/${path}`)
+        await refuses(r, path, rule)
+      }
+      await r.stop()
+    })
+
+  for (const [what, outer] of [
+    ["a repository", true],
+    ["a folder with no repository", false],
+  ] as const)
+    for (const git of ["secrets/.git/HEAD", "secrets/.git"])
+      it(`ignores ${git} below a session in ${what}`, async () => {
+        const r = await rig({ sub: "project" })
+        if (outer) await put(r.home, "project/.git/HEAD")
+        await put(r.home, `project/${git}`, "project/secrets/prod.yaml")
+        await symlink(
+          join(r.home, "project/secrets"),
+          join(r.home, "project/k"),
+        )
+        await symlink(join(r.home, "project/secrets"), join(r.home, "other"))
+        for (const path of [
+          "secrets/prod.yaml",
+          "k/prod.yaml",
+          "../other/prod.yaml",
+          join(r.home, "PROJECT/secrets/prod.yaml"),
+        ]) {
+          // a file system that tells cases apart has no such file
+          const res = await r.bridge.sendFile("root", { path })
+          assert.ok(!res.ok, path)
+          if (!path.includes("PROJECT"))
+            assert.ok(res.error.includes("**/*secret*"), res.error)
+        }
+        await r.stop()
+      })
+
+  it("matches a custom glob from the repository root in a session below it", async () => {
+    const r = await rig({ sub: "app/config", exclude: ["config/prod.yaml"] })
+    await put(r.home, "app/.git/HEAD", "app/config/prod.yaml")
+    await refuses(r, "prod.yaml", "config/prod.yaml")
+    await r.stop()
+  })
+
+  it("sends no diff at all when the configured scrubber cannot answer", async () => {
+    const r = await rig({ scrub: "/nonexistent/scrub.sock" })
+    const out = await r.bridge.sendDiff("root")
+    assert.ok(!out.ok)
+    assert.match(out.text, /scrubber/)
+    assert.equal(r.sent.length, 0)
     await r.stop()
   })
 
