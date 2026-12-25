@@ -41,6 +41,10 @@ export const DEFAULT_EXCLUDE = [
   "**/*.p12",
   "**/*kubeconfig*",
   "**/.kube/config",
+  "**/.pgpass",
+  "**/.git-credentials",
+  "**/*.tfstate",
+  "**/*.tfstate.*",
 ]
 
 /** 56 columns of 16 px: a phone shows the image about 390 pt wide. */
