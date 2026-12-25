@@ -1089,6 +1089,10 @@ channels, and it runs what the core sends back.
   killed on comes again. The ids applied are kept in `sb-applied` in the state directory; a command's is written
   before it runs, so it never runs twice. A message can be applied twice if the process dies between applying it and
   writing its id. A core bridge module from before acknowledgements behaves as before.
+- Open questions and permissions are kept in `sb-open.json` in the state directory (private to the user, at most
+  200, 256 KB and 24 hours), so an answer after a restart is applied. What cannot be applied (a command cut short by a
+  restart, a message with files, an answer nothing waits for) is said in the session's topic by kind and time, with a
+  core bridge module that sends that notice.
 - `/oob status` and the sidebar show the transport's lines: the bridge's queue and the core's
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.

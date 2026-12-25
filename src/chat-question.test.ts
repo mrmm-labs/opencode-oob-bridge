@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -16,7 +16,7 @@ import { sleep } from "./util.ts"
 
 const CHAT = 4242
 
-async function rig(o: { stale?: boolean } = {}) {
+async function rig(o: { stale?: boolean; file?: string } = {}) {
   const tg = await fakeTelegram()
   tg.forum = true
   const dir = await mkdtemp(join(tmpdir(), "oobb-gate-"))
@@ -49,7 +49,8 @@ async function rig(o: { stale?: boolean } = {}) {
     session: async (id) => ({ id, agent: "coord", directory: "/w/shop" }),
     root: (id) => (id.startsWith("ses_") ? "root" : id),
     openRequests: async (_kind, sid) => live.lists.get(sid),
-    replyForm: async () => {
+    replyForm: async (...a: unknown[]) => {
+      replies.push(a)
       if (live.replyError) throw new Error(live.replyError)
     },
     requestState: async (kind, _sid, rid) => {
@@ -62,7 +63,12 @@ async function rig(o: { stale?: boolean } = {}) {
     },
     busy: () => false,
   } as unknown as Host
-  const store = new PendingStore()
+  const replies: unknown[][] = []
+  const store = new PendingStore(o.file)
+  const restarted =
+    o.file !== undefined &&
+    (await readFile(o.file, "utf8").then(Boolean, () => false))
+  await store.load()
   if (o.stale) {
     store.put({
       id: "old1",
@@ -88,26 +94,28 @@ async function rig(o: { stale?: boolean } = {}) {
   const out = await bridge.setChat("root", true)
   assert.equal(out.ok, true)
   await tg.waitFor(() => tg.of("sendMessage")[0])
-  await bridge.onEvent({
-    type: "form.created",
-    data: {
-      form: {
-        id: "frm_1",
-        sessionID: "root",
-        metadata: { kind: "question" },
-        fields: [
-          {
-            key: "q0",
-            type: "string",
-            description: "Go?",
-            options: [{ label: "Yes" }, { label: "No" }],
-          },
-        ],
+  if (!restarted)
+    await bridge.onEvent({
+      type: "form.created",
+      data: {
+        form: {
+          id: "frm_1",
+          sessionID: "root",
+          metadata: { kind: "question" },
+          fields: [
+            {
+              key: "q0",
+              type: "string",
+              description: "Go?",
+              options: [{ label: "Yes" }, { label: "No" }],
+            },
+          ],
+        },
       },
-    },
-  } as unknown as BridgeEvent)
+    } as unknown as BridgeEvent)
   const sends = () => tg.of("sendMessage").map((c) => c.body)
-  await tg.waitFor(() => sends().find((b) => /Go\?/.test(b.text)))
+  if (!restarted)
+    await tg.waitFor(() => sends().find((b) => /Go\?/.test(b.text)))
   const gate = async () => {
     tg.message(CHAT, "run the tests", undefined, 9001)
     return tg.waitFor(() =>
@@ -148,6 +156,7 @@ async function rig(o: { stale?: boolean } = {}) {
     live,
     skew,
     prompts,
+    replies,
     sends,
     gate,
     form,
@@ -160,6 +169,21 @@ async function rig(o: { stale?: boolean } = {}) {
 }
 
 describe("a message for a session that waits on a question", () => {
+  it("is answered from the chat after a restart", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "oobb-restart-")), "p.jsonl")
+    const first = await rig({ file })
+    const menu = await first.tg.waitFor(() =>
+      first.sends().find((b) => /Go\?/.test(b.text)),
+    )
+    await first.store.flush()
+    await first.done()
+    const second = await rig({ file })
+    second.tap(menu, /Yes/)
+    await second.tg.waitFor(() => second.replies[0])
+    assert.deepEqual(second.replies[0].slice(0, 2), ["root", "frm_1"])
+    await second.done()
+  })
+
   it("is held, not sent and not dropped: the topic offers answer, skip and send anyway", async () => {
     const r = await rig()
     const menu = await r.gate()

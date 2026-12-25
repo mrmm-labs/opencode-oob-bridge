@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, writeFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, it } from "node:test"
@@ -14,6 +14,7 @@ import { startServer } from "./server.ts"
 import { mapEvent, sbHost, startSb, type Open, type SbModule } from "./sb.ts"
 import type { Snapshot } from "./rpc.ts"
 import { appliedLog } from "./sbapplied.ts"
+import { openStore } from "./sbopen.ts"
 
 const SB = { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" }
 const CH = { server: "https://ntfy.example/", topics: { out: "o", in: "i" } }
@@ -300,6 +301,39 @@ const cfgOf = () => parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
 const noop = () => {}
 
 describe("startSb", () => {
+  it("applies an answer to a question asked before a restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-open-"))
+    const { actions, calls } = fakeHost()
+    const start = async () => {
+      const { mod, f } = fakeModule()
+      const sb = (await startSb({
+        cfg: cfgOf(),
+        actions,
+        log: noop,
+        dir,
+        chats: () => ["root"],
+        load: async () => mod,
+      }))!
+      await sb.chat("root", true)
+      return { sb, f }
+    }
+    const first = await start()
+    await first.sb.onEvent(form(), "root")
+    await first.sb.stop()
+    const second = await start()
+    assert.equal(
+      await second.f.readers[0].host.answer({
+        session: "root",
+        id: "f1",
+        choice: "blue",
+        by,
+      }),
+      "ok",
+    )
+    assert.deepEqual(calls, [["replyForm", "root", "f1", { q: "blue" }]])
+    await second.sb.stop()
+  })
+
   it("gives a reader a memory of applied events that survives a restart", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sb-applied-"))
     const reader = async () => {
@@ -321,6 +355,84 @@ describe("startSb", () => {
     const second = await reader()
     assert.equal(second.has("e1"), true)
     assert.equal(second.has("e2"), false)
+  })
+
+  it("tells a command cut short by a restart from one that ran", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "sb-applied-")), "f")
+    const first = await appliedLog(file)
+    await first.start("cut")
+    await first.start("ran")
+    await first.add("ran")
+    const second = await appliedLog(file)
+    assert.deepEqual(
+      ["cut", "ran"].map((id) => [second.has(id), second.unfinished(id)]),
+      [
+        [true, true],
+        [true, false],
+      ],
+    )
+  })
+
+  it("keeps open prompts private, bounded and for a day", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "sb-open-")), "f")
+    let at = 1000
+    const first = await openStore(file, () => at, noop)
+    const prompt = { kind: "permission", session: "s" } as const
+    for (let i = 0; i < 205; i++) await first.set(`p${i}`, "root", prompt)
+    assert.equal((await stat(file)).mode & 0o777, 0o600)
+    const second = await openStore(file, () => at, noop)
+    assert.deepEqual([second.has("p4"), second.has("p5")], [false, true])
+    await second.delete("p5")
+    const big = { ...prompt, questions: "x".repeat(200_000) } as never
+    await second.set("big1", "root", big)
+    await second.set("big2", "root", big)
+    assert.ok((await stat(file)).size <= 256 * 1024)
+    const third = await openStore(file, () => at, noop)
+    assert.deepEqual(
+      [third.has("p5"), third.has("big1"), third.has("big2")],
+      [false, false, true],
+    )
+    at += 24 * 3_600_000 + 1
+    assert.equal(third.has("big2"), false)
+    assert.deepEqual((await openStore(file, () => at, noop)).roots(), [])
+  })
+
+  it("starts the reader of a session that has an open prompt and chat off", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-open-"))
+    const start = async () => {
+      const { mod, f } = fakeModule()
+      const sb = (await startSb({
+        cfg: cfgOf(),
+        actions: fakeHost().actions,
+        log: noop,
+        dir,
+        load: async () => mod,
+      }))!
+      return { sb, f }
+    }
+    const first = await start()
+    await first.sb.onEvent(form(), "root")
+    await first.sb.stop()
+    const second = await start()
+    assert.deepEqual(
+      second.f.readers.map((r) => r.session),
+      ["root"],
+    )
+    await second.sb.stop()
+  })
+
+  it("says a message with files will never be taken", async () => {
+    const host = sbHost(fakeHost().actions, "once", new Map())
+    await assert.rejects(
+      host.message({
+        session: "s",
+        text: "",
+        by: "operator:x:1",
+        files: [{}],
+        mode: "queue",
+      }),
+      { refused: true },
+    )
   })
 
   it("keeps the newest applied events only", async () => {
