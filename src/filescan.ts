@@ -42,7 +42,13 @@ const NAME = /^[&*!]*[A-Za-z_]+(?:(?:\?\.|\.|::|->)[A-Za-z_]+)*[!?)\]}.:]*$/
 const FIELD = /^\{[a-z_]+(?:\.[a-z_]+)*\}[.,;:)}\]]*$/
 // `= "text"`: after a type, the literal is what follows
 const ASSIGNED =
-  /(?<![=!<>])=[ \t]*(?:\([ \t]*)?(?:[rbufRBUF]{1,2})?\\?(?:"""|'''|(["'`])(?!\\?\1))/g
+  /(?<![=!<>])=\s*(?:\(\s*)?(?:[rbufRBUF]{1,2})?\\?(?:"""|'''|(["'`])(?!\\?\1))/g
+// a type too short for the value of `generic-assignment`, so that never matches
+const SHORT_TYPED = new RegExp(
+  String.raw`(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?[ \t]*:[ \t]*(?:str|any)\s*` +
+    ASSIGNED.source,
+  "i",
+)
 
 /** Where the complete references starting at `at` end. */
 function formsEnd(text: string, at: number): number {
@@ -133,7 +139,8 @@ export function findSecret(text: string, file: string): Finding | undefined {
       re.lastIndex = NAMED.test(text) ? NAMED.lastIndex : start
     }
   }
-  return undefined
+  const typed = SHORT_TYPED.exec(text)
+  return typed ? at("generic-assignment", typed.index) : undefined
 }
 
 /**

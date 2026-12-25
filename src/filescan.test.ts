@@ -73,6 +73,17 @@ const LITERALS: Array<[string, string, string]> = [
     eq("secret: map[string]string", q("Sup3rS3cret!9")),
     "generic-assignment",
   ],
+  // a typed literal wrapped to the next line
+  [
+    "a.ts",
+    "const " + eq(PW + ": string", "\n  " + q("Sup3rS3cret!9"), " ="),
+    "generic-assignment",
+  ],
+  [
+    "a.py",
+    eq(PW + ": str", "(\n    " + q("Sup3rS3cret!9") + "\n)"),
+    "generic-assignment",
+  ],
   // half a placeholder is a literal
   [
     "a.sh",
