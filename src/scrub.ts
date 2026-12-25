@@ -149,12 +149,14 @@ async function scrubPush(push: Push, scrub: Scrub): Promise<Push> {
   if (push.full !== undefined && shows(copy) !== shows(rest as Push)) {
     delete copy.full
     copy.unshown = "part of it is masked as a secret"
+    if (stats) stats.masked = true
   }
   return { ...copy, stats }
 }
 
 /** What goes out when the scrubber cannot answer: the title and a fixed notice. */
 function titleOnly(push: Push): Push {
+  if (push.full !== undefined && push.stats) push.stats.masked = true
   return {
     title: push.title,
     message: WITHHELD,

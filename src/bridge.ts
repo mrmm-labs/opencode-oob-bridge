@@ -2060,6 +2060,9 @@ export class Bridge {
           )
         }
         const sent = res !== undefined && res !== false
+        // The app reads the stored request and no scrubber: keep nothing it masked.
+        if (stats.masked && o.pending)
+          this.store.update(o.pending, { request: undefined })
         const was = stats.whole && o.pending && this.store.get(o.pending)
         if (was)
           this.store.update(was.id, {
@@ -2139,8 +2142,9 @@ export class Bridge {
   /** The refusal of an answer from `via` when the request was not shown whole there. The API's own views show all of a stored request. */
   private notShown(id: string, via: string): Outcome | undefined {
     const p = this.store.get(id)
-    if (p?.request !== undefined && (via === "api" || p.shown?.includes(via)))
-      return
+    // With a scrubber, the app may answer only what a chat has passed through it.
+    const app = via === "api" && (!this.cfg.scrub || p?.shown?.length)
+    if (p?.request !== undefined && (app || p.shown?.includes(via))) return
     const why =
       p?.request === undefined
         ? "part of it was hidden, or it was asked before this version"

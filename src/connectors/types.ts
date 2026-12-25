@@ -140,6 +140,8 @@ export type SendStats = {
   retries?: number
   /** The whole of `Push.full` arrived, and its answer controls with it. Unset: nothing may be approved from there. */
   whole?: boolean
+  /** The scrubber masked, or could not check, part of `Push.full`: not approvable anywhere. */
+  masked?: boolean
 }
 
 export type Push = {

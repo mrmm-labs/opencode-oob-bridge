@@ -315,7 +315,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
-          detail: p.request,
+          detail: this.o.cfg.scrub && !p.shown?.length ? undefined : p.request,
         })),
     }
   }
