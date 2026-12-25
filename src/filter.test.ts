@@ -132,3 +132,35 @@ describe("Bearer, Basic and Token", () => {
     }
   })
 })
+
+/** One line of `size` characters of `unit`. */
+const long = (unit: string, size: number) =>
+  unit.repeat(Math.ceil(size / unit.length)).slice(0, size)
+
+const HOSTILE = [
+  "a",
+  "a.",
+  "eyJ-",
+  "eyJaaaaaaaa.",
+  "sk-",
+  "a://",
+  "a://a:",
+  "-----BEGIN ",
+  "Authorization ",
+  "token=",
+  "token ",
+  "Bearer ",
+  "Token " + ".".repeat(100_000) + "x ",
+]
+
+describe("a long unbroken line", () => {
+  it("is filtered in linear time", () => {
+    for (const unit of HOSTILE) {
+      const text = long(unit, 200_000)
+      const start = performance.now()
+      filterSecrets(text)
+      const ms = performance.now() - start
+      assert.ok(ms < 2000, `${unit.slice(0, 16)}: ${ms} ms`)
+    }
+  })
+})
