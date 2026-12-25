@@ -537,7 +537,8 @@ describe("turn card: the Diff button draws images", () => {
   it("a hidden file is named, not drawn, and not in the patch", async () => {
     const r = await diffed([hunk(2, ".env.local"), hunk(2, "b.ts")])
     const d = await r.tg.waitFor(() => r.tg.of("sendDocument")[0])
-    assert.doesNotMatch(d.body.fields.document, /env\.local/)
+    assert.match(d.body.fields.document, /content of \.env\.local left out/)
+    assert.doesNotMatch(d.body.fields.document, /a\/\.env/)
     assert.match(d.body.fields.document, /b\.ts/)
     await r.done()
   })
