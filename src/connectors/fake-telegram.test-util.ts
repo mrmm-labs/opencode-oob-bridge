@@ -11,7 +11,9 @@ export type Call = { method: string; token: string; body: any }
 let bots = 0
 
 /** Each fake is a bot of its own: the connector lets one loop at a time poll a bot, across tests too. */
-export async function fakeTelegram(token = `123456:TESTTOKEN${bots++ || ""}`) {
+export async function fakeTelegram(given?: string) {
+  const token = given ?? `123456:TESTTOKEN${bots || ""}`
+  bots = bots + 1
   const calls: Call[] = []
   const updates: Array<Record<string, unknown> & { update_id: number }> = []
   const failures: Array<{
