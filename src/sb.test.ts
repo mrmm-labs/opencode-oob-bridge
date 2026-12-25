@@ -1,11 +1,20 @@
 import assert from "node:assert/strict"
-import { mkdtemp, writeFile, stat } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, it } from "node:test"
 
 import { type BridgeEvent, type Host } from "./bridge.ts"
 import { Actions } from "./core/actions.ts"
+import { sniff } from "./connectors/telegram-media.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeServer, noService } from "./fake-server.test-util.ts"
 import { instanceLines } from "./menu.ts"
@@ -156,7 +165,7 @@ function fakeHost() {
 const by = "operator:telegram:1"
 
 describe("the host the core commands run against", () => {
-  it("sends a message as a prompt and refuses files", async () => {
+  it("sends a message as a prompt", async () => {
     const { actions, calls } = fakeHost()
     const h = sbHost(actions, "off", new Map())
     await h.message({
@@ -167,15 +176,102 @@ describe("the host the core commands run against", () => {
       mode: "steer",
     })
     assert.deepEqual(calls, [["prompt", "root", "hi", "steer", undefined]])
-    await assert.rejects(
-      h.message({
-        session: "root",
-        text: "hi",
-        by,
-        files: [{ ref: "r", name: "n" }],
-        mode: "queue",
-      }),
+  })
+
+  // What chat-upstream leaves under sb.filesDir: file/in/DIR/NAME.
+  const spool = async (files: Record<string, string | Buffer>) => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-in-"))
+    await mkdir(join(dir, "in", "mac_root"), { recursive: true })
+    const refs = []
+    for (const [name, body] of Object.entries(files)) {
+      const data = Buffer.from(body)
+      await writeFile(join(dir, "in", "mac_root", name), data, { mode: 0o600 })
+      refs.push({
+        ref: `file/in/mac_root/${name}`,
+        name,
+        mime:
+          sniff(data) ??
+          (data.includes(0) ? "application/zip" : "text/plain; charset=utf-8"),
+        size: data.length,
+        sha256: createHash("sha256").update(data).digest("hex"),
+      })
+    }
+    return { dir, refs }
+  }
+
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])
+
+  it("sb files become one prompt", async () => {
+    const { actions, calls } = fakeHost()
+    const told: string[] = []
+    const { dir, refs } = await spool({
+      "1-shot.png": png,
+      "2-log.txt": "boom",
+      "3-dump.zip": Buffer.from([0x50, 0x4b, 3, 4, 0]),
+    })
+    const h = sbHost(actions, "off", new Map(), {
+      dir,
+      tell: async (_, text) => void told.push(text),
+    })
+    await h.message({
+      session: "root",
+      text: "look",
+      by,
+      files: refs,
+      mode: "queue",
+    })
+    assert.equal(calls.length, 1)
+    const [, , text, , files] = calls[0] as [
+      string,
+      string,
+      string,
+      string,
+      Array<{ name: string; mime: string; data: string }>,
+    ]
+    assert.deepEqual(
+      files.map((f) => [f.name, f.mime]),
+      [
+        ["1-shot.png", "image/png"],
+        ["2-log.txt", "text/plain"],
+      ],
     )
+    assert.equal(files[0].data, png.toString("base64"))
+    const kept = join(dir, "inbox", "root", "3-dump.zip")
+    assert.ok(text.startsWith("look\n\n") && text.includes(kept), text)
+    assert.equal((await stat(kept)).mode & 0o777, 0o600)
+    // what the prompt holds is not left in the spool
+    assert.deepEqual(await readdir(join(dir, "in", "mac_root")), [])
+    assert.deepEqual(told, [])
+  })
+
+  it("leaves out a file that is missing, changed, not what it says or outside the spool, and says so", async () => {
+    const { actions, calls } = fakeHost()
+    const told: string[] = []
+    const { dir, refs } = await spool({ "1-a.txt": "one", "2-b.txt": "two" })
+    await writeFile(join(dir, "secret"), "secret")
+    await symlink(join(dir, "secret"), join(dir, "in", "mac_root", "3-link"))
+    const h = sbHost(actions, "off", new Map(), {
+      dir,
+      tell: async (_, text) => void told.push(text),
+    })
+    const bad = [
+      { ref: "file/in/mac_root/9-gone.txt", name: "gone" },
+      { ...refs[0], sha256: "0".repeat(64) },
+      { ...refs[1], mime: "application/pdf" },
+      { ref: "file/in/../secret", name: "up" },
+      { ref: "file/in/mac_root/3-link", name: "link" },
+    ]
+    await h.message({
+      session: "root",
+      text: "hi",
+      by,
+      files: bad,
+      mode: "queue",
+    })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][4], undefined)
+    assert.ok(!String(calls[0][2]).includes("secret"))
+    assert.equal(told.length, bad.length)
   })
 
   it("refuses a question's answer and says gone for an id it does not hold", async () => {
@@ -410,20 +506,6 @@ describe("startSb", () => {
       ["root"],
     )
     await second.sb.stop()
-  })
-
-  it("says a message with files will never be taken", async () => {
-    const host = sbHost(fakeHost().actions, "once", new Map())
-    await assert.rejects(
-      host.message({
-        session: "s",
-        text: "",
-        by: "operator:x:1",
-        files: [{}],
-        mode: "queue",
-      }),
-      { refused: true },
-    )
   })
 
   it("keeps the newest applied events only", async () => {
