@@ -1,6 +1,6 @@
 /**
  * The chat events this machine applied, by id, so one the core hands on again is not applied twice, across restarts.
- * One line each. Only the process that hosts the bridge writes it, so it is read once.
+ * One line each, a command that only started marked with `?`. Only the process that hosts the bridge writes it, so it is read once.
  */
 import { appendFile, readFile, rename, writeFile } from "node:fs/promises"
 
@@ -14,24 +14,36 @@ export async function appliedLog(file: string) {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
   }
-  let ids = new Set(text.split("\n").filter(Boolean))
-  const write = async (id: string) => {
-    await appendFile(file, `${id}\n`, { mode: 0o600 })
-    ids.add(id)
-    if (ids.size <= KEEP * 2) return
-    ids = new Set([...ids].slice(-KEEP))
+  // id -> whether it was applied; false for a command that started and was not seen to end
+  let ids = new Map<string, boolean>()
+  const line = (id: string, done: boolean) => (done ? id : `?${id}`)
+  for (const l of text.split("\n").filter(Boolean)) {
+    if (l.startsWith("?")) ids.set(l.slice(1), false)
+    else ids.set(l, true)
+  }
+  let lines = ids.size
+  const write = async (id: string, done: boolean) => {
+    await appendFile(file, `${line(id, done)}\n`, { mode: 0o600 })
+    ids.set(id, done)
+    if (++lines <= KEEP * 2) return
+    ids = new Map([...ids].slice(-KEEP))
+    lines = ids.size
     const tmp = `${file}.tmp`
-    await writeFile(tmp, `${[...ids].join("\n")}\n`, { mode: 0o600 })
+    const body = [...ids].map(([i, d]) => line(i, d)).join("\n")
+    await writeFile(tmp, `${body}\n`, { mode: 0o600 })
     await rename(tmp, file)
   }
   let last: Promise<unknown> = Promise.resolve()
+  const queue = (id: string, done: boolean) => {
+    const next = last.then(() => write(id, done))
+    last = next.catch(() => {})
+    return next
+  }
   return {
     has: (id: string) => ids.has(id),
-    /** Rejects when the id could not be written: a command is then not run. */
-    add(id: string) {
-      const next = last.then(() => write(id))
-      last = next.catch(() => {})
-      return next
-    },
+    unfinished: (id: string) => ids.get(id) === false,
+    /** Both reject when the id could not be written: a command is then not run. */
+    start: (id: string) => queue(id, false),
+    add: (id: string) => queue(id, true),
   }
 }

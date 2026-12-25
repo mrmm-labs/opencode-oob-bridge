@@ -12,6 +12,7 @@ import type { Actions } from "./core/actions.ts"
 import { resolveAnswer, type Question } from "./inbound.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { sbFiles } from "./sbfiles.ts"
+import { openStore } from "./sbopen.ts"
 
 type Remote = Config["permissions"]["remote"]
 type Choice = "once" | "always" | "reject"
@@ -148,7 +149,7 @@ export function turnText(text: string): string {
 export function sbHost(
   actions: Actions,
   remote: Remote,
-  open: Map<string, Open>,
+  open: Pick<Map<string, Open>, "get">,
 ): SbHost {
   const run = async (
     name: string,
@@ -160,7 +161,8 @@ export function sbHost(
   }
   return {
     async message({ session, text, files, mode }) {
-      if (files.length > 0) throw bad("files")
+      // Never taken, so the reader says so at once instead of trying again.
+      if (files.length > 0) throw Object.assign(bad("files"), { refused: true })
       await actions.prompt(session, text, mode)
     },
     async answer({ id, choice }) {
@@ -264,7 +266,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   )
   if (!client) throw new Error("sb transport: no client")
 
-  const open = new Map<string, Open>()
+  const open = await openStore(
+    d.dir ? join(d.dir, "sb-open.json") : undefined,
+    now,
+    d.log,
+  )
   const host = sbHost(d.actions, remote, open)
   const applied = d.dir
     ? await appliedLog(join(d.dir, "sb-applied"))
@@ -277,7 +283,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   let inflight: Promise<void> | undefined
 
   const closed = async (session: string, id: string, by?: string) => {
-    open.delete(id)
+    await open.delete(id)
     await client.answered(session, id, by)
   }
   const ensure = (session: string) => {
@@ -310,6 +316,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     return inflight
   }
   await refresh()
+  // What was asked before a restart can be answered again, with chat off too.
+  for (const root of open.roots()) ensure(root)
 
   // The core keeps the flag with an expiry: this only refreshes it, and puts it back if the core lost it.
   const chat = async (session: string, on: boolean) => {
@@ -372,7 +380,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (m) {
         const session = m.data.session as string
         ensure(session)
-        open.set(m.data.id as string, m.open)
+        await open.set(m.data.id as string, session, m.open)
         await client.publish(m.type, m.data)
         return
       }
