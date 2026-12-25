@@ -92,16 +92,25 @@ export type Detail = Summary & {
     id: string
     title: string
     askedAt: number
+    /** All of it can be shown unmasked: without this it cannot be answered from here. */
+    whole: boolean
     items: Array<{
       key: string
       header: string
       text: string
       options: string[]
+      details: string[]
       multiple: boolean
       custom: boolean
     }>
   }>
-  permissions: Array<{ id: string; title: string; askedAt: number }>
+  /** `detail` is all of what would be allowed; absent, it can only be denied. */
+  permissions: Array<{
+    id: string
+    title: string
+    askedAt: number
+    detail?: string
+  }>
 }
 
 export type ViewsDeps = {
@@ -237,6 +246,7 @@ export class Views {
       header: this.text(q.header),
       text: this.text(q.text),
       options: q.options.map((o) => this.text(o)),
+      details: (q.details ?? []).map((d) => d && this.text(d)),
       multiple: q.multiple,
       custom: q.custom,
     }))
@@ -253,6 +263,7 @@ export class Views {
           session: p.rootSessionID,
           title: this.text(p.title),
           askedAt: p.askedAt,
+          whole: p.request !== undefined,
           items: p.kind === "question" ? this.items(p) : [],
         }
       : undefined
@@ -295,6 +306,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
+          whole: p.request !== undefined,
           items: this.items(p),
         })),
       permissions: prompts
@@ -303,6 +315,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
+          detail: p.request,
         })),
     }
   }

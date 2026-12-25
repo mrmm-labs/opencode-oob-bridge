@@ -145,6 +145,11 @@ async function scrubPush(push: Push, scrub: Scrub): Promise<Push> {
     all.map((s) => s.get()),
   )
   all.forEach((s, i) => s.set(masked[i]))
+  const shows = (p: Push) => JSON.stringify([p.full, p.card, p.prompt])
+  if (push.full !== undefined && shows(copy) !== shows(rest as Push)) {
+    delete copy.full
+    copy.unshown = "part of it is masked as a secret"
+  }
   return { ...copy, stats }
 }
 
@@ -156,6 +161,8 @@ function titleOnly(push: Push): Push {
     priority: push.priority,
     session: push.session && { id: push.session.id, name: "session" },
     stats: push.stats,
+    permission: push.permission,
+    unshown: "the secret scrubber could not check it",
   }
 }
 

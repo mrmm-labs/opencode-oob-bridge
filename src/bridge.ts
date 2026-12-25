@@ -303,7 +303,6 @@ export type BridgeEvent =
       data: { sessionID: string; agent: string }
     }
 
-const DETAIL_MAX = 60
 const THREAD_MAX = 40
 const EXPIRY_MS = 24 * 60 * 60 * 1000
 
@@ -358,7 +357,7 @@ export function questionBody(qs: Question[]): string {
     const lines = [q.text]
     q.options.forEach((o, i) => {
       const d = q.details?.[i]
-      lines.push(`${i + 1}. ${o}${d ? ` — ${truncate(d, DETAIL_MAX)}` : ""}`)
+      lines.push(`${i + 1}. ${o}${d ? ` — ${d}` : ""}`)
     })
     return lines.join("\n")
   }
@@ -2059,6 +2058,11 @@ export class Bridge {
           )
         }
         const sent = res !== undefined && res !== false
+        const was = stats.whole && o.pending && this.store.get(o.pending)
+        if (was)
+          this.store.update(was.id, {
+            shown: [...new Set([...(was.shown ?? []), ch.id])],
+          })
         if (sent) this.tally.pushes++
         ok[ch.id] = sent
         if (typeof res === "string") refs[ch.id] = res
@@ -2105,6 +2109,43 @@ export class Bridge {
     return { card: build() }
   }
 
+  /**
+   * The whole of what an approval covers, for a connector to show; or, when
+   * any of it would be hidden, why it cannot be approved away from the Mac.
+   */
+  private whole(
+    full: string,
+    parts: string[],
+  ): { full?: string; unshown?: string } {
+    return [full, ...parts].every((s) => redact(s, this.cfg.redact) === s)
+      ? { full }
+      : {
+          unshown:
+            this.cfg.redact.mode === "full"
+              ? "part of it is masked as a secret"
+              : "the redact setting hides part of it",
+        }
+  }
+
+  private wholeQuestions(qs: Question[]) {
+    return this.whole(
+      questionBody(qs),
+      qs.flatMap((q) => [q.header, q.text, ...q.options, ...(q.details ?? [])]),
+    )
+  }
+
+  /** The refusal of an answer from `via` when the request was not shown whole there. The API's own views show all of a stored request. */
+  private notShown(id: string, via: string): Outcome | undefined {
+    const p = this.store.get(id)
+    if (p?.request !== undefined && (via === "api" || p.shown?.includes(via)))
+      return
+    const why =
+      p?.request === undefined
+        ? "part of it was hidden, or it was asked before this version"
+        : "it did not reach this chat in full"
+    return no(`#${id}: not approvable from here, ${why}. Answer at the Mac.`)
+  }
+
   private cardQuestions(qs: Question[]): CardQuestion[] {
     const hidden = this.cfg.redact.mode === "title"
     const r = (t: string) => redact(t, this.cfg.redact)
@@ -2115,9 +2156,7 @@ export class Bridge {
         ? []
         : q.options.map((label, i) => ({
             label,
-            detail: q.details?.[i]
-              ? truncate(r(q.details[i]), DETAIL_MAX)
-              : undefined,
+            detail: q.details?.[i] ? r(q.details[i]) : undefined,
           })),
       multiple: q.multiple,
       custom: q.custom,
@@ -2145,8 +2184,10 @@ export class Bridge {
       body: redact(questionBody(questions), this.cfg.redact),
       hint,
     })
+    const whole = this.wholeQuestions(questions)
     const p = this.store.put({
       id,
+      request: whole.full,
       kind: "question",
       requestID: form.id,
       sessionID: form.sessionID,
@@ -2182,6 +2223,7 @@ export class Bridge {
         ...(card[ch.id] && ch.capabilities.threads
           ? { replyTo: card[ch.id] }
           : {}),
+        ...this.wholeQuestions(questions),
         ...this.fmt(
           "question",
           qvars(reachable ? ch.hint(p.id, questions) : NO_WINDOW),
@@ -2376,6 +2418,11 @@ export class Bridge {
     const detail = [`${d.action}: ${(d.resources ?? []).join(", ")}`, d.message]
       .filter(Boolean)
       .join("\n")
+    const whole = this.whole(detail, [
+      d.action,
+      ...(d.resources ?? []),
+      d.message ?? "",
+    ])
     const f = this.fmt(
       "permission",
       {
@@ -2390,6 +2437,7 @@ export class Bridge {
     const p = this.store.put({
       id,
       kind: "permission",
+      request: whole.full,
       requestID: d.id,
       sessionID: d.sessionID,
       rootSessionID: r.rootID,
@@ -2415,6 +2463,7 @@ export class Bridge {
             to,
             (ch) => ({
               ...f,
+              ...whole,
               ...(card[ch.id] && ch.capabilities.threads
                 ? { replyTo: card[ch.id] }
                 : {}),
@@ -4154,7 +4203,9 @@ export class Bridge {
     answer: Answer,
     via: { id: string; replyID?: string },
     ch?: Connector,
-  ): Promise<{ out: Outcome; outcome: "applied" | "failed" }> {
+  ): Promise<{ out: Outcome; outcome: "applied" | "failed" | "refused" }> {
+    const refusal = this.notShown(p.id, via.id)
+    if (refusal) return { outcome: "refused", out: refusal }
     this.store.update(p.id, {
       state: "answered",
       answeredBy: "phone",
@@ -4250,6 +4301,9 @@ export class Bridge {
           `#${p.id}: ${decision === "always" ? "Always needs permissions.remote: all" : "permissions can only be answered in the OpenCode TUI"}.`,
         ),
       }
+    const refusal =
+      decision === "reject" ? undefined : this.notShown(p.id, via.id)
+    if (refusal) return { outcome: "refused", out: refusal }
     const gate =
       gated || !this.permissionGate
         ? ({ kind: "allow" } as const)

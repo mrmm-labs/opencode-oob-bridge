@@ -333,24 +333,41 @@ export class NtfyConnector implements Connector {
     return replyHint(id, qs, this.opts.topics.in)
   }
 
-  send(push: Push): Promise<string | undefined> {
-    return this.ntfy.publish(
+  async send(push: Push): Promise<string | undefined> {
+    let why = push.unshown
+    // Over 4096 bytes ntfy turns the message into an attachment.
+    if (
+      push.full !== undefined &&
+      !why &&
+      !(
+        push.message.includes(push.full) &&
+        Buffer.byteLength(push.message) <= 4096
+      )
+    )
+      why = "the request is too long for ntfy"
+    const id = await this.ntfy.publish(
       {
         title: push.title,
-        message: push.message,
+        message: why
+          ? `⚠ Not approvable here: ${why}. Answer at the Mac.\n\n${push.message}`
+          : push.message,
         tags: push.tags,
         priority: push.silent ? 1 : push.priority,
-        actions: push.prompt
-          ? questionActions(
-              this.opts.server,
-              this.opts.topics.in,
-              push.prompt.id,
-              push.prompt.questions,
-            )
-          : undefined,
+        actions:
+          push.prompt && !why
+            ? questionActions(
+                this.opts.server,
+                this.opts.topics.in,
+                push.prompt.id,
+                push.prompt.questions,
+              )
+            : undefined,
       },
       push.stats,
     )
+    if (id !== undefined && push.full !== undefined && !why && push.stats)
+      push.stats.whole = true
+    return id
   }
 
   async update(ref: string, push: Push): Promise<boolean> {

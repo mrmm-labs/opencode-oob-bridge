@@ -27,6 +27,10 @@ export type Pending = {
   /** The agent that asked, which may be a subagent. */
   agent?: string
   questions?: Question[]
+  /** All of what an approval covers, only when none of it is masked. Older bridges ignore this and `shown`. */
+  request?: string
+  /** The channels that showed all of `request`. */
+  shown?: string[]
   /** Message reference per channel id, to update the message later. */
   refs?: Record<string, string>
   askedAt: number

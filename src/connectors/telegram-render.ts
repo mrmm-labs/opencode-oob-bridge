@@ -154,6 +154,27 @@ function lines(card: Card, o: RenderOptions, st: Stage): string[] {
   }
 }
 
+/**
+ * A question or permission push with nothing cut, or undefined when its text
+ * does not hold the whole request. It may be longer than a message.
+ */
+export function renderWhole(
+  push: Push,
+  o: RenderOptions = {},
+): string | undefined {
+  const all = Infinity
+  if (push.card)
+    return lines(push.card, o, {
+      text: all,
+      label: all,
+      detail: all,
+      options: all,
+    }).join("\n")
+  if (!push.full || !push.message.includes(push.full)) return
+  const title = push.title ? `<b>${fit(clean(push.title), 300)}</b>\n` : ""
+  return title + esc(clean(push.message))
+}
+
 /** The card as HTML, at most 4096 characters, shrinking the body as needed. */
 export function renderCard(card: Card, o: RenderOptions = {}): string {
   for (const st of STAGES) {
@@ -294,8 +315,11 @@ export function renderApproval(
     `🔐 <b>Approval #${esc(v.short)}</b> · L${v.level}`,
     `<b>${esc(v.caller)}</b> asks for <code>${esc(v.action_class)}</code>`,
     who ? `Session: ${fit(who, 300)}` : undefined,
-    `What: ${fit(v.scope, 600)}`,
-    v.reason ? `Why: ${fit(v.reason, 400)}` : undefined,
+    `What: ${esc(v.scope)}`,
+    v.reason ? `Why: ${esc(v.reason)}` : undefined,
+    v.hidden && !s
+      ? "⚠️ Part of this is masked: it can only be denied here."
+      : undefined,
     "",
     s
       ? undefined

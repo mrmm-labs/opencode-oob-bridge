@@ -748,7 +748,14 @@ function composer(ctl, d, can) {
   )
 }
 
+const HIDDEN = "Part of this is hidden here, so it cannot be answered or allowed."
+
 function question(state, ctl, d, q, can) {
+  if (q.whole === false)
+    return card(
+      q.title,
+      h("p", { class: "hint" }, HIDDEN + " Answer at the Mac."),
+    )
   if (!d.canAnswer)
     return card(
       q.title,
@@ -775,7 +782,7 @@ function question(state, ctl, d, q, can) {
 function group(a, ctl, q, i) {
   const d = a.draft[i]
   const typed = "ans:" + a.id + ":" + i
-  const row = (o) => {
+  const row = (o, n) => {
     const on = d.chosen.includes(o)
     return h(
       "button",
@@ -788,6 +795,7 @@ function group(a, ctl, q, i) {
       },
       (on ? "✓ " : "") + F.plain(o),
       F.isRecommended(o) && pill("rec", "Recommended"),
+      q.details?.[n] && h("small", { class: "cmd" }, q.details[n]),
     )
   }
   return card(
@@ -837,6 +845,11 @@ function questionScreen(state, ctl) {
       h("p", null, a.text || "Sent."),
       button("Close", () => void ctl.go("list"), { kind: "primary" }),
     )
+  if (a.view.whole === false)
+    return card(
+      a.view.title,
+      h("p", { class: "hint" }, HIDDEN + " Answer at the Mac."),
+    )
   return h(
     "section",
     null,
@@ -864,10 +877,13 @@ function permission(state, ctl, p, can) {
   const label = { once: "Allow once", always: "Always", reject: "Deny" }
   return card(
     p.title,
+    p.detail
+      ? h("pre", { class: "cmd" }, p.detail)
+      : h("p", { class: "hint" }, HIDDEN + " Deny, or answer at the Mac."),
     h(
       "div",
       { class: "row wrap" },
-      choices.map((c) =>
+      (p.detail ? choices : choices.filter((c) => c === "reject")).map((c) =>
         button(label[c], () => void ctl.permission(p.id, c), {
           kind: c === "once" ? "primary" : c === "reject" ? "danger" : "",
           disabled: !can,
@@ -1163,15 +1179,18 @@ function approval(state, ctl) {
         v.reason && h("dd", null, v.reason),
       ),
       h("p", { class: "hint" }, "The value never goes to Telegram or the AI."),
+      v.hidden && h("p", { class: "hint" }, HIDDEN),
     ),
     card(
       v.level >= 2 ? (f ? FACTOR[f][0] : "No method") : "Decision",
       v.level < 2 &&
+        !v.hidden &&
         button("Approve", () => void ctl.decide("approve"), {
           kind: "primary",
           disabled: a.busy,
         }),
       v.level >= 2 &&
+        !v.hidden &&
         !f &&
         h(
           "p",
@@ -1179,6 +1198,7 @@ function approval(state, ctl) {
           "Nothing on this phone can prove it. Answer at the Mac.",
         ),
       v.level >= 2 &&
+        !v.hidden &&
         f === "totp" &&
         field("approval-code", {
           inputmode: "numeric",
@@ -1188,6 +1208,7 @@ function approval(state, ctl) {
           "aria-label": "6-digit code",
         }),
       v.level >= 2 &&
+        !v.hidden &&
         f &&
         button(FACTOR[f][1], () => void ctl.verify(drafts["approval-code"]), {
           kind: "primary",
