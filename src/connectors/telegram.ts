@@ -962,7 +962,8 @@ export class TelegramConnector implements Connector {
                 why = "the full request could not be sent"
               }
           }
-          if (why) body += `\n\n⚠️ Not approvable here: ${esc(why)}. Answer at the Mac.`
+          if (why)
+            body += `\n\n⚠️ Not approvable here: ${esc(why)}. Answer at the Mac.`
           const choices = push.permission?.choices.filter(
             (c) => !why || c === "reject",
           )

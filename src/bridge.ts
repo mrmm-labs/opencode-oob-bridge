@@ -626,7 +626,8 @@ export class Bridge {
   private resumePollMs = 500
   private readonly watchers = new Set<AbortController>()
   private stuckSource:
-    (() => Array<{ id: string; label: string; pending: number }>) | undefined
+    | (() => Array<{ id: string; label: string; pending: number }>)
+    | undefined
   /** What each connector was last told of a session, to show a change of watch state. */
   private readonly lastStates = new Map<string, SessionState>()
   /** When each session this process created was created, and which of them failed at once. */

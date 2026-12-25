@@ -408,7 +408,7 @@ describe("bridge telemetry", () => {
             {
               key: "q0",
               type: "string",
-              description: `${QUESTION} password=${SECRET}`,
+              description: QUESTION,
               options: [{ label: "Yes" }, { label: "No" }],
             },
           ],
@@ -426,7 +426,8 @@ describe("bridge telemetry", () => {
       ...base,
       id: "r1",
       pendingId: id,
-      text: "1",
+      // A secret typed back must not reach telemetry either.
+      text: `1 password=${SECRET}`,
       choice: 1,
     })
     await rec.onInbound!({

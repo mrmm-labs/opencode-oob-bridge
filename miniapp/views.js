@@ -748,7 +748,8 @@ function composer(ctl, d, can) {
   )
 }
 
-const HIDDEN = "Part of this is hidden here, so it cannot be answered or allowed."
+const HIDDEN =
+  "Part of this is hidden here, so it cannot be answered or allowed."
 
 function question(state, ctl, d, q, can) {
   if (q.whole === false)
