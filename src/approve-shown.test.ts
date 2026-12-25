@@ -331,3 +331,39 @@ describe("sb mode: nothing proves what the chat showed", () => {
     assert.deepEqual(calls, [])
   })
 })
+
+describe("a refused approval always arrives", () => {
+  // Longer than any real reason, so the room is reserved and not merely left over.
+  const why = "r".repeat(600)
+  const sent = async (push: Parameters<Connector["send"]>[0]) => {
+    let channel!: Connector
+    const s = await rig({ wrap: (c) => (channel = c) })
+    await channel.send(push)
+    const [m] = s.sends()
+    await s.done()
+    return m.text as string
+  }
+
+  it("keeps a plain message under Telegram's limit", async () => {
+    const text = await sent({ message: "x".repeat(9000), unshown: why })
+    assert.ok(text.length <= 4096, String(text.length))
+    assert.ok(text.includes(why))
+  })
+
+  it("keeps a many-question card under Telegram's limit", async () => {
+    const q = { header: "h", text: "q".repeat(1200), options: [], details: [] }
+    const text = await sent({
+      message: "m",
+      unshown: why,
+      card: {
+        kind: "question",
+        agent: "a",
+        project: "p",
+        session: "s",
+        questions: [q, q, q].map((x) => ({ ...x, multiple: false })),
+      },
+    })
+    assert.ok(text.length <= 4096, String(text.length))
+    assert.ok(text.includes(why))
+  })
+})
