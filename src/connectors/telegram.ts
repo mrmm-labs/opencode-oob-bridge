@@ -2542,8 +2542,7 @@ export class TelegramConnector implements Connector {
   }
 
   private async onUpdate(u: Update): Promise<void> {
-    if (u.callback_query)
-      return this.onCallback(u.callback_query, u.update_id)
+    if (u.callback_query) return this.onCallback(u.callback_query, u.update_id)
     const m = u.message
     if (!m) return this.note("ignored", "not a message")
     const media = mediaOf(m)
@@ -3071,8 +3070,7 @@ export class TelegramConnector implements Connector {
       return log("telegram_ignored", { kind: "callback" })
     }
     if (cb.data?.startsWith("ap:")) return this.toast(cb.id, MOVED)
-    if (cb.data?.startsWith(STATION_DATA))
-      return this.onStationTap(cb, update)
+    if (cb.data?.startsWith(STATION_DATA)) return this.onStationTap(cb, update)
     if (cb.data === "chatoff") {
       const sessionKey = await this.sessionAt(cb.message.message_thread_id)
       if (!sessionKey) return this.toast(cb.id, "Unknown session.")
@@ -4210,7 +4208,7 @@ export type TelegramConfig = {
   icons: Record<string, string>
   reactions: ReactionsConfig
   media: MediaConfig
-  stations: string[]
+  stations?: string[]
 }
 
 export const telegramType: ConnectorType<TelegramConfig> = {
@@ -4360,7 +4358,7 @@ export const telegramType: ConnectorType<TelegramConfig> = {
       icons,
       reactions: reactions.reactions,
       media: media.media,
-      stations,
+      ...(stations.length > 0 && { stations }),
     }
   },
 

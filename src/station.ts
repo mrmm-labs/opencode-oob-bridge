@@ -169,9 +169,7 @@ export class StationPanel {
     who: string[],
   ): Promise<StationCard | undefined> {
     try {
-      const card = parseCard(
-        await this.run(e.bin, ["card", ...who], READ_MS),
-      )
+      const card = parseCard(await this.run(e.bin, ["card", ...who], READ_MS))
       if (card.station) {
         e.id = card.station.id
         e.name = card.station.name
