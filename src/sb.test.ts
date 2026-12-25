@@ -728,8 +728,8 @@ export class BridgeReader { constructor(c) { g.readers.push(c) } stop = async ()
         __sbFake?: { published: unknown[][]; readers: unknown[] }
       }
     ).__sbFake!
-    for (let i = 0; i < 500 && g.published.length === 0; i++)
-      await new Promise((r) => setImmediate(r))
+    // the condition, not a number of turns: under load the publish takes more
+    while (g.published.length === 0) await new Promise((r) => setImmediate(r))
     assert.equal(g.published[0]?.[0], "local.opencode.question.asked")
     assert.equal(g.readers.length, 1)
   })

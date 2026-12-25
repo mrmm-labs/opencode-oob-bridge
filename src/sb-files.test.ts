@@ -11,6 +11,7 @@ import {
   truncate,
   writeFile,
 } from "node:fs/promises"
+import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, dirname } from "node:path"
 import { after, describe, it } from "node:test"
@@ -64,6 +65,7 @@ async function rig(
   const spool = join(root, "spool")
   await mkdir(home)
   process.env.HOME = home
+  delete process.env.XDG_CONFIG_HOME
   const cfg = parseConfig({
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
@@ -536,5 +538,83 @@ describe("sb transport: files out", () => {
       sb: { ...SB, filesDir: "spool" },
     }) as { error: string }
     assert.match(c.error, /sb\.filesDir/)
+  })
+})
+
+describe("oob_send_file: contents", () => {
+  const send = async (
+    data: string | Buffer,
+    o: { scrub?: string; caption?: string } = {},
+  ) => {
+    const r = await rig({ scrub: o.scrub })
+    await writeFile(join(r.home, "f.txt"), data)
+    const res = await r.bridge.sendFile("root", {
+      path: "f.txt",
+      caption: o.caption,
+    })
+    const spooled = await r.spooled()
+    await r.stop()
+    return { ...r, res, spooled }
+  }
+  /** A scrubber that masks `hunter`. */
+  const scrubber = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "scan-"))
+    roots.push(dir)
+    const path = join(dir, "s")
+    const server = createServer((c) => {
+      let buf = ""
+      c.on("error", () => {})
+      c.on("data", (d) => {
+        buf += d
+        if (!buf.includes("\n")) return
+        const q = JSON.parse(buf)
+        const text = q.text.replaceAll("hunter", "[x]")
+        c.end(JSON.stringify({ v: 1, id: q.id, ok: true, text }) + "\n")
+      })
+    })
+    await new Promise<void>((done) => server.listen(path, done))
+    server.unref()
+    return path
+  }
+
+  it("refuses a text file with a secret in it, says why and sends nothing", async () => {
+    const x = await send("line one\ntoken " + SECRET + "\n")
+    assert.ok(!x.res.ok)
+    assert.match(x.res.error, /f\.txt contains what looks like a secret/)
+    assert.deepEqual([x.sent, x.spooled], [[], []])
+    assert.equal(x.notices.length, 1)
+    assert.ok(!JSON.stringify([x.res, x.notices, x.logs]).includes(SECRET))
+  })
+
+  it("refuses what only the configured scrubber finds", async () => {
+    const x = await send("the word is hunter", { scrub: await scrubber() })
+    assert.ok(!x.res.ok && /secret/.test(x.res.error), JSON.stringify(x.res))
+    assert.equal(x.sent.length, 0)
+  })
+
+  it("sends a clean file as it is", async () => {
+    const x = await send("nothing here\n", { scrub: await scrubber() })
+    assert.ok(x.res.ok, JSON.stringify(x.res))
+    assert.equal(x.sent[0].files[0].size, 13)
+    assert.doesNotMatch(x.sent[0].text, /scanned/)
+  })
+
+  it("refuses when the configured scrubber cannot answer", async () => {
+    const x = await send("nothing here", { scrub: "/nonexistent/scrub.sock" })
+    assert.ok(!x.res.ok && /could not be scanned/.test(x.res.error))
+    assert.equal(x.sent.length, 0)
+  })
+
+  it("says in the caption that a binary file was not scanned, whole even after a long caption", async () => {
+    const x = await send(Buffer.from([1, 0, 2]), { caption: "c".repeat(2000) })
+    assert.ok(x.res.ok, JSON.stringify(x.res))
+    assert.match(x.sent[0].text, /Not scanned for secrets: binary file\.$/)
+    assert.ok(x.sent[0].text.length <= 1024)
+  })
+
+  it("says in the caption that a file too large to scan was not scanned", async () => {
+    const x = await send("a\n".repeat(2 * 1024 * 1024 + 1))
+    assert.ok(x.res.ok, JSON.stringify(x.res))
+    assert.match(x.sent[0].text, /Not scanned for secrets: over 4 MB\.$/)
   })
 })

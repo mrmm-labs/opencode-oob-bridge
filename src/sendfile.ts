@@ -9,12 +9,17 @@ import {
 import { homedir } from "node:os"
 import { basename, extname, resolve, sep } from "node:path"
 
+import { findSecretWithin, type Finding } from "./filescan.ts"
+import type { Scrub } from "./scrub.ts"
+
 export const TOOL_NAME = "oob_send_file"
 /** The Bot API cap for an uploaded file. */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
 /** The Bot API cap for a photo. */
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024
 export const CAPTION_MAX = 1024
+/** The most of a file that is scanned: what the scrubber takes in one request. */
+export const MAX_SCAN_BYTES = 4 * 1024 * 1024
 
 const IMAGES: Record<string, string> = {
   ".png": "image/png",
@@ -42,6 +47,64 @@ export type Prepared =
   | { ok: false; error: string }
 
 const mb = (n: number) => (n / (1024 * 1024)).toFixed(1) + " MB"
+
+// A UTF-16 text is full of NUL bytes, so it is told by its mark.
+function decode(data: Uint8Array): string | undefined {
+  const be = data[0] === 0xfe && data[1] === 0xff
+  const le = data[0] === 0xff && data[1] === 0xfe
+  // the same two bytes and two zeros open UTF-32, which is not read
+  if (le && data[2] === 0 && data[3] === 0) return undefined
+  if (be || le) {
+    const copy = Buffer.from(data.subarray(2, data.length - (data.length % 2)))
+    return (be ? copy.swap16() : copy).toString("utf16le")
+  }
+  return data.includes(0) ? undefined : Buffer.from(data).toString("utf8")
+}
+
+/** The line, from 1, of the first difference between two texts. */
+function changedLine(a: string, b: string): number {
+  const other = b.split("\n")
+  return a.split("\n").findIndex((line, i) => line !== other[i]) + 1
+}
+
+/**
+ * Whether the contents of the file `name` may leave. A file is refused or sent
+ * as it is, never altered; `note` says that it was not read.
+ */
+export async function scanContents(
+  data: Uint8Array,
+  scrub: Scrub | undefined,
+  name: string,
+  timeoutMs?: number,
+): Promise<{ error?: string; note?: string }> {
+  if (data.length > MAX_SCAN_BYTES)
+    return { note: "Not scanned for secrets: over 4 MB." }
+  const text = decode(data)
+  if (text === undefined)
+    return { note: "Not scanned for secrets: binary file." }
+  const found = ({ pattern, line }: Finding) => ({
+    error: `contains what looks like a secret (${pattern}, line ${line}), so not sent`,
+  })
+  let finding: Finding | undefined
+  try {
+    finding = await findSecretWithin(text, name, timeoutMs)
+  } catch {
+    return { error: "could not be scanned for secrets in time, so not sent" }
+  }
+  if (finding) return found(finding)
+  if (!scrub) return {}
+  try {
+    const clean = await scrub(text)
+    return clean === text
+      ? {}
+      : found({ pattern: "scrubber", line: changedLine(text, clean) })
+  } catch {
+    return {
+      error:
+        "could not be scanned, the secret scrubber is unavailable: not sent",
+    }
+  }
+}
 
 /** Checks a path and the `as` choice. A symlink must stay inside the home directory; anything but a regular file is refused. */
 export async function prepareFile(o: {
@@ -136,7 +199,7 @@ export async function prepareFile(o: {
 }
 
 export const TOOL_DESCRIPTION =
-  "Send a local file to the Telegram topic of this session (images under 10 MB as a photo, everything else as a document; up to 50 MB). Fails when the session has no topic."
+  "Send a local file to the Telegram topic of this session (images under 10 MB as a photo, everything else as a document; up to 50 MB). A text file with a secret in it is refused. Fails when the session has no topic."
 
 /** The tool the host registers: `send` is given the calling session and the raw input. */
 export const fileTool = (

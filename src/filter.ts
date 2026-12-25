@@ -30,52 +30,89 @@ function looksSecret(scheme: string, value: string): boolean {
   }
   // Digits, "_", "+", "=", inner dots and inner capitals all fail the test.
   return !value
-    .replace(/[.-]+$/, "")
+    .replace(/(?<![.-])[.-]+$/, "")
     .split(/[-/]/)
     .every((part) => part !== "" && WORD.test(part))
 }
 
 type Replacement = string | ((...groups: string[]) => string)
 
-const PATTERNS: Array<[RegExp, Replacement]> = [
-  [
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
-    MASK,
-  ],
-  [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, MASK],
-  [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, MASK],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, MASK],
-  [/\bglpat-[A-Za-z0-9_-]{20,}/g, MASK],
-  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, MASK],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, MASK],
-  [/\btk_[A-Za-z0-9]{20,}/g, MASK],
-  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, MASK],
+export type Pattern = {
+  name: string
+  re: RegExp
+  to: Replacement
+  /** The value is what follows group 1, or group 2: a file may hold a reference there instead. */
+  value?: "after" | "second"
+}
+
+// Each must stay linear on a long unbroken line: files of megabytes are scanned with them.
+export const PATTERNS: Pattern[] = [
+  {
+    name: "private-key",
+    re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
+    to: MASK,
+  },
+  { name: "sk-key", re: /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, to: MASK },
+  { name: "github-token", re: /\bgh[pousr]_[A-Za-z0-9]{20,}/g, to: MASK },
+  { name: "github-pat", re: /\bgithub_pat_[A-Za-z0-9_]{20,}/g, to: MASK },
+  { name: "gitlab-pat", re: /\bglpat-[A-Za-z0-9_-]{20,}/g, to: MASK },
+  { name: "slack-token", re: /\bxox[abposr]-[A-Za-z0-9-]{10,}/g, to: MASK },
+  { name: "aws-key-id", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, to: MASK },
+  { name: "tk-token", re: /\btk_[A-Za-z0-9]{20,}/g, to: MASK },
+  {
+    // A run with no JWT is taken whole, so no later start reads it again.
+    name: "jwt",
+    re: /\b(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})|\beyJ[A-Za-z0-9_-]*/g,
+    to: (match, jwt) => (jwt ? MASK : match),
+  },
   // After the header name, whatever follows is the credential.
-  [
-    /((?:Proxy-)?Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:Digest|AWS4-HMAC-SHA256)\\?[ \t]+)[^\r\n]+/gi,
-    `$1${MASK}`,
-  ],
-  [
-    /((?:Proxy-)?Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:(?:Bearer|Basic|Token|ApiKey|Api-Key|Key|JWT|OAuth|SSWS)\\?[ \t]+)?)(?!(?:Digest|AWS4-HMAC-SHA256)\b)[^\s"',;\\]+/gi,
-    `$1${MASK}`,
-  ],
-  [
-    /\b(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{8,})/gi,
-    (match, scheme, value) =>
+  {
+    name: "authz-digest",
+    re: /((?:Proxy-)?Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:Digest|AWS4-HMAC-SHA256)\\?[ \t]+)[^\r\n]+/gi,
+    to: `$1${MASK}`,
+    value: "after",
+  },
+  {
+    name: "authz-header",
+    re: /((?:Proxy-)?Authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:(?:Bearer|Basic|Token|ApiKey|Api-Key|Key|JWT|OAuth|SSWS)\\?[ \t]+)?)(?!(?:Digest|AWS4-HMAC-SHA256)\b)[^\s"',;\\]+/gi,
+    to: `$1${MASK}`,
+    value: "after",
+  },
+  {
+    name: "bearer/basic/token",
+    re: /\b(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{8,})/gi,
+    to: (match, scheme, value) =>
       looksSecret(scheme, value) ? `${scheme} ${MASK}` : match,
-  ],
-  [
-    /((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi,
-    `$1${MASK}`,
-  ],
-  [/([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, `$1${MASK}@`],
+    value: "second",
+  },
+  {
+    name: "generic-assignment",
+    re: /((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi,
+    to: `$1${MASK}`,
+    value: "after",
+  },
+  {
+    // the scheme is looked for backwards from "://", not from every letter
+    name: "url-password",
+    re: /(:\/\/(?<=[a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:)[^\s@/]+@/gi,
+    to: `$1${MASK}@`,
+  },
 ]
+
+/** Where the first registered secret is in the text, or -1. */
+export function knownSecretAt(text: string): number {
+  for (const value of known) {
+    const at = text.indexOf(value)
+    if (at >= 0) return at
+  }
+  return -1
+}
 
 /** Masks known secret shapes and every registered secret. */
 export function filterSecrets(text: string): string {
   let out = text
   for (const value of known) out = out.split(value).join(MASK)
-  for (const [re, to] of PATTERNS) out = out.replace(re, to as string)
+  for (const { re, to } of PATTERNS) out = out.replace(re, to as string)
   return out
 }
 
