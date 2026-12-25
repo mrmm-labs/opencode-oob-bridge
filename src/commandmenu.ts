@@ -9,6 +9,7 @@ export type Features = {
   resume: boolean
   digest: boolean
   night?: boolean
+  station?: boolean
 }
 
 const NAME_RE = /^[a-z0-9_]{1,32}$/
@@ -17,6 +18,11 @@ const MAX_DESCRIPTION = 256
 const ALL: Array<MenuCommand & { needs?: keyof Features }> = [
   { command: "status", description: "Refresh and pin the status card" },
   { command: "stop", description: "Stop the running turn" },
+  {
+    command: "station",
+    description: "This machine: status, usage and controls",
+    needs: "station",
+  },
   { command: "model", description: "Pick the model of this session" },
   { command: "agent", description: "Pick the agent of this session" },
   { command: "compact", description: "Compact this session" },

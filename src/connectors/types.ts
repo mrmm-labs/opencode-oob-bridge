@@ -394,6 +394,12 @@ export interface Connector {
   hush?(): void
   /** Sets the commands the chat offers after "/". Registered when it differs from the last list. */
   menu?(commands: MenuCommand[]): void
+  /** Whether it shows a station of its own, for the command list. */
+  readonly hasStation?: boolean
+  /** Lets it say how many sessions run and wait. */
+  sessionCounts?(
+    count: () => Promise<{ running: number; waiting: number }>,
+  ): void
   /** The user id stored at pairing: the only person whose tap or code answers an approval. Undefined until known. */
   operator?(): string | undefined
   /** Tells the connector where the Mini App is, so it can offer it. Called once at start. */

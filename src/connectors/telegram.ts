@@ -42,6 +42,8 @@ import { isObject, sleep, truncate, URL_RE } from "../util.ts"
 import { globToRegExp } from "../routing.ts"
 import { Muted, SendBudget, VISIBLE, type Rate } from "./telegram-budget.ts"
 import { Inbox } from "./telegram-inbox.ts"
+import { StationPanel, type StationRun } from "../station.ts"
+import { renderStation, STATION_DATA } from "./telegram-station.ts"
 import { ReplyStore, type PendingReply } from "./telegram-replies.ts"
 import { closeFences, splitReply } from "./telegram-markdown.ts"
 import {
@@ -195,6 +197,10 @@ export type TelegramOptions = {
   repliesFile?: string
   /** Where session topics of a forum chat are remembered across restarts. */
   topicsFile?: string
+  /** The station programs `/station` shows and controls. Off when empty. */
+  stations?: string[]
+  /** Runs a station program; tests fake it. */
+  stationRun?: StationRun
   /** Where documents the model cannot take inline are saved, one folder per session. Without it they are refused. */
   filesDir?: string
   /** The Telegram user id stored at pairing: the only person whose tap or code answers an approval. */
@@ -253,6 +259,8 @@ type Message = MediaMessage & {
   from?: { id: number }
   message_thread_id?: number
   reply_to_message?: { message_id: number }
+  /** Set on a forwarded message. */
+  forward_origin?: unknown
   /** Shared by the messages of one album: photos and files sent together. */
   media_group_id?: string
 }
@@ -319,6 +327,8 @@ const tapPending = (action: string, name: string) =>
   `⏳ ${TAP_LABEL[action] ?? action} sent to ${name}`
 
 const OWNER_ONLY = "Only the paired owner can interrupt a turn."
+/** How late a station tap may still run, and how much a poll may overrun before what it brings counts as held. */
+const STATION_FRESH_MS = 30_000
 /** After an update from the paired chat, the connector may answer it while the person counts as present. */
 const ANSWER_WINDOW_MS = 30_000
 
@@ -524,6 +534,9 @@ export class TelegramConnector implements Connector {
     | { code: string; finish: (chatId: string | undefined) => void }
     | undefined
   private readonly opts: TelegramOptions
+  private readonly station?: StationPanel
+  /** Station taps that came through a poll that was already live, by update id, with when. */
+  private readonly liveTaps = new Map<number, number>()
   private readonly fetch: typeof fetch
   private readonly now: () => number
   private readonly budget: SendBudget | undefined
@@ -540,6 +553,8 @@ export class TelegramConnector implements Connector {
   constructor(opts: TelegramOptions, enabled = true) {
     this.opts = opts
     this.inbox = new Inbox(opts.inboxFile)
+    if (opts.stations?.length)
+      this.station = new StationPanel(opts.stations, opts.stationRun, opts.now)
     this.replies = new ReplyStore(opts.repliesFile)
     this.id = opts.name ?? "telegram"
     this.enabled = enabled
@@ -815,6 +830,17 @@ export class TelegramConnector implements Connector {
       this.buttonFor = undefined
       this.fail(err)
     }
+  }
+
+  get hasStation(): boolean {
+    return this.station !== undefined
+  }
+
+  /** Lets the station card say how many sessions run and wait. */
+  sessionCounts(
+    count: () => Promise<{ running: number; waiting: number }>,
+  ): void {
+    if (this.station) this.station.counts = count
   }
 
   /** Makes Telegram offer the commands after "/" in the paired chat. */
@@ -2196,6 +2222,10 @@ export class TelegramConnector implements Connector {
         this.connected = true
         this.lastError = undefined
         this.conflicted = false
+        // A first poll, or one after an outage or a sleep, brings taps made who knows when.
+        const live =
+          this.pollOkAt !== undefined &&
+          this.now() - this.pollOkAt <= seconds * 1000 + STATION_FRESH_MS
         this.pollOkAt = this.now()
         if (updates.length) {
           // Written down before Telegram is told they arrived: the offset moves only once they are safe.
@@ -2203,6 +2233,12 @@ export class TelegramConnector implements Connector {
           this.offset = Math.max(...updates.map((u) => u.update_id)) + 1
           await this.saveOffset()
           for (const u of fresh) {
+            if (
+              live &&
+              u.callback_query?.data?.startsWith(STATION_DATA) &&
+              String(u.callback_query.message?.chat.id) === this.chatId
+            )
+              this.liveTaps.set(u.update_id, this.now())
             traces.bump("inbound", "received")
             this.begin(u)
             this.dispatch(u, 0)
@@ -2506,7 +2542,8 @@ export class TelegramConnector implements Connector {
   }
 
   private async onUpdate(u: Update): Promise<void> {
-    if (u.callback_query) return this.onCallback(u.callback_query)
+    if (u.callback_query)
+      return this.onCallback(u.callback_query, u.update_id)
     const m = u.message
     if (!m) return this.note("ignored", "not a message")
     const media = mediaOf(m)
@@ -3026,6 +3063,7 @@ export class TelegramConnector implements Connector {
 
   private async onCallback(
     cb: NonNullable<Update["callback_query"]>,
+    update: number,
   ): Promise<void> {
     if (!cb.message || String(cb.message.chat.id) !== this.chatId) {
       this.note("rejected", "chat is not the paired one")
@@ -3033,6 +3071,8 @@ export class TelegramConnector implements Connector {
       return log("telegram_ignored", { kind: "callback" })
     }
     if (cb.data?.startsWith("ap:")) return this.toast(cb.id, MOVED)
+    if (cb.data?.startsWith(STATION_DATA))
+      return this.onStationTap(cb, update)
     if (cb.data === "chatoff") {
       const sessionKey = await this.sessionAt(cb.message.message_thread_id)
       if (!sessionKey) return this.toast(cb.id, "Unknown session.")
@@ -3144,6 +3184,73 @@ export class TelegramConnector implements Connector {
     }))
   }
 
+  /**
+   * `/station` and its buttons are answered here and never handed to the core, so no other channel, client or
+   * session can reach a control.
+   */
+  private async stationCommand(
+    m: NonNullable<Update["message"]>,
+  ): Promise<void> {
+    if (m.forward_origin) return this.note("refused", "station: forwarded")
+    const refused = !this.isOwner(m.from)
+      ? "Only the paired owner can see or control the station."
+      : !this.station
+        ? "No station is set up: set channels.telegram.stations in the bridge config."
+        : undefined
+    if (refused) {
+      this.note("refused", `station: ${refused}`)
+      await this.deliver(m.message_thread_id, { ok: false, text: refused })
+      return
+    }
+    const view = await this.station!.open(this.stationOperator(m.from!.id))
+    await this.call("sendMessage", {
+      chat_id: this.chatId,
+      message_thread_id:
+        m.message_thread_id === 1 ? undefined : m.message_thread_id,
+      ...renderStation(view),
+    })
+  }
+
+  private async onStationTap(
+    cb: NonNullable<Update["callback_query"]>,
+    update: number,
+  ): Promise<void> {
+    const at = this.liveTaps.get(update)
+    this.liveTaps.delete(update)
+    if (!this.isOwner(cb.from) || !this.station) {
+      this.note("refused", "station: not the owner, or not set up")
+      return this.toast(cb.id, "Not allowed.")
+    }
+    // Replayed from disk, held by Telegram, or stuck in a queue: a control must not run behind the operator's back.
+    if (at === undefined || this.now() - at > STATION_FRESH_MS) {
+      this.note("refused", "station: old tap")
+      return this.toast(
+        cb.id,
+        "Tap again: that tap was from before a restart or a pause.",
+      )
+    }
+    const { toast, view } = await this.station.press(
+      this.stationOperator(cb.from!.id),
+      cb.data!.slice(STATION_DATA.length),
+    )
+    await this.toast(cb.id, toast || undefined)
+    if (!view) return
+    try {
+      await this.call("editMessageText", {
+        chat_id: this.chatId,
+        message_id: cb.message!.message_id,
+        ...renderStation(view),
+      })
+    } catch (err) {
+      // A refresh that changed nothing is refused by Telegram; anything else is a failure.
+      if (!/not modified/.test((err as Error).message)) this.fail(err)
+    }
+  }
+
+  private stationOperator(person: number) {
+    return { channel: `${this.id}:${this.chatId}`, person: String(person) }
+  }
+
   /** A slash command, from a topic (acts on its session) or from General. */
   private async command(
     m: NonNullable<Update["message"]>,
@@ -3154,6 +3261,7 @@ export class TelegramConnector implements Connector {
   ): Promise<void> {
     // "/cmd@otherbot" is for another bot sharing the group.
     if (to && !(await this.isMe(to))) return
+    if (name.toLowerCase() === "station") return this.stationCommand(m)
     if (
       name.toLowerCase() === "topics" &&
       /\bapply\b/i.test(args) &&
@@ -4102,6 +4210,7 @@ export type TelegramConfig = {
   icons: Record<string, string>
   reactions: ReactionsConfig
   media: MediaConfig
+  stations: string[]
 }
 
 export const telegramType: ConnectorType<TelegramConfig> = {
@@ -4229,6 +4338,15 @@ export const telegramType: ConnectorType<TelegramConfig> = {
     const media = parseMedia(raw.media, at)
     if ("error" in media) return media
 
+    const stations = raw.stations ?? []
+    if (
+      !Array.isArray(stations) ||
+      !stations.every((p) => typeof p === "string" && p.startsWith("/"))
+    )
+      return {
+        error: `${at}stations must be a list of absolute paths to station programs`,
+      }
+
     return {
       token,
       chatId,
@@ -4242,6 +4360,7 @@ export const telegramType: ConnectorType<TelegramConfig> = {
       icons,
       reactions: reactions.reactions,
       media: media.media,
+      stations,
     }
   },
 
@@ -4263,6 +4382,7 @@ export const telegramType: ConnectorType<TelegramConfig> = {
       icons: o.icons,
       reactions: o.reactions,
       media: o.media,
+      stations: o.stations,
       offsetFile: join(env.dir, `${env.name}-offset.json`),
       inboxFile: join(env.dir, `${env.name}-inbox.jsonl`),
       repliesFile: join(env.dir, `${env.name}-replies.json`),
