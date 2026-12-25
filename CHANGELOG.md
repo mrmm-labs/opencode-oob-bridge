@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.57.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.56.0...v0.57.0) (2026-12-25)
+
+
+### Features
+
+* scan the contents of a file before oob_send_file sends it ([#227](https://github.com/mrmm-labs/opencode-oob-bridge/issues/227)) ([86af971](https://github.com/mrmm-labs/opencode-oob-bridge/commit/86af971092978fc1655b65b2dc6b1a9f36e99d81))
+
 ## [0.56.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.55.1...v0.56.0) (2026-12-25)
 
 
