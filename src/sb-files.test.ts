@@ -53,6 +53,7 @@ async function rig(
     refuse?: boolean
     diff?: DiffFile[]
     scrub?: string
+    exclude?: string[]
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "sbf-"))
@@ -67,6 +68,7 @@ async function rig(
     },
     transport: "sb",
     scrub: o.scrub ? { socket: o.scrub } : undefined,
+    diff: o.exclude ? { exclude: o.exclude } : undefined,
     sb: o.noDir ? SB : { ...SB, filesDir: spool },
   }) as Config
   const diff = [
@@ -299,6 +301,41 @@ describe("sb transport: files out", () => {
       assert.match(res.error, /secret/, path)
     }
     assert.equal(r.sent.length, 0)
+    await r.stop()
+  })
+
+  it("keeps the built-in secret files out under a custom list", async () => {
+    const hunk = (file: string, line: string): DiffFile => ({
+      file,
+      status: "modified",
+      additions: 1,
+      deletions: 0,
+      patch: `diff --git a/${file} b/${file}\n@@ -0,0 +1 @@\n+${line}`,
+    })
+    const r = await rig({
+      exclude: ["**/*.tfvars"],
+      diff: [
+        hunk(".env", "Value1xq"),
+        hunk("tls/a.key", "Value2xq"),
+        hunk("prod.tfvars", "Value3xq"),
+        hunk("a.ts", "const t = 1"),
+      ],
+    })
+    assert.ok((await r.bridge.sendDiff("root")).ok)
+    const patch = r.sent
+      .flatMap((m) => m.files)
+      .find((f) => f.name === "changes.patch")
+    const body = await readFile(
+      join(r.spool, patch!.ref.slice("file/".length)),
+      "utf8",
+    )
+    assert.match(body, /const t/)
+    assert.doesNotMatch(body, /Value\dxq/)
+    for (const name of [".env", "a.key", "prod.tfvars"]) {
+      await writeFile(join(r.home, name), "x")
+      const res = await r.bridge.sendFile("root", { path: name })
+      assert.ok(!res.ok && /secret/.test(res.error), name)
+    }
     await r.stop()
   })
 

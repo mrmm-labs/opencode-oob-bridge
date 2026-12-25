@@ -542,13 +542,13 @@ describe("turn card: the Diff button draws images", () => {
     await r.done()
   })
 
-  it("diff.exclude replaces the default globs", async () => {
+  it("diff.exclude adds to the built-in globs", async () => {
     const r = await diffed([hunk(2, ".env.local"), hunk(2, "b.ts")], {
       diffCfg: { exclude: ["**/b.ts"] },
     })
     const d = await r.tg.waitFor(() => r.tg.of("sendDocument")[0])
-    assert.match(d.body.fields.document, /env\.local/)
     assert.doesNotMatch(d.body.fields.document, /\+\+\+ b|a\/b\.ts/)
+    assert.doesNotMatch(d.body.fields.document, /\+line/)
     await r.done()
   })
 

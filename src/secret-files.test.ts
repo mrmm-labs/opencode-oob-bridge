@@ -41,7 +41,7 @@ const files = [
   change("src/a.ts", "const host = 'hunter2'"),
 ]
 
-const views = (scrub?: string) => {
+const views = (scrub?: string, exclude?: string[]) => {
   const row = { id: "s", prompts: [], chat: true }
   return new Views({
     control: {
@@ -56,6 +56,7 @@ const views = (scrub?: string) => {
         ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
       },
       scrub: scrub ? { socket: scrub } : undefined,
+      diff: exclude ? { exclude } : undefined,
     }) as Config,
     sources: {
       tail: [],
@@ -81,6 +82,16 @@ describe("secret files", () => {
     const out = await shown(views())
     assert.doesNotMatch(out, /value-/)
     assert.match(out, /hunter2/)
+  })
+
+  it("a custom list adds to the built-in one, never replaces it", async () => {
+    const exclude = ["**/a.ts"]
+    const patch = buildPatch(files, { exclude, theme: "dark" })
+    assert.doesNotMatch(patch, /value-|hunter2/)
+    assert.doesNotMatch(
+      await shown(views(undefined, exclude)),
+      /value-|hunter2/,
+    )
   })
 
   it("and what the scrubber masks does not reach the app", async () => {
