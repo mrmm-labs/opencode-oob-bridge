@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
 import {
@@ -12,6 +13,7 @@ import type { Actions } from "./core/actions.ts"
 import { type Question } from "./inbound.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { sbFiles } from "./sbfiles.ts"
+import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
 
 type Remote = Config["permissions"]["remote"]
@@ -37,7 +39,7 @@ export type SbHost = {
     session: string
     text: string
     by: string
-    files: unknown[]
+    files: SbFileRef[]
     mode: "queue" | "steer"
   }): Promise<void>
   answer(a: {
@@ -154,6 +156,7 @@ export function sbHost(
   actions: Actions,
   remote: Remote,
   open: Pick<Map<string, Open>, "get">,
+  inbound: SbInbound = { tell: async () => {} },
 ): SbHost {
   const run = async (
     name: string,
@@ -165,9 +168,15 @@ export function sbHost(
   }
   return {
     async message({ session, text, files, mode }) {
-      // Never taken, so the reader says so at once instead of trying again.
-      if (files.length > 0) throw Object.assign(bad("files"), { refused: true })
-      await actions.prompt(session, text, mode)
+      if (!files.length) return actions.prompt(session, text, mode)
+      const got = await takeFiles(inbound, session, files)
+      await actions.prompt(
+        session,
+        [text, ...got.notes].join("\n\n"),
+        mode,
+        got.files.length ? got.files : undefined,
+      )
+      await got.done()
     },
     async answer({ id, choice }) {
       const o = open.get(id)
@@ -271,7 +280,20 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     now,
     d.log,
   )
-  const host = sbHost(d.actions, remote, open)
+  const host = sbHost(d.actions, remote, open, {
+    dir: d.cfg.sb.filesDir,
+    async tell(session, text) {
+      try {
+        await client.publish("local.opencode.session.notice", {
+          session,
+          id: randomUUID(),
+          text,
+        })
+      } catch {
+        d.log("sb_notice_failed", { session })
+      }
+    },
+  })
   const applied = d.dir
     ? await appliedLog(join(d.dir, "sb-applied"))
     : undefined

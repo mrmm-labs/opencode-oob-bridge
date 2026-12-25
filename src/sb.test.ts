@@ -189,7 +189,9 @@ describe("the host the core commands run against", () => {
       refs.push({
         ref: `file/in/mac_root/${name}`,
         name,
-        mime: sniff(data) ?? (data.includes(0) ? "application/zip" : "text/plain; charset=utf-8"),
+        mime:
+          sniff(data) ??
+          (data.includes(0) ? "application/zip" : "text/plain; charset=utf-8"),
         size: data.length,
         sha256: createHash("sha256").update(data).digest("hex"),
       })

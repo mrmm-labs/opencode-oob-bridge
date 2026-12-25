@@ -1109,7 +1109,14 @@ channels, and it runs what the core sends back.
   as in `direct`. The tool answers that the file is queued, not delivered. An empty file is refused. A file the
   bridge refuses or cannot write is also said once in the session's topic.
   No card button carries the diff yet.
-- Not carried yet: files sent from the chat, streaming of a running turn, session state. A session with chat on reads
+- Files sent from the chat are read from `sb.filesDir` (`in/<id>/<name>`), checked against their size and
+  hash, and go with the message as one prompt. Images, PDF and text types (the list of direct mode's
+  media types) are attached after a content check; any other type is kept 0600 in `inbox/<session>/` and
+  the agent is told its path. A file that is missing, damaged or refused is said in the session's topic and
+  to the agent, and the text still arrives. The size limit is the channel plugin's
+  `max_inbound_file_bytes`. This needs a core whose OpenCode bridge module (`sb.module`) accepts a file
+  hash; update it with the bridge.
+- Not carried yet: streaming of a running turn, session state. A session with chat on reads
   what the chat sends from the moment the bridge starts, under the name `chat:SESSION` on the core; a
   session with chat off, from the first question or permission it asks.
 - Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart
