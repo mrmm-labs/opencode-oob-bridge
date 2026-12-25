@@ -505,6 +505,8 @@ How it behaves:
 
 The plugin gives every agent one tool, `oob_send_file`, that posts a file to the Telegram topic of the session it runs in.
 
+A text file is scanned with the same secret detection as messages (the built-in patterns, and `scrub` when set) and refused with the reason when something is found, or when `scrub` cannot answer; it is never altered. A binary file (one with a NUL byte) or one over 4 MB is sent unscanned and its caption says so.
+
 | Parameter         | Meaning                                                                                                     |
 | ----------------- | ----------------------------------------------------------------------------------------------------------- |
 | `path` (required) | The file. `~/` is expanded.                                                                                 |

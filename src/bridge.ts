@@ -63,7 +63,12 @@ import {
   stats,
   type Stats,
 } from "./turncard.ts"
-import { CAPTION_MAX, prepareFile, type FileOutcome } from "./sendfile.ts"
+import {
+  CAPTION_MAX,
+  prepareFile,
+  scanContents,
+  type FileOutcome,
+} from "./sendfile.ts"
 import {
   isFinal,
   lastLine,
@@ -3106,11 +3111,24 @@ export class Bridge {
       return { ok: false, error }
     }
     if (!prep.ok) return refused(prep.error)
-    const caption =
-      typeof input.caption === "string"
-        ? redact(input.caption, this.cfg.chat.redact).slice(0, CAPTION_MAX)
-        : ""
     const file = prep.file
+    const scan = await scanContents(
+      await file.read(),
+      this.cfg.scrub && scrubClient(this.cfg.scrub),
+    )
+    if (scan.error) return refused(`${file.name} ${scan.error}`)
+    const note = scan.note ?? ""
+    const said =
+      typeof input.caption === "string"
+        ? redact(input.caption, this.cfg.chat.redact)
+        : ""
+    // the note is never what the limit cuts off
+    const caption = [
+      said.slice(0, CAPTION_MAX - (note && note.length + 1)),
+      note,
+    ]
+      .filter(Boolean)
+      .join("\n")
     const res = await traces.out(
       "file",
       { session: r.rootID, agent: r.facts?.agent },

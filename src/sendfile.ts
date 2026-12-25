@@ -9,12 +9,17 @@ import {
 import { homedir } from "node:os"
 import { basename, extname, resolve, sep } from "node:path"
 
+import { filterSecrets } from "./filter.ts"
+import type { Scrub } from "./scrub.ts"
+
 export const TOOL_NAME = "oob_send_file"
 /** The Bot API cap for an uploaded file. */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
 /** The Bot API cap for a photo. */
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024
 export const CAPTION_MAX = 1024
+/** The most of a file that is scanned: what the scrubber takes in one request. */
+export const MAX_SCAN_BYTES = 4 * 1024 * 1024
 
 const IMAGES: Record<string, string> = {
   ".png": "image/png",
@@ -42,6 +47,31 @@ export type Prepared =
   | { ok: false; error: string }
 
 const mb = (n: number) => (n / (1024 * 1024)).toFixed(1) + " MB"
+
+/**
+ * Whether contents may leave, by the same secret detection as messages. A file
+ * is refused or sent as it is, never altered; `note` says that it was not read.
+ */
+export async function scanContents(
+  data: Uint8Array,
+  scrub?: Scrub,
+): Promise<{ error?: string; note?: string }> {
+  if (data.length > MAX_SCAN_BYTES)
+    return { note: "Not scanned for secrets: over 4 MB." }
+  if (data.includes(0)) return { note: "Not scanned for secrets: binary file." }
+  const text = Buffer.from(data).toString("utf8")
+  const found = { error: "contains what looks like a secret, so not sent" }
+  if (filterSecrets(text) !== text) return found
+  if (!scrub) return {}
+  try {
+    return (await scrub(text)) === text ? {} : found
+  } catch {
+    return {
+      error:
+        "could not be scanned, the secret scrubber is unavailable: not sent",
+    }
+  }
+}
 
 /** Checks a path and the `as` choice. A symlink must stay inside the home directory; anything but a regular file is refused. */
 export async function prepareFile(o: {
@@ -136,7 +166,7 @@ export async function prepareFile(o: {
 }
 
 export const TOOL_DESCRIPTION =
-  "Send a local file to the Telegram topic of this session (images under 10 MB as a photo, everything else as a document; up to 50 MB). Fails when the session has no topic."
+  "Send a local file to the Telegram topic of this session (images under 10 MB as a photo, everything else as a document; up to 50 MB). A text file with a secret in it is refused. Fails when the session has no topic."
 
 /** The tool the host registers: `send` is given the calling session and the raw input. */
 export const fileTool = (
