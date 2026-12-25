@@ -272,6 +272,10 @@ describe("approve only what was shown in full", () => {
     const card = await r.card()
     assert.deepEqual(buttons(card), ["Deny"])
     await r.tap(`p:${r.store.list()[0].id}:o`)
+    const id = r.store.list()[0].id
+    const out = await r.bridge.answerPermissionFromClient(id, "once")
+    assert.equal(out.ok, false)
+    assert.equal(r.store.get(id)!.request, undefined)
     assert.deepEqual(r.seen.permissions, [])
     await r.done()
   })
