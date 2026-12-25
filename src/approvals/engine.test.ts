@@ -668,7 +668,11 @@ describe("approvals: L2", () => {
     const s = setup()
     const p = s.a.codeGate({ channel: "tg", summary: "bash rm" })
     await new Promise((r) => setImmediate(r))
-    await s.a.typed({ channel: "tg", userId: "42", text: code(SEED, step(T0)) })
+    await s.a.typed({
+      channel: "tg",
+      userId: "42",
+      text: code(SEED, step(T0)),
+    })
     assert.equal(await p, "approved")
     const q = s.a.codeGate({ channel: "tg", summary: "bash rm" })
     await new Promise((r) => setImmediate(r))
@@ -923,7 +927,11 @@ describe("approvals: L2 factors", () => {
   it("records totp for a code typed in the chat", async () => {
     const s = rig()
     const b = await waiting(s)
-    await s.a.typed({ channel: "tg", userId: "42", text: code(SEED, step(T0)) })
+    await s.a.typed({
+      channel: "tg",
+      userId: "42",
+      text: code(SEED, step(T0)),
+    })
     assert.equal(state(s, b.id).answer?.factor, "totp")
   })
 
@@ -931,7 +939,11 @@ describe("approvals: L2 factors", () => {
     const s = setup()
     const b = await waiting(s)
     assert.deepEqual(s.ch.asked[0].factors, ["totp"])
-    await s.a.typed({ channel: "tg", userId: "42", text: code(SEED, step(T0)) })
+    await s.a.typed({
+      channel: "tg",
+      userId: "42",
+      text: code(SEED, step(T0)),
+    })
     assert.equal(state(s, b.id).state, "approved")
   })
 
@@ -1125,5 +1137,24 @@ describe("approvals: L2 factors", () => {
       err((await made(s, { action_class: "secrets.write" })).r),
       "unavailable",
     )
+  })
+})
+
+describe("approvals: masked scope", () => {
+  const secret = "sk-" + "a".repeat(30)
+
+  it("cannot be approved from the chat or the app, only denied", async () => {
+    const s = setup()
+    const { b } = await made(s, { scope_summary: `read ${secret}` })
+    assert.equal((await tap(s, b.id)).ok, false)
+    const r = await s.a.appDecide(b.id, { action: "approve" })
+    assert.notEqual(r.status, 200)
+    assert.equal((await tap(s, b.id, "deny")).ok, true)
+  })
+
+  it("can be approved when nothing is masked", async () => {
+    const s = setup()
+    const { b } = await made(s)
+    assert.equal((await tap(s, b.id)).ok, true)
   })
 })

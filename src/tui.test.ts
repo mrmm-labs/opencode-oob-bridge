@@ -456,7 +456,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("/oob-<sub> <rest> runs exactly like /oob <sub> <rest>", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, cleanup } = await started({
       telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url },
     })
@@ -634,7 +634,7 @@ describe("/oob menu and channels", () => {
 
   it("sends a test push to every enabled channel and shows status", async () => {
     const n = await fakeNtfy()
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, cmd, cleanup } = await started({
       ntfy: { server: n.url, topics: { out: "o", in: "i" } },
       telegram: {
@@ -659,7 +659,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("the pairing dialog also offers the add-to-a-group link", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, cmd, cleanup } = await started({
       telegram: { token: { env: "OOBB_TG" }, apiBase: tg.url },
     })
@@ -677,7 +677,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("Status shows that topics cannot be created for lack of the admin right", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     tg.forum = true
     tg.fail("createForumTopic", 400, {
       description: "Bad Request: not enough rights to create a topic",
@@ -711,7 +711,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("/oob chat on turns chat on for the session, keeps it across a restart, and the picker shows it", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, dir, cmd, cleanup } = await started({
       telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url },
     })
@@ -752,7 +752,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("claims the sidebar once the view loads, shows the session's state, and releases it on cleanup", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const seen: Array<Parameters<SidebarView>[0]> = []
     const { f, cmd, cleanup } = await started(
       { telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url } },
@@ -845,7 +845,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("/oob delivery sets the session's delivery, keeps it across a restart, and default clears it", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const ch = {
       telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url },
     }
@@ -869,7 +869,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("/oob chat on says why when the config denies the session", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, cmd, cleanup } = await started(
       { telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url } },
       { chat: { deny: [{ directory: "**/shop" }] } },
@@ -881,7 +881,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("pairs Telegram from a one-time code and stores the chat in the settings", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, dir, cmd, cleanup } = await started({
       telegram: { token: { env: "OOBB_TG" }, apiBase: tg.url },
     })
@@ -909,7 +909,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("pairs through the deep link: /start <code> is the pairing message", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, dir, cmd, cleanup } = await started({
       telegram: { token: { env: "OOBB_TG" }, apiBase: tg.url },
     })
@@ -926,7 +926,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("falls back to link and code when the terminal is too small for the QR", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const small = await started(
       { telegram: { token: { env: "OOBB_TG" }, apiBase: tg.url } },
       {},
@@ -952,7 +952,7 @@ describe("/oob menu and channels", () => {
 
   it("chooses a channel per session, persists it and restores it after a restart", async () => {
     const n = await fakeNtfy()
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const channels = {
       ntfy: { server: n.url, topics: { out: "o", in: "i" } },
       telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url },
@@ -1019,7 +1019,7 @@ describe("/oob menu and channels", () => {
 
   it("channel <name> <state> works typed, and the picker marks the current state", async () => {
     const n = await fakeNtfy()
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, dir, cmd, cleanup } = await started({
       ntfy: { server: n.url, topics: { out: "o", in: "i" } },
       telegram: { token: { env: "OOBB_TG" }, chatId: 7, apiBase: tg.url },
@@ -1043,7 +1043,7 @@ describe("/oob menu and channels", () => {
   })
 
   it("pairing: the name is optional with one pairable channel, and the command does not wait for the dialog", async () => {
-    const tg = await fakeTelegram()
+    const tg = await fakeTelegram("123456:TESTTOKEN")
     const { f, cmd, cleanup } = await started({
       telegram: { token: { env: "OOBB_TG" }, apiBase: tg.url },
     })

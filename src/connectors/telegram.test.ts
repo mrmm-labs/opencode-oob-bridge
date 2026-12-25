@@ -429,6 +429,7 @@ function stubChannel(id: string) {
     hint: () => `answer via ${id}`,
     send: async (p) => {
       sent.push(p)
+      if (p.full !== undefined && p.stats) p.stats.whole = true
       return `${id}${sent.length}`
     },
     update: async (ref, p) => {
@@ -760,7 +761,7 @@ describe("Bridge channel choice", () => {
     await b.done()
   })
 
-  it("replies are taken from any channel whatever the session chose", async () => {
+  it("a channel that was never shown the question cannot answer it", async () => {
     const b = await bridgeRig()
     b.router.set("root", true, "telegram")
     await b.ask("frm_1", [yesNoField])
@@ -773,7 +774,7 @@ describe("Bridge channel choice", () => {
       text: "1",
       from,
     })
-    assert.equal(b.replies.length, 1)
+    assert.equal(b.replies.length, 0)
     await b.done()
   })
 })

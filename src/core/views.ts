@@ -94,16 +94,25 @@ export type Detail = Summary & {
     id: string
     title: string
     askedAt: number
+    /** All of it can be shown unmasked: without this it cannot be answered from here. */
+    whole: boolean
     items: Array<{
       key: string
       header: string
       text: string
       options: string[]
+      details: string[]
       multiple: boolean
       custom: boolean
     }>
   }>
-  permissions: Array<{ id: string; title: string; askedAt: number }>
+  /** `detail` is all of what would be allowed; absent, it can only be denied. */
+  permissions: Array<{
+    id: string
+    title: string
+    askedAt: number
+    detail?: string
+  }>
 }
 
 export type ViewsDeps = {
@@ -132,6 +141,11 @@ export class Views {
 
   private text(s: string): string {
     return redact(s, this.o.cfg.redact)
+  }
+
+  /** The app has no scrubber: it gets all of a request only after a chat's passed it. */
+  private whole(p: Pending): boolean {
+    return p.request !== undefined && (!this.o.cfg.scrub || !!p.shown?.length)
   }
 
   private rows(snap: Snapshot): Summary[] {
@@ -248,11 +262,12 @@ export class Views {
   }
 
   private items(p: Pending) {
-    return (p.questions ?? []).map((q) => ({
+    return ((this.whole(p) && p.questions) || []).map((q) => ({
       key: q.key,
       header: this.text(q.header),
       text: this.text(q.text),
       options: q.options.map((o) => this.text(o)),
+      details: (q.details ?? []).map((d) => d && this.text(d)),
       multiple: q.multiple,
       custom: q.custom,
     }))
@@ -269,6 +284,7 @@ export class Views {
           session: p.rootSessionID,
           title: this.text(p.title),
           askedAt: p.askedAt,
+          whole: this.whole(p),
           items: p.kind === "question" ? this.items(p) : [],
         }
       : undefined
@@ -311,6 +327,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
+          whole: this.whole(p),
           items: this.items(p),
         })),
       permissions: prompts
@@ -319,6 +336,7 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
+          detail: this.whole(p) ? p.request : undefined,
         })),
     }
   }

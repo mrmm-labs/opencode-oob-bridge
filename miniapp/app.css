@@ -914,3 +914,9 @@ textarea {
   border-color: var(--btn);
   background: color-mix(in srgb, var(--btn) 22%, transparent);
 }
+
+.cmd {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

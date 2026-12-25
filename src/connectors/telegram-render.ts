@@ -154,6 +154,48 @@ function lines(card: Card, o: RenderOptions, st: Stage): string[] {
   }
 }
 
+/**
+ * A question or permission push with nothing cut, or undefined when its text
+ * does not hold the whole request. It may be longer than a message.
+ */
+export function renderWhole(
+  push: Push,
+  o: RenderOptions = {},
+): string | undefined {
+  const all = Infinity
+  if (push.card)
+    return lines(push.card, o, {
+      text: all,
+      label: all,
+      detail: all,
+      options: all,
+    }).join("\n")
+  if (!push.full || !push.message.includes(push.full)) return
+  const title = push.title ? `<b>${fit(clean(push.title), 300)}</b>\n` : ""
+  return title + esc(clean(push.message))
+}
+
+/** What Telegram counts against `LIMIT`: the text left after parsing, in UTF-16 units. */
+const parsed = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+
+/**
+ * `body` then `note`, fit for one message behind `head`: Telegram refuses a
+ * longer one whole. Too long, the body loses its formatting and its end.
+ */
+export function withNote(head: string, body: string, note: string): string {
+  if (parsed(head + body + note).length <= LIMIT) return body + note
+  const room = LIMIT - parsed(head + note).length - 1
+  const cut = parsed(body)
+    .slice(0, Math.max(0, room))
+    .replace(/[\uD800-\uDBFF]$/, "")
+  return `${esc(cut)}…${note}`
+}
+
 /** The card as HTML, at most 4096 characters, shrinking the body as needed. */
 export function renderCard(card: Card, o: RenderOptions = {}): string {
   for (const st of STAGES) {
@@ -294,8 +336,11 @@ export function renderApproval(
     `🔐 <b>Approval #${esc(v.short)}</b> · L${v.level}`,
     `<b>${esc(v.caller)}</b> asks for <code>${esc(v.action_class)}</code>`,
     who ? `Session: ${fit(who, 300)}` : undefined,
-    `What: ${fit(v.scope, 600)}`,
-    v.reason ? `Why: ${fit(v.reason, 400)}` : undefined,
+    `What: ${esc(v.scope)}`,
+    v.reason ? `Why: ${esc(v.reason)}` : undefined,
+    v.hidden && !s
+      ? "⚠️ Part of this is masked: it can only be denied here."
+      : undefined,
     "",
     s
       ? undefined
