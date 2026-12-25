@@ -70,7 +70,10 @@ describe("station panel", () => {
     const s = stations(two)
     const panel = new StationPanel(Object.keys(two), s.run)
     const list = await panel.open(me)
-    assert.deepEqual(list.buttons.map((b) => b.label), ["Mac", "Server"])
+    assert.deepEqual(
+      list.buttons.map((b) => b.label),
+      ["Mac", "Server"],
+    )
     assert.ok(
       s.calls.every((c) => !c.includes("-person")),
       "a list spends and makes no code",
@@ -114,7 +117,10 @@ describe("station panel", () => {
     const out = await panel.press(me, view.buttons[1].data)
     assert.match(out.toast, /did not answer/)
     assert.match(plain(out.view!), /Status: offline since /)
-    assert.deepEqual(out.view!.buttons.map((b) => b.label), ["🔄 Refresh"])
+    assert.deepEqual(
+      out.view!.buttons.map((b) => b.label),
+      ["🔄 Refresh"],
+    )
     s.down.clear()
     now += 60_000
     s.calls.length = 0
