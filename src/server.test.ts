@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync, readFileSync } from "node:fs"
 import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -154,19 +155,16 @@ describe("the server half", () => {
       assert.ok(actions?.length >= 1, "buttons")
       assert.ok(!/no OpenCode window/i.test(JSON.stringify(pub.body)))
       await t.n.waitFor(() => t.n.subscribes.length > 0)
-      process.env.OPENCODE_OOB_BRIDGE_LOG = join(t.dir, "debug.log")
+      // An answer counts only once the bridge knows the question arrived.
+      await t.n.waitFor(() => {
+        const file = join(t.dir, "pending.jsonl")
+        return existsSync(file) &&
+          readFileSync(file, "utf8").includes('"shown"')
+          ? true
+          : undefined
+      })
       t.n.send("r1", actions[0].body)
-      const reply = await t.n
-        .waitFor(() => s.replies[0])
-        .catch(async (e) => {
-          console.log(
-            "DEBUG",
-            JSON.stringify([t.n.published, actions]),
-            await readFile(join(t.dir, "debug.log"), "utf8").catch(String),
-            await readFile(join(t.dir, "pending.jsonl"), "utf8").catch(String),
-          )
-          throw e
-        })
+      const reply = await t.n.waitFor(() => s.replies[0])
       assert.equal(reply.sessionID, "root")
       assert.equal(reply.formID, "frm_1")
       assert.deepEqual(reply.answer, { q0: "Yes" })

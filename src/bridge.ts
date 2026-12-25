@@ -2142,7 +2142,7 @@ export class Bridge {
     const why =
       p?.request === undefined
         ? "part of it was hidden, or it was asked before this version"
-        : "it did not reach this chat in full"
+        : "it has not reached this chat in full (if it was only just sent, answer again)"
     log("not_approvable", {
       id,
       via,
