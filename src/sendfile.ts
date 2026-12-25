@@ -51,7 +51,10 @@ const mb = (n: number) => (n / (1024 * 1024)).toFixed(1) + " MB"
 // A UTF-16 text is full of NUL bytes, so it is told by its mark.
 function decode(data: Uint8Array): string | undefined {
   const be = data[0] === 0xfe && data[1] === 0xff
-  if (be || (data[0] === 0xff && data[1] === 0xfe)) {
+  const le = data[0] === 0xff && data[1] === 0xfe
+  // the same two bytes and two zeros open UTF-32, which is not read
+  if (le && data[2] === 0 && data[3] === 0) return undefined
+  if (be || le) {
     const copy = Buffer.from(data.subarray(2, data.length - (data.length % 2)))
     return (be ? copy.swap16() : copy).toString("utf16le")
   }

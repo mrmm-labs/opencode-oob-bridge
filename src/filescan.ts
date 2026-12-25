@@ -12,34 +12,98 @@ export type Finding = { pattern: string; line: number }
 /** A scan that takes longer refuses the file. */
 export const SCAN_TIMEOUT_MS = 10_000
 
-// Where an unquoted value is the text itself. A name with no extension counts.
-const CONFIG =
-  /(?:\.env[^/]*|\.(?:ya?ml|ini|cfg|conf|properties|toml|sh|bash|zsh|envrc)|(?:^|\/)\.?[^./]+)$/i
+// Only here may an unquoted value be an env lookup, a call or a name.
+const SOURCE =
+  /\.(?:go|[cm]?[jt]sx?|py|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|rb|php|scala|lua|svelte|vue|proto)$/i
 
-// a shell or template variable
-const VARIABLE = /^(?:\$(?:\{.*|\(.*|[A-Za-z_]\w*$)|\{|%|<)/
+// Complete references: `${{…}}`, a shell variable, a command, %NAME%, a verb, <name>.
+const FORM =
+  /\$?\{\{[^{}\n]*\}\}|\$\{[A-Za-z_][\w.]*\}|\$\([^()\n]*\)|\$(?:[A-Z_][A-Z0-9_]*|[A-Za-z_]+|\d)(?!\w)|%[A-Za-z_]\w*%|%[sdvq](?!\w)|<[A-Za-z][\w .:-]{0,60}>/y
+// a shell variable with a default, which has to be a reference too
+const DEFAULT = /\$\{[A-Za-z_]\w*:?[-=]((?:\$\{\w+\}|[^${}\n])*)\}/y
+// the name in `${NAME:-…}` assigns nothing
+const NAMED = /["'\x60]?\$\{\w+(?::?[-=?])?/y
+// what may follow a reference: closing punctuation, or the next query parameter
+const AFTER = /^(?:[.,;:)}\]`>]*$|&[\w.-]+=)/
 const PLACEHOLDER =
   /^(?:x{3,}|\*{3,}|\.{3,}|…|change[-_]?me|redacted|\[redacted\]?|placeholder|example|dummy|none|null|undefined|bearer|basic|token|your[-_][\w-]+|\w+[-_]here)$/i
+const BUILTIN = String.raw`(?:u?int(?:8|16|32|64)?|byte|rune|str|string|bytes|bool(?:ean)?|number|float(?:32|64)?|error|any|interface\{\}|struct\{\})`
+// a type, as `[]byte`, `[32]*pkg.Key` or `Optional[str]`
+const TYPE = new RegExp(
+  String.raw`^[&*]*(?:(?:\[\d*\]|map\[\w+\])+\*?(?:${BUILTIN}|(?:[a-z]+\.)?[A-Z][A-Za-z]*)|(?:${BUILTIN}|Optional\[(?:str|bytes)\]|SecretStr)(?:\[\])?)(?:\{\})?[)\]}.:|=>]*$`,
+)
 const ENV = /^(?:process\.env|os\.environ|os\.Getenv|import\.meta\.env)\b/
 const CALL = /^[&*!]*[A-Za-z_][\w.?!:>-]*[([]/
 // a slice conversion of a variable; of a quoted text the value ends at the "("
 const CONVERSION = /^[&*!]*(?:\[\])+[A-Za-z_][\w.]*\([^)]/
-// a type, as `[]byte` or `[32]*pkg.Key`
-const TYPE =
-  /^[&*]*(?:\[\d*\]|map\[[A-Za-z_][\w.]*\])+\*?[A-Za-z_][\w.]*(?:\{\})?[)\]}.:]*$/
 // no digits: a generated secret nearly always has some
 const NAME = /^[&*!]*[A-Za-z_]+(?:(?:\?\.|\.|::|->)[A-Za-z_]+)*[!?)\]}.:]*$/
+// in a template of the language, as a Python f-string
+const FIELD = /^\{[a-z_]+(?:\.[a-z_]+)*\}[.,;:)}\]]*$/
+// `= "text"`: after a type, the literal is what follows
+const ASSIGNED =
+  /(?<![=!<>])=[ \t]*(?:\([ \t]*)?(?:[rbufRBUF]{1,2})?\\?(?:"""|'''|(["'`])(?!\\?\1))/g
 
-function isReference(value: string, quoted: boolean, file: string): boolean {
-  const bare = value.startsWith("\x60") ? value.slice(1) : value
-  if (VARIABLE.test(bare)) return true
-  if (PLACEHOLDER.test(bare.replace(/(?<![.,;:)}\]\x60])[.,;:)}\]\x60]+$/, "")))
-    return true
-  if (quoted || CONFIG.test(file)) return false
-  return [ENV, CALL, CONVERSION, TYPE, NAME].some((re) => re.test(bare))
+/** Where the complete references starting at `at` end. */
+function formsEnd(text: string, at: number): number {
+  let end = at
+  for (;;) {
+    FORM.lastIndex = end
+    if (FORM.test(text)) {
+      end = FORM.lastIndex
+      continue
+    }
+    DEFAULT.lastIndex = end
+    const found = DEFAULT.exec(text)
+    if (!found) return end
+    // the check of the default moves both expressions
+    const [{ length }, given] = found
+    const next = end + length
+    if (given && !PLACEHOLDER.test(given))
+      if (formsEnd(given, 0) !== given.length) return end
+    end = next
+  }
 }
 
-/** The first secret in the text of the file named \`file\`: the pattern and its line, never the value. */
+function isReference(
+  value: string,
+  start: number,
+  text: string,
+  quoted: boolean,
+  file: string,
+): boolean {
+  const tick = value.startsWith("\x60") ? 1 : 0
+  const bare = value.slice(tick)
+  const end = formsEnd(text, start + tick)
+  if (end > start + tick && AFTER.test(bare.slice(end - start - tick)))
+    return true
+  if (PLACEHOLDER.test(bare.replace(/(?<![.,;:)}\]\x60])[.,;:)}\]\x60]+$/, "")))
+    return true
+  if (TYPE.test(bare)) return true
+  if (!SOURCE.test(file)) return false
+  if (FIELD.test(bare)) return true
+  if (quoted || tick) return false
+  return [ENV, CALL, CONVERSION, NAME].some((re) => re.test(bare))
+}
+
+/** Whether a quoted text is assigned between `from` and the end of its line. */
+function assignments(text: string): (from: number) => boolean {
+  let next = -1
+  let end = -1
+  return (from) => {
+    if (next < from) {
+      ASSIGNED.lastIndex = from
+      next = ASSIGNED.exec(text)?.index ?? Infinity
+    }
+    if (end < from) {
+      end = text.indexOf("\n", from)
+      if (end < 0) end = text.length
+    }
+    return next < end
+  }
+}
+
+/** The first secret in the text of the file named `file`: the pattern and its line, never the value. */
 export function findSecret(text: string, file: string): Finding | undefined {
   const at = (pattern: string, index: number) => ({
     pattern,
@@ -48,25 +112,33 @@ export function findSecret(text: string, file: string): Finding | undefined {
   const registered = knownSecretAt(text)
   if (registered >= 0) return at("registered-secret", registered)
   for (const { name, re, to, value } of PATTERNS) {
-    for (const m of text.matchAll(re)) {
+    const assigned = assignments(text)
+    re.lastIndex = 0
+    for (let m = re.exec(text); m; m = re.exec(text)) {
       // some shapes are only a secret when their own replacement says so
       if (typeof to === "function" && to(...(m as string[])) === m[0]) continue
-      if (value) {
-        const given = value === "second" ? m[2] : m[0].slice(m[1].length)
-        const quoted =
-          value === "after" &&
-          (/["'\x60]$/.test(m[1]) || given.startsWith("\x60"))
-        if (isReference(given, quoted, file)) continue
-      }
-      return at(name, m.index)
+      if (!value) return at(name, m.index)
+      const given = value === "second" ? m[2] : m[0].slice(m[1].length)
+      const start = m.index + m[0].length - given.length
+      // the value, or the whole "Bearer …" text, stands in quotes
+      const head = m[0].slice(0, m[0].length - given.length)
+      const quoted =
+        /[:=].*["'\x60]/.test(head) ||
+        (/["'\x60]/.test(text[m.index - 1] ?? "") &&
+          !/^[\w-]+\\?["']/.test(m[0]))
+      if (assigned(start) || !isReference(given, start, text, quoted, file))
+        return at(name, m.index)
+      // an exempt value may hold the next name, as in a query string
+      NAMED.lastIndex = start
+      re.lastIndex = NAMED.test(text) ? NAMED.lastIndex : start
     }
   }
   return undefined
 }
 
 /**
- * \`findSecret\` on another thread, the only way to stop a regular expression
- * that runs too long. Rejects when there is no answer within \`ms\`.
+ * `findSecret` on another thread, the only way to stop a regular expression
+ * that runs too long. Rejects when there is no answer within `ms`.
  */
 export async function findSecretWithin(
   text: string,

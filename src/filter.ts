@@ -60,11 +60,10 @@ export const PATTERNS: Pattern[] = [
   { name: "aws-key-id", re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, to: MASK },
   { name: "tk-token", re: /\btk_[A-Za-z0-9]{20,}/g, to: MASK },
   {
-    // The first run is taken whole even when no JWT follows, so no later start reads it again.
+    // A run with no JWT is taken whole, so no later start reads it again.
     name: "jwt",
-    re: /\beyJ[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})?/g,
-    to: (match, rest) =>
-      rest && match.length - rest.length >= 11 ? MASK : match,
+    re: /\b(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})|\beyJ[A-Za-z0-9_-]*/g,
+    to: (match, jwt) => (jwt ? MASK : match),
   },
   // After the header name, whatever follows is the credential.
   {

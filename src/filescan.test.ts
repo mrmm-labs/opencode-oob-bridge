@@ -32,6 +32,18 @@ const REFERENCES: Array<[string, string]> = [
   ["a.yaml", eq("token", "<your-token>", ": ")],
   ["a.py", eq("api_key", q("xxxxxxxx"))],
   ["a.yaml", eq(PW, "changeme", ": ")],
+  ["a.yaml", eq("secret", "[]byte", ": ")],
+  ["a.md", eq(PW, "string", ": ")],
+  ["a.py", eq(PW, "Optional[str]", ": ")],
+  ["a.ts", eq(PW, "string = process.env.DB_PASSWORD", ": ")],
+  ["a.sh", eq("DB_PASSWORD", "${DB_PASSWORD:-}", "=")],
+  ["a.sh", eq("DB_PASSWORD", "${DB_PASSWORD:-${OTHER}}", "=")],
+  ["a.sh", eq("DB_PASSWORD", "${DB_PASSWORD:-changeme}", "=")],
+  ["a.yaml", eq("token", "${{secrets.API}}", ": ")],
+  ["a.env", eq(PW, "%DB_PASS%", "=")],
+  ["a.md", "https://host/x?token=${T}&page=2"],
+  ["a.md", AUTH + "Bearer {{ token }}"],
+  ["a.py", "h = f" + q("Bearer {token}")],
   ["a.md", AUTH + "Bearer $TOKEN"],
   ["a.ts", "authorization: `Bearer ${token}`"],
   ["a.md", AUTH + "Bearer <token>"],
@@ -40,11 +52,56 @@ const REFERENCES: Array<[string, string]> = [
 ]
 
 const LITERALS: Array<[string, string, string]> = [
+  // a type annotation in front of the literal
+  [
+    "a.ts",
+    "const " + eq(PW + ": string", q("Sup3rS3cret!9")),
+    "generic-assignment",
+  ],
+  [
+    "a.py",
+    eq(PW + ": Optional[str]", q("Sup3rS3cret!9")),
+    "generic-assignment",
+  ],
+  [
+    "a.go",
+    eq("secret []byte; token", "[]byte = " + q("hunter2x")),
+    "generic-assignment",
+  ],
+  [
+    "a.md",
+    eq("secret: map[string]string", q("Sup3rS3cret!9")),
+    "generic-assignment",
+  ],
+  // half a placeholder is a literal
+  [
+    "a.sh",
+    eq("DB_PASSWORD", "${DB_PASSWORD:-Sup3rS3cret9}", "="),
+    "generic-assignment",
+  ],
+  ["a.py", eq(PW, q("%Xk9vQ2mZ")), "generic-assignment"],
+  ["a.yaml", eq(PW, "'{Xk9vQ2mZ}'", ": "), "generic-assignment"],
+  [".env", eq(PW, "$Tr0ub4dor", "="), "generic-assignment"],
+  ["a.sh", eq(PW, "${A}Sup3rS3cret9", "="), "generic-assignment"],
+  ["a.md", eq("secret", "[]Sup3rS3cret9"), "generic-assignment"],
+  // an exempt value does not hide the next one
+  [
+    "a.sh",
+    "u=?token=${T}&" + eq(PW, "Sup3rS3cret9", "="),
+    "generic-assignment",
+  ],
+  ["a.go", "x(token=f(&" + eq(PW, "Sup3rS3cret9", "="), "generic-assignment"],
+  // names and calls are references only in source code
+  ["a.md", eq(PW, "correcthorsebattery", ": "), "generic-assignment"],
+  [".my.cnf", eq(PW, "correcthorsebattery", ": "), "generic-assignment"],
+  ["a.txt", eq(PW, "Summer2024(!)", ": "), "generic-assignment"],
+  ["a.py", "h = " + q("Bearer QwErTyUiOpAsDf"), "bearer/basic/token"],
+  ["a.py", "h = " + q(AUTH + "Bearer QwErTyUiOpAsDf"), "authz-header"],
+
   ["a.ts", eq("token", q("s3cr3tvalue")), "generic-assignment"],
   ["a.md", eq("secret", "[x9]kQ7rT2"), "generic-assignment"],
   ["a.go", eq("secret", "[]byte(" + q("hunter2x") + ")"), "generic-assignment"],
   ["a.go", eq("secret", "[]byte{0x41,0x42}"), "generic-assignment"],
-  ["a.yaml", eq("secret", "[]byte", ": "), "generic-assignment"],
   ["a.ts", eq("token", "'abcdefgh'", ": "), "generic-assignment"],
   ["a.go", eq(PW, q("correcthorse")), "generic-assignment"],
   ["a.go", "dsn := " + q(eq(PW, "hunter2x", "=")), "generic-assignment"],
@@ -83,6 +140,12 @@ describe("the secret check of a sent file", () => {
       assert.notEqual(filterSecrets(line), line)
   })
 
+  it("does not read UTF-32 as UTF-16", async () => {
+    const bytes = Buffer.from([0xff, 0xfe, 0, 0, 0x61, 0, 0, 0])
+    const { note } = await scanContents(bytes, undefined, "a.txt")
+    assert.match(note ?? "", /Not scanned/)
+  })
+
   it("never puts the value in the refusal, and reads UTF-16 by its mark", async () => {
     const line = eq("token", q("s3cr3tvalue"))
     const le = Buffer.from("\ufeff" + line, "utf16le")
@@ -100,7 +163,7 @@ const long = (unit: string, size: number) =>
 
 describe("a long unbroken line", () => {
   it("is scanned at the largest scanned size", async () => {
-    for (const unit of ["a", "eyJ-", "a://"]) {
+    for (const unit of ["a", "eyJ-", "eyJ.", "a://", "token=${A} "]) {
       const scan = await scanContents(
         Buffer.from(long(unit, MAX_SCAN_BYTES)),
         undefined,
