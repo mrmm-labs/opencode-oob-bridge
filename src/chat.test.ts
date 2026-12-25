@@ -1564,13 +1564,25 @@ describe("chat from Telegram: the reaction follows the message", () => {
       r.tg.message(CHAT, "run the tests", undefined, 9001)
       await reactions(r, 2)
       await turn(r, "all green")
-      await reactions(r, 3)
-      await flushLog()
-      const stages = (await readFile(logFile, "utf8"))
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => JSON.parse(l))
-        .filter((l) => l.event === "telegram_reaction")
+      // A line is written after Telegram answers, so wait for the log, not for the server.
+      // A reaction of an earlier test may land here too: only this message's count.
+      const logged = async () => {
+        await flushLog()
+        return (await readFile(logFile, "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+          .filter(
+            (l) =>
+              l.event === "telegram_reaction" &&
+              l.message_id === r.tg.lastMessageId,
+          )
+      }
+      let stages = await logged()
+      for (const end = Date.now() + 3000; stages.length < 3; await sleep(10)) {
+        assert.ok(Date.now() < end, "three reactions logged")
+        stages = await logged()
+      }
       assert.deepEqual(
         stages.map((l) => l.stage),
         ["received", "sent", "done"],

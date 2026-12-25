@@ -8,7 +8,10 @@ import type { AddressInfo } from "node:net"
 
 export type Call = { method: string; token: string; body: any }
 
-export async function fakeTelegram(token = "123456:TESTTOKEN") {
+let bots = 0
+
+/** Each fake is a bot of its own: the connector lets one loop at a time poll a bot, across tests too. */
+export async function fakeTelegram(token = `123456:TESTTOKEN${bots++ || ""}`) {
   const calls: Call[] = []
   const updates: Array<Record<string, unknown> & { update_id: number }> = []
   const failures: Array<{
