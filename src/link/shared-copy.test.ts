@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { describe, it } from "node:test"
 
 describe("the relay's copies of the shared modules", () => {
-  for (const f of ["frame.ts", "initdata.ts"])
+  for (const f of ["frame.ts", "initdata.ts", "logline.ts"])
     it(
       f + " is the bridge's file: run 'pnpm --dir relay sync' after a change",
       async () => {

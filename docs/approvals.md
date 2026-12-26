@@ -189,8 +189,8 @@ with `reason_code: bridge_restart`, and the caller may retry with the same idemp
 - **Rate limit.** Per caller: at most 3 pending requests and 12 per hour by default (`rate_limited`).
   A global cap protects the chat from a looping caller.
 - **Redaction.** Messages and bridge logs use the same redaction as every other push.
-- **Audit stays with the caller.** The bridge logs request id, caller, class, decision and level, with
-  masked text, to its own log. The authoritative record is the caller's (hash-chained where the
+- **Audit stays with the caller.** The bridge logs request id, caller, class, decision and level
+  (`approval_level`), with masked text, to its own log. The authoritative record is the caller's (hash-chained where the
   caller has such a log). It must include the level used, the mode, and the answer's `sig` or its hash.
 
 ### 5.3 Channels

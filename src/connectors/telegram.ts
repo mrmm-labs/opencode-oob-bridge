@@ -2847,7 +2847,7 @@ export class TelegramConnector implements Connector {
           continue
         }
         this.fail(err)
-        log("telegram_media", { outcome: "failed", mime: ref.mime })
+        log("telegram_media", { outcome: "failed", mime: ref.mime }, "warn")
         await notice("Could not download that file from Telegram.")
         continue
       }

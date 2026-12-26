@@ -156,7 +156,11 @@ export class StationPanel {
       log("station_tap", { station: e.id, ok: out.ok === true })
       if (out.ok !== true) toast = `⚠ ${toast}`
     } catch {
-      log("station_tap", { station: e.id, ok: false, reason: "unreachable" })
+      log(
+        "station_tap",
+        { station: e.id, ok: false, reason: "unreachable" },
+        "warn",
+      )
       // Never tried again and never queued: the person taps again if they still want it.
       toast = `⚠ ${this.name(e)} did not answer; it may not have been done.`
     }

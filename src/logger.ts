@@ -1,6 +1,7 @@
 import { appendFile, mkdir, rename, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 
+import { levelOf, ownFields, type Level } from "./link/logline.ts"
 import { legacy, logPath } from "./paths.ts"
 import { filterSecrets } from "./filter.ts"
 
@@ -23,11 +24,15 @@ export function logTarget(env: NodeJS.ProcessEnv = process.env) {
  * Every line goes through the secret filter. Nothing is written to stdout or
  * stderr, which the TUI owns.
  */
-export function log(event: string, fields: Record<string, unknown> = {}): void {
+export function log(
+  event: string,
+  fields: Record<string, unknown> = {},
+  level: Level = levelOf(event),
+): void {
   const path = logTarget()
   if (!path) return
   const line = filterSecrets(
-    `${JSON.stringify({ t: new Date().toISOString(), event, ...fields })}\n`,
+    `${JSON.stringify({ ts: new Date().toISOString(), level, svc: "opencode-oob-bridge", event, ...ownFields(fields) })}\n`,
   )
   chain = chain
     .then(async () => {

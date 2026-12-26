@@ -372,7 +372,7 @@ export class Approvals {
       id,
       caller,
       class: cls,
-      level,
+      approval_level: level,
       channel: ch.id,
     })
     return { status: 201, body: this.view(rec) }
@@ -964,7 +964,7 @@ export class Approvals {
       caller: rec.caller,
       class: rec.request.action_class,
       decision,
-      level,
+      approval_level: level,
       reason_code: reasonCode,
       channel: rec.channel?.id,
     })

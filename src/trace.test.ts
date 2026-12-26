@@ -266,8 +266,11 @@ describe("log.level", () => {
   it("info writes every outcome, with the trace id, and no steps", async () => {
     const l = await run("info")
     assert.deepEqual(
-      l.map((x) => x.outcome),
-      ["delivered", "error"],
+      l.map((x) => [x.outcome, x.level]),
+      [
+        ["delivered", "info"],
+        ["error", "warn"],
+      ],
     )
     assert.ok(l.every((x) => /^[0-9a-f]{32}$/.test(x.trace_id)))
     assert.ok(l.every((x) => x.event === "telegram_inbound"))
@@ -277,6 +280,7 @@ describe("log.level", () => {
     const l = await run("debug")
     const step = l.find((x) => x.event === "trace_step")
     assert.ok(step)
+    assert.equal(step.level, "debug")
     assert.equal(
       step.trace_id,
       l.find((x) => x.outcome === "delivered")!.trace_id,
