@@ -406,7 +406,7 @@ export class Traces {
     event: string,
     fields: Record<string, unknown>,
   ): void {
-    if (RANK[lvl] <= RANK[this.level]) log(event, fields)
+    if (RANK[lvl] <= RANK[this.level]) log(event, fields, lvl)
   }
 }
 

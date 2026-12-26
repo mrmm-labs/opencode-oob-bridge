@@ -3,6 +3,7 @@
 # An exception with an issue and an end date is a gap. One with neither does not fit this repo.
 # Factor 1 proves the plugin only: the relay does not name its version.
 # Factor 5 proves the plugin only: a command compares an install with its release, and nothing does that for the relay.
+# Factor 9 proves the relay only: the plugin has no process of its own, it stops with its host.
 factors:
   1:
     {
@@ -162,23 +163,10 @@ exceptions:
     }
   - {
       factor: 11,
-      covers:
-        [
-          "src/logger.ts: log lines have no ts, level, svc",
-          "relay/src/log.ts: log lines have no ts, level, svc",
-        ],
-      reason: "the lines have t and event only",
-      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/256",
-      until: 2027-02-28,
-    }
-  - {
-      factor: 11,
       covers: ["src/logger.ts: logs to a file with appendFile"],
       reason: "the screen of the host owns stdout and stderr, so the plugin logs to a file",
-      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/257",
-      until: 2027-02-28,
     }
   - {
       factor: 12,
-      reason: "there is no migration, repair or one-off command to ship",
+      reason: "there is no migration or repair to ship; the one command, verify-install, only reads",
     }

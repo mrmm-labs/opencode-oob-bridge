@@ -805,7 +805,8 @@ message can be followed from `getUpdates` to the reaction.
 - **`/oob trace [n]`** (TUI) and **`/trace [n]`** (Telegram) list the last `n` (default 5, at most 20) newest first: when, direction (`←` in, `→` out), kind, ids, outcome, time and the path
   with each step's duration. `/oob status` shows the counters (received, delivered, refused,
   dropped, retried, sent, failed, queue depth) and the last error.
-- **Log lines:** `telegram_inbound` per update and `outbound` per send, with `trace_id`.
+- **Log lines:** every line is JSON with `ts` (ISO time), `level` (`debug`, `info`, `warn` or
+  `error`), `svc` (`opencode-oob-bridge`) and `event`. `telegram_inbound` per update and `outbound` per send, with `trace_id`.
   `log.level` is `warn` (failures only), `info` (default: every outcome) or `debug` (also a
   `trace_step` line per step).
 - **Spans** (when `otel.endpoint` is set): `oob.update` or `oob.outbound` with child
