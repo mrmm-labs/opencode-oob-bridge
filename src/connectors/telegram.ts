@@ -322,7 +322,7 @@ const OPEN_MARK = "🟢 "
 const marked = (name: string, on: boolean): string =>
   on && !name.startsWith(OPEN_MARK) ? truncate(OPEN_MARK + name, 128) : name
 /** An idle close waits this long after the bridge reopened a topic. */
-const REOPEN_DWELL_MS = 10 * 60_000
+export const REOPEN_DWELL_MS = 10 * 60_000
 /** The most of a session title a tag shows. */
 const TAG_MAX = 60
 const SHARED_HINT =

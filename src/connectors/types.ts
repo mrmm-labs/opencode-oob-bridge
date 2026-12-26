@@ -22,6 +22,7 @@ export type NotClosed =
   | "a close is already running"
   | "the chat has no topics, or could not be read"
   | "switched off"
+  | "the session is working"
   | "reopened a moment ago"
   | "the person is present"
   | "rate limited"

@@ -1811,7 +1811,7 @@ export class Bridge {
           .filter((p) => p.state === "pending")
           .map((p) => p.rootSessionID),
       )
-      for (const c of this.active()) {
+      for (const c of this.topicChannels()) {
         if (!c.closeTopic) continue
         const ids = await this.safely(c, async () => c.topicSessions?.())
         for (const id of ids ?? []) {
@@ -1878,8 +1878,7 @@ export class Bridge {
       this.store
         .list()
         .some((p) => p.state === "pending" && p.rootSessionID === id)
-    const sb = this.sbChannel ? [this.sbChannel] : []
-    for (const ch of [...this.active(), ...sb]) {
+    for (const ch of this.topicChannels()) {
       const entries = await this.safely(ch, async () => ch.topicEntries?.())
       for (const e of entries ?? []) {
         const name = e.name ?? e.id.slice(-6)
@@ -2755,17 +2754,22 @@ export class Bridge {
 
   private sbChannel?: Connector
 
+  /** Who keeps topics: the channels run here, and under `sb` the core. */
+  private topicChannels(): Connector[] {
+    return [...this.active(), ...(this.sbChannel ? [this.sbChannel] : [])]
+  }
+
   /** A chat command, pick or follow-up under `sb`: the guard path of the connectors (`Commands.run`). */
   sbCommand(m: Inbound, ch: Connector): Promise<Outcome | undefined> {
-    this.sbChannel = ch
     return this.commands.run(ch, m, { outcome: "" })
   }
 
   private statusSink?: (s: StatusReport) => Promise<void>
 
-  /** Hands every change of a session's status to `fn` (the `sb` transport keeps the status card and topic). */
-  onStatus(fn: (s: StatusReport) => Promise<void>): void {
+  /** Hands every change of a session's status to `fn` (the `sb` transport keeps the status card and topic, in `topics`). */
+  onStatus(fn: (s: StatusReport) => Promise<void>, topics?: Connector): void {
     this.statusSink = fn
+    this.sbChannel = topics
   }
 
   private reportStatus(state: SessionState, closed?: boolean): void {

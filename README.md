@@ -1161,6 +1161,11 @@ channels, and it runs what the core sends back.
   200, 256 KB and 24 hours), so an answer after a restart is applied. What cannot be applied (a command cut short by a
   restart, a message with files, an answer nothing waits for) is said in the session's topic by kind and time, with a
   core bridge module that sends that notice.
+- The topic of a quiet session closes as with `direct`: same exceptions, same `topics.closeHeadless`, `topics.closeIdle`
+  and `topics.closeIdleMinutes`, read from the first `telegram` channel in `channels` (their defaults without one). The
+  bridge only asks the core to close it and is not told whether that worked. The last card of each topic is kept in
+  `sb-topics.json` in the state directory (private to the user, at most 200, 256 KB and 30 days), so a topic left open
+  before a restart still closes and a closed one is not closed again.
 - `/oob status` and the sidebar show the transport's lines: the bridge's queue and the core's
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.

@@ -14,6 +14,7 @@ import {
 import type { Config } from "./config.ts"
 import { filterSecrets } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
+import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
 import type { Actions } from "./core/actions.ts"
 import { type Question } from "./inbound.ts"
 import type {
@@ -29,6 +30,9 @@ import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
 import { traces } from "./trace.ts"
+
+/** How long a topic is remembered after its last card. */
+const TOPIC_AGE_MS = 30 * 24 * 3_600_000
 
 type Remote = Config["permissions"]["remote"]
 type Choice = "once" | "always" | "reject"
@@ -225,6 +229,8 @@ export type Sb = {
   turn(t: TurnReport): Promise<void>
   /** Publishes a session's status card, topic name and state, when one of them changed. */
   status(s: StatusReport): Promise<void>
+  /** The topics the core keeps, for `/topics` and the idle close. */
+  topics: Connector
   /** Where the bridge's files go. */
   files: Outlet
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
@@ -441,7 +447,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     }
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
-  const tails = new Map<string, Promise<void>>()
+  const tails = new Map<string, Promise<unknown>>()
   const silent = async (session: string, asked = false) => {
     try {
       return (await d.excluded?.(session, asked)) ?? false
@@ -451,7 +457,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       return true
     }
   }
-  const inOrder = (session: string, fn: () => Promise<void>) => {
+  const inOrder = <T>(session: string, fn: () => Promise<T>): Promise<T> => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
     // one failure must not stop what comes after it
     tails.set(
@@ -474,9 +480,28 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     closed?: boolean
     busy: boolean
   }
-  const shown = new Map<string, Status>()
-  const status = ({ state, title, closed }: StatusReport) => {
+  const kept = await openStore<Status>(
+    d.dir ? join(d.dir, "sb-topics.json") : undefined,
+    now,
+    d.log,
+    TOPIC_AGE_MS,
+  )
+  const shown = new Map<string, Status>(kept.entries())
+  const reopenedAt = new Map<string, number>()
+  const remember = (session: string, s: Status) => {
+    shown.set(session, s)
+    return kept.set(session, session, s)
+  }
+  const switches = (
+    Object.values(d.cfg.channels).find((c) => c.type === "telegram")?.options as
+      | TelegramConfig
+      | undefined
+  )?.topics
+  const status = ({ state, title, closed: asked }: StatusReport) => {
     const session = state.id
+    // the only close a card asks for is the one of a headless session that ended
+    const closed =
+      asked && switches?.closeHeadless === false ? undefined : asked
     if (gone.has(session)) return Promise.resolve()
     const next: Status = {
       text: plain(renderStatus({ ...state, watch: undefined })).slice(0, 1000),
@@ -492,7 +517,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         if (!last || (!last.busy && !closed)) return
         data = { ...last, busy: false, ...(closed ? { closed } : {}) }
       }
-      if (JSON.stringify(data) === JSON.stringify(last)) return
+      // the core keeps a topic closed until told otherwise, so a card alone does not reopen it here either
+      const after: Status =
+        data.closed === undefined && last?.closed
+          ? { ...data, closed: true }
+          : data
+      if (JSON.stringify(after) === JSON.stringify(last)) return
       try {
         await publish("local.opencode.session.status", {
           session,
@@ -500,7 +530,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           ...data,
         })
         // only what went out: after a failure the topic is still the one shown before
-        shown.set(session, data)
+        if (last?.closed && !after.closed) reopenedAt.set(session, now())
+        await remember(session, after)
       } catch {
         d.log("sb_status_failed", { session })
       }
@@ -525,7 +556,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     })
     return sent
   }
-  // What the commands need of a connector. `/topics` sees the topics this process published a status for.
+  // What the commands need of a connector. `/topics` and the idle close see the topics a status was published for, also before a restart.
   const channel = {
     id: "sb",
     type: "sb",
@@ -538,26 +569,47 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         name: s.title,
         closed: !!s.closed,
       })),
-    closeTopic: async (session: string): Promise<CloseResult> => {
-      const failed = (reason: NotClosed): CloseResult => {
-        d.log("sb_close_failed", { session, reason })
-        return { ok: false, reason }
-      }
-      const last = shown.get(session)
-      if (!last) return failed("no open topic is recorded")
-      const data = { ...last, busy: false, closed: true }
-      try {
-        await publish("local.opencode.session.status", {
-          session,
-          id: randomUUID(),
-          ...data,
-        })
-      } catch {
-        return failed("the message core did not take it")
-      }
-      shown.set(session, data)
-      return { ok: true, sent: true }
-    },
+    topicSessions: async () =>
+      switches?.closeHeadless === false && switches.closeIdle === false
+        ? []
+        : [...shown].filter(([, s]) => !s.closed).map(([id]) => id),
+    settleMs: () => (switches?.closeIdleMinutes ?? 30) * 60_000,
+    closeTopic: (
+      session: string,
+      why: "start" | "ended" | "idle" | "tidy",
+    ): Promise<CloseResult> =>
+      inOrder(session, async () => {
+        const off =
+          why === "idle"
+            ? switches?.closeIdle === false
+            : why !== "tidy" && switches?.closeHeadless === false
+        if (off) return { ok: false, reason: "switched off" }
+        if (
+          why === "idle" &&
+          now() - (reopenedAt.get(session) ?? -Infinity) < REOPEN_DWELL_MS
+        )
+          return { ok: false, reason: "reopened a moment ago" }
+        const failed = (reason: NotClosed): CloseResult => {
+          d.log("sb_close_failed", { session, reason })
+          return { ok: false, reason }
+        }
+        const last = shown.get(session)
+        if (!last || last.closed) return failed("no open topic is recorded")
+        // it may have started while this waited its turn
+        if (d.busy?.(session)) return failed("the session is working")
+        const data = { ...last, busy: false, closed: true }
+        try {
+          await publish("local.opencode.session.status", {
+            session,
+            id: randomUUID(),
+            ...data,
+          })
+        } catch {
+          return failed("the message core did not take it")
+        }
+        await remember(session, data)
+        return { ok: true, sent: true }
+      }),
   } as unknown as Connector
   const chats = sbChat({
     run: async (m, ch) => d.command?.(m, ch),
@@ -621,11 +673,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const cancel = (d.schedule ?? every)(republish)
 
   const deleted = async (session: string) => {
+    shown.delete(session)
+    void kept.delete(session)
     const reader = readers.get(session)
     if (!reader) return
     gone.add(session)
     readers.delete(session)
-    shown.delete(session)
     await reader.stop()
     await publish("local.opencode.session.deleted", { session }).catch(() =>
       d.log("sb_chat_failed", { session }),
@@ -649,6 +702,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     republish,
     turn: report,
     status,
+    topics: channel,
     async input({ source, at, until }) {
       try {
         // not traced: it repeats every few seconds and would push the messages out of `/trace`
