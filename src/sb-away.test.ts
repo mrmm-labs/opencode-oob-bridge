@@ -10,8 +10,8 @@ import { sleep } from "./util.ts"
 
 async function rig(more: Record<string, unknown> = {}) {
   const cfg = parseConfig({
-    ...more,
     chat: { stream: false },
+    ...more,
     away: { lock: true, sleep: true },
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
@@ -67,7 +67,7 @@ async function rig(more: Record<string, unknown> = {}) {
   return { bridge, router, state, turns, seen, turn, tick }
 }
 
-// homelab-central-chat D16: the Mac core alone decides away.
+// The core alone decides away.
 describe("bridge: sb publishes input and gates nothing", () => {
   it("reports a turn while the operator is here, but not of a session turned off", async () => {
     const r = await rig()
@@ -108,6 +108,67 @@ describe("bridge: sb publishes input and gates nothing", () => {
     await r.turn("Done")
     assert.equal(r.turns.at(-1)?.text, "Done")
     await r.bridge.stop()
+  })
+
+  it("publishes no more text of a session turned off during a turn", async () => {
+    for (const end of ["interrupted", "failed", "succeeded", "next step"]) {
+      const r = await rig({ chat: { stream: true } })
+      const texts: unknown[] = []
+      const mod = {
+        socketCore: () => ({}),
+        startBridgeClient: () => ({
+          publish: async (type: string, data: { text: string }) => {
+            if (type === "local.opencode.turn.text") texts.push(data.text)
+          },
+          view: async () => [],
+          stop: async () => {},
+        }),
+        BridgeReader: class {
+          stop = async () => {}
+        },
+      } as unknown as SbModule
+      const sb = (await startSb({
+        cfg: parseConfig({
+          transport: "sb",
+          sb: { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" },
+          channels: {
+            ntfy: {
+              server: "http://127.0.0.1:9",
+              topics: { out: "o", in: "i" },
+            },
+          },
+        }) as Config,
+        actions: {} as never,
+        log: () => {},
+        load: async () => mod,
+        excluded: (id) => r.bridge.excluded(id),
+      }))!
+      r.bridge.onTurn(sb.turn)
+      const on = async (type: string, data = {}) => {
+        await r.bridge.onEvent({
+          type,
+          data: { sessionID: "root", ...data },
+        } as never)
+        await sleep(5)
+      }
+      const text = (id: string, said: string) =>
+        on("session.text.ended", {
+          assistantMessageID: id,
+          ordinal: 0,
+          text: said,
+        })
+      await on("session.execution.started")
+      await text("m1", "Shown")
+      assert.deepEqual(texts, ["Shown"], end)
+      r.bridge.setWatch("root", "off")
+      assert.equal(r.bridge.chatEnabled("root"), true)
+      await text("m1", "Shown, then private")
+      if (end === "next step") await text("m2", "Private too")
+      else await on("session.execution." + end)
+      assert.deepEqual(texts, ["Shown"], end)
+      await sb.stop()
+      await r.bridge.stop()
+    }
   })
 
   // as direct mode: onForm and onPermission send nothing unless the session routes

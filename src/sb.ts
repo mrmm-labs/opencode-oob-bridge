@@ -430,11 +430,14 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     tails.set(session, p)
     return p
   }
-  const report = (t: TurnReport) => {
-    // its buttons are read on the session's own name
-    if (t.card) ensure(t.session)
-    return inOrder(t.session, () => publishTurn(t))
-  }
+  const report = (t: TurnReport) =>
+    inOrder(t.session, async () => {
+      // The session may be turned off while its turn runs or its text waits here.
+      if (await silent(t.session)) return
+      // its buttons are read on the session's own name
+      if (t.card) ensure(t.session)
+      await publishTurn(t)
+    })
   type Status = {
     text: string
     title: string
