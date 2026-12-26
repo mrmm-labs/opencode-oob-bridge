@@ -121,6 +121,31 @@ Then copy [`oob-bridge.example.jsonc`](oob-bridge.example.jsonc) to
 `~/.config/opencode/oob-bridge.jsonc` and restart OpenCode. **Without a config file the plugin does
 nothing and opens no connection.**
 
+### Checking the installed files
+
+```sh
+node dist/verify-install.js              # the install this file is in
+node dist/verify-install.js /path/to/it  # another one, also of a release without this command
+```
+
+It reads the version in the `package.json` of the install, downloads the archive of that release and
+its `.sha256` from this repository on GitHub, checks the one against the other, and compares each file
+with the installed one. It needs Node 24 and the network, changes nothing, and never runs by itself.
+
+| Answer                 | Exit code | Meaning                                                                                                                             |
+| ---------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `same as release`      | 0         | Every file of the release is there with the same content, and there is no other file.                                               |
+| `differs from release` | 1         | Each file that is `changed`, `missing` or `extra` is listed.                                                                        |
+| `cannot tell`          | 2         | A git checkout, no such release, no network, or an archive that fails its sha256 or is not safe to read. Never read this as "same". |
+
+- **Not compared:** `node_modules`, `package-lock.json`, `pnpm-lock.yaml` and `bun.lock` at the top of
+  the install, which installing the dependencies adds. The answer names those it found. File modes are not
+  compared either.
+- **What it proves:** the files are those GitHub serves for that release now. The archive and its sha256
+  come from the same place, so it does not prove who built the release, or that it was not replaced there.
+- **An install you do not trust** can hold a changed copy of the command, or name an older version. Run
+  the command from another copy, and read which release the answer names.
+
 ## Configuration
 
 ```jsonc
