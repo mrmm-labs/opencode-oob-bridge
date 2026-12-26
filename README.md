@@ -1122,16 +1122,21 @@ channels, and it runs what the core sends back.
   lock (with `away.lock`), of a sleep (with `away.sleep`), and of `/afk` or `/back` given at the Mac, and holds nothing back itself. A session turned off, or left out by the
   rules with chat off, publishes no question, permission or turn, as in `direct`. Update the core first: an older one
   holds nothing for a chat and refuses the new `/afk` report.
-- A finished turn is reported too: the final answer (only with chat on and a turn that did not fail or had text shown,
-  redacted by `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers
-  (outcome, files, lines added and removed, seconds) under the same `turnCard` rules as `direct`.
-  The card also carries its buttons (Diff and Stop; with chat on also Continue, QA and Update), the changed file
-  names (at most 15, none with `chat.redact` mode `title`) and, with chat on, the end of the reply. A tap is answered
-  in the session's topic by the diff's files or a line saying what came of it.
+- A finished turn is reported too, only with chat on (with chat off nothing made from the answer leaves the
+  Mac, as in `direct`): the final answer (unless the turn failed with no text shown, redacted by
+  `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers (outcome, files, lines
+  added and removed, seconds) under the same `turnCard` rules as `direct`. The card also carries its buttons
+  (Diff, Continue, QA, Update, Stop), the changed file names (at most 15, none with `chat.redact` mode
+  `title`) and the end of the reply. A tap is answered in the session's topic by the diff's files or a line
+  saying what came of it; after chat is turned off, a card sent before still takes Diff and Stop.
 - A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
   closes.
+- Chat commands run through the same checks as in direct mode (chat on, `chat.deny`, busy, confirmation).
+  The core keeps no command list: the bridge answers each with a reply, with up to 12 buttons, a longer list
+  is named in the text to be typed. `/interrupt` and `/undo` ask first. This needs a core whose OpenCode
+  bridge module passes every command, the card-tap flag and the message id to the bridge.
 - Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads
   from) is set: `oob_send_file` and the diff (images and `changes.patch`) are written there
   (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files

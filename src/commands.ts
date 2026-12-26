@@ -760,6 +760,14 @@ export class Commands {
     agent: string,
     info: Info,
   ): Promise<Outcome> {
+    // the session would be out of reach of every later command
+    const facts = await this.d.host.session(root)
+    if (this.d.denied({ ...facts, agent }))
+      return this.done(
+        info,
+        "denied",
+        no(`chat.deny blocks the agent ${agent}: not switched.`),
+      )
     await this.d.actions.switchAgent(root, agent)
     return this.done(
       info,

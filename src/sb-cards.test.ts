@@ -102,7 +102,13 @@ async function rig(more: Record<string, unknown> = {}, ...watch: [boolean?]) {
     published.filter(([t]) => t === "local.opencode." + type).map(([, d]) => d)
   const tap = async (name: string) => {
     published.length = 0
-    await hosts[0]!.command({ session: "root", name, args: [], by: "op" })
+    await hosts[0]!.command({
+      session: "root",
+      name,
+      args: [],
+      by: "op",
+      card: true,
+    })
     await sleep(10)
   }
   const stop = async () => {
@@ -173,14 +179,13 @@ describe("bridge: sb card buttons run", () => {
     await r.stop()
   })
 
-  it("keeps the answer out of the card of a chat-off session", async () => {
+  it("publishes no text and no card of a chat-off session's turn", async () => {
     const r = await rig()
     await r.bridge.setChat("root", false)
     r.published.length = 0
     await r.turn()
-    const card = r.of("turn.card")[0]!
-    assert.equal(card.summary, undefined)
-    assert.deepEqual(card.commands, ["diff", "stop"])
+    assert.deepEqual(r.of("turn.card"), [])
+    assert.deepEqual(r.of("turn.text"), [])
     await r.stop()
   })
 
