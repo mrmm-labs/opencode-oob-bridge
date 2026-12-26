@@ -2684,6 +2684,17 @@ export class Bridge {
     return next
   }
 
+  /** Turned off or left out by the rules (`Router.excluded`), from what the host knows of the session. */
+  async excluded(root: string): Promise<boolean> {
+    const s = await this.host.session(root)
+    return this.router.excluded({
+      id: root,
+      agent: s?.agent,
+      directory: s?.directory,
+      chat: this.chat.has(root),
+    })
+  }
+
   private statusSink?: (s: StatusReport) => Promise<void>
 
   /** Hands every change of a session's status to `fn` (the `sb` transport keeps the status card and topic). */

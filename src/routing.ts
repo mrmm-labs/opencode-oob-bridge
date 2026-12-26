@@ -421,9 +421,21 @@ export class Router {
     if (on) return { routes: true, mode: "on", reason: "manual-on" }
     if (root.chat) return auto(true, "chat")
     if (this.cfg.rules.length === 0) return auto(true, "away-no-rules")
-    for (const rule of this.cfg.rules)
-      if (await this.matches(rule, root)) return auto(true, "rule-match")
+    if (await this.ruled(root)) return auto(true, "rule-match")
     return auto(false, "no-rule-match")
+  }
+
+  /** Turned off, or left out by the rules: the same whether the operator is away or here. */
+  async excluded(root: SessionFacts): Promise<boolean> {
+    const on = this.manual.get(root.id)?.on
+    if (on !== undefined) return !on
+    return !root.chat && this.cfg.rules.length > 0 && !(await this.ruled(root))
+  }
+
+  private async ruled(root: SessionFacts): Promise<boolean> {
+    for (const rule of this.cfg.rules)
+      if (await this.matches(rule, root)) return true
+    return false
   }
 
   private async matches(rule: Rule, s: SessionFacts): Promise<boolean> {

@@ -1123,7 +1123,9 @@ channels, and it runs what the core sends back.
   names (at most 15, none with `chat.redact` mode `title`) and, with chat on, the end of the reply. A tap is answered
   in the session's topic by the diff's files or a line saying what came of it.
 - A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
-  watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle.
+  watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
+  turned off, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
+  closes.
 - Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads
   from) is set: `oob_send_file` and the diff (images and `changes.patch`) are written there
   (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files

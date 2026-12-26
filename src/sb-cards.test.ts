@@ -18,8 +18,9 @@ const file = (name: string) => ({
 
 type Run = { command(c: unknown): Promise<void> }
 
-async function rig() {
+async function rig(more: Record<string, unknown> = {}, ...watch: [boolean?]) {
   const cfg = parseConfig({
+    ...more,
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
@@ -39,7 +40,8 @@ async function rig() {
   }
   const router = new Router(cfg, async () => true)
   router.setAfk("on", Infinity)
-  router.set("root", true)
+  const on = watch.length ? watch[0] : true
+  router.set("root", on)
   const bridge = new Bridge(cfg, host, [], new PendingStore(), router)
   const published: [string, Record<string, unknown>][] = []
   const hosts: Run[] = []
@@ -65,13 +67,14 @@ async function rig() {
     card: (s, what) => bridge.cardCommand(s, what),
     log: () => {},
     load: async () => mod,
+    excluded: (s) => bridge.excluded(s),
     schedule: () => () => {},
   }))!
   bridge.onTurn((t) => sb.turn(t))
   bridge.onStatus((s) => sb.status(s))
   bridge.onFiles(sb.files)
   bridge.start()
-  await bridge.setChat("root", true)
+  if (on) await bridge.setChat("root", true)
   const ev = async (type: string, data: Record<string, unknown> = {}) => {
     await bridge.onEvent({
       type,
@@ -101,7 +104,7 @@ async function rig() {
     await bridge.stop()
     await sb.stop()
   }
-  return { bridge, ev, turn, tap, of, prompts, published, stop }
+  return { router, bridge, ev, turn, tap, of, prompts, published, stop }
 }
 
 describe("bridge: sb card buttons run", () => {
@@ -179,6 +182,37 @@ describe("bridge: sb card buttons run", () => {
     const idle = r.of("session.status").at(-1)!
     assert.equal(idle.busy, false)
     assert.equal(idle.closed, undefined)
+    await r.stop()
+  })
+
+  it("publishes no title of a session turned off or left out by the rules", async () => {
+    for (const [rules, on] of [
+      [undefined, false],
+      [[{ directory: "/w/other" }], undefined],
+    ] as const) {
+      const r = await rig(rules && { rules }, on)
+      await r.turn()
+      assert.deepEqual(r.of("session.status"), [], String(on))
+      await r.stop()
+    }
+  })
+
+  it("only winds down the card of a session turned off after it was shown", async () => {
+    const r = await rig()
+    await r.ev("session.execution.started")
+    const working = r.of("session.status").at(-1)!
+    await r.bridge.setChat("root", false)
+    await sleep(10)
+    r.published.length = 0
+    r.bridge.setWatch("root", "off")
+    await sleep(10)
+    await r.turn()
+    const after = r.of("session.status")
+    assert.equal(after.length, 1)
+    // the text it was last shown with, no longer busy
+    assert.equal(after[0]!.busy, false)
+    assert.equal(after[0]!.title, working.title)
+    assert.doesNotMatch(String(after[0]!.text), /Idle/)
     await r.stop()
   })
 })

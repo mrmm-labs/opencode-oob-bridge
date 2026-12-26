@@ -268,6 +268,8 @@ export type SbDeps = {
   dir?: string
   load?: (module: string) => Promise<SbModule>
   now?: () => number
+  /** Whether the session is turned off or left out by the rules: its title and status are not published then. */
+  excluded?: (session: string) => Promise<boolean>
   /** The sessions chat is on for now. */
   chats?: () => string[]
   /** Runs `fn` every `REPUBLISH_MS`; returns what cancels it. */
@@ -422,20 +424,32 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     if (t.card) ensure(t.session)
     return inOrder(t.session, () => publishTurn(t))
   }
-  const shown = new Map<string, string>()
+  type Status = {
+    text: string
+    title: string
+    closed?: boolean
+    busy: boolean
+  }
+  const shown = new Map<string, Status>()
   const status = ({ state, title, closed }: StatusReport) => {
     const session = state.id
     if (gone.has(session)) return Promise.resolve()
-    const data = {
+    const next: Status = {
       text: plain(renderStatus({ ...state, watch: undefined })).slice(0, 1000),
       title,
       ...(closed === undefined ? {} : { closed }),
       busy: state.state === "working",
     }
-    const key = JSON.stringify(data)
-    if (shown.get(session) === key) return Promise.resolve()
-    shown.set(session, key)
     return inOrder(session, async () => {
+      let data = next
+      const last = shown.get(session)
+      if (await d.excluded?.(session)) {
+        // nothing new of it: a card already shown only stops being busy, or closes
+        if (!last || (!last.busy && !closed)) return
+        data = { ...last, busy: false, ...(closed ? { closed } : {}) }
+      }
+      if (JSON.stringify(data) === JSON.stringify(last)) return
+      shown.set(session, data)
       try {
         await client.publish("local.opencode.session.status", {
           session,
