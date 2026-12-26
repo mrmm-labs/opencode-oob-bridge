@@ -582,7 +582,7 @@ It is part of the bridge's own Telegram connector: it is not there with `transpo
 
 With `permissions.remote` at `once` or `all`, the permission message carries buttons: **Allow once** and **Deny**, and with `all` also **Always** (which writes a saved rule, so it needs `all`). The reply is made through OpenCode's permission reply; the message then shows who answered, from which channel and when, and the log records the session, the action, the choice, the channel and the time. Leave it `off` unless you accept that whoever controls the paired chat can allow what the session asks for; the first answer wins, from the phone or the TUI.
 
-The message shows the tool's input next to what it asks for, and **Always** only with the patterns it would keep allowing. Only a request that carries all of the tool's input can be allowed from the phone: an MCP tool, `webfetch`, `websearch`, `glob`, `grep`, reading an MCP resource and generating an image. Shell commands, `read`, `skill`, `subagent`, `external_directory` and any other tool that does not send its whole input can only be denied there. The same goes, and the message says why, when a part is masked, cut or not known to the bridge, when it holds a line break or a character that cannot be seen (it is then written out, as `\u200b`), when it is an `edit` (its diff is not shown), and when it was asked before an update to this version.
+The message shows the tool's input next to what it asks for, and **Always** only with the patterns it would keep allowing. Only a request that carries all of the tool's input can be allowed from the phone: an MCP tool, `webfetch`, `websearch`, `glob`, `grep`, reading an MCP resource and generating an image. Shell commands, `read`, `skill`, `subagent`, `external_directory` and any other tool that does not send its whole input can only be denied there. The same goes, and the message says why, when a part is masked, cut or not known to the bridge, when it holds a line break or a character that cannot be seen (it is then written out, as `\u200b`; combining marks count, so decomposed accents, Hindi, Thai and vowelled Arabic can only be denied there), when it is an `edit` (its diff is not shown), and when it was asked before an update to this version.
 
 ### Diff images
 
@@ -1163,7 +1163,7 @@ channels, and it runs what the core sends back.
   permission whose input is not all in the request (a shell command, for one; see
   [Permissions](#permissions-from-a-channel)) or has a part the bridge does not know, and a permission whose approval
   level asks for more than a tap. A tool's input is shown as lines after the resources. A core without `if_whole` gets
-  every request this way. The Mini App can still answer a request that was only too long for the chat.
+  every request to answer at the Mac, and a permission there has what cannot be seen written out too. The Mini App can still answer a request that was only too long for the chat.
 - A plain message never answers a request; it goes to the session as a prompt. An answer that was not offered is
   refused with a line in the topic. The settings are checked again when the answer comes.
 - A message, answer or command from chat is acknowledged to the core after it was applied, so one the process was

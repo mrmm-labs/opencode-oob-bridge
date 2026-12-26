@@ -1153,9 +1153,12 @@ describe("answers of what the chat showed whole", () => {
         "its options do not fit the chat",
       ],
       [{ options: ["red", "red"] }, "its options do not fit the chat"],
-      [{ options: ["\u00e9", "e\u0301"] }, "its options do not fit the chat"],
+      [{ options: ["file", "\ufb01le"] }, "its options do not fit the chat"],
       [{ options: ["red", "red "] }, "its options do not fit the chat"],
       [{ options: ["red", "red\u200b"] }, UNSEEN],
+      [{ options: ["red", `blue${"\u0335\u0336".repeat(36)}`] }, UNSEEN],
+      [{ options: ["red", "e\u0301"] }, UNSEEN],
+      [{ description: "Which i\u0307?" }, UNSEEN],
       [{ options: ["red", "blue\u{e0061}"] }, UNSEEN],
       [{ options: ["red", "blue\n3. x"] }, UNSEEN],
       [{ options: ["red", { label: "b", description: "\u202ex" }] }, UNSEEN],
@@ -1166,7 +1169,7 @@ describe("answers of what the chat showed whole", () => {
       const q = await r.question(`q${i}`, field)
       assert.equal(q.if_whole, undefined, why)
       assert.ok(q.text.endsWith(NOTE + why), q.text.slice(-120))
-      assert.doesNotMatch(q.text, /[\u200b\u202e\u{e0061}]/u)
+      assert.doesNotMatch(q.text, /[\u0301\u0307\u0335\u200b\u202e\u{e0061}]/u)
       assert.ok(!q.text.includes(SECRET))
       await assert.rejects(r.answer(`q${i}`, "red"), refused)
     }
@@ -1383,7 +1386,7 @@ describe("answers of what the chat showed whole", () => {
       assert.equal(p.resources.at(-1), NOTE + why, name)
       const shown = [p.action, ...p.resources].join("\0")
       assert.ok(!seen || shown.includes(seen), `${name}: ${shown}`)
-      assert.doesNotMatch(shown, /[\n\u200b\u202e\u{e0061}]/u, name)
+      assert.doesNotMatch(shown, /\n|\p{M}|[\u200b\u202e\u{e0061}]/u, name)
       assert.ok(!/aaaaaaaa|hunter22/.test(JSON.stringify(p)), name)
       for (const c of ["once", "always"])
         await assert.rejects(r.answer(`h${i}`, c), refused, name)

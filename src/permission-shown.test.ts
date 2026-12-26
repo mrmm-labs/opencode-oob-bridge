@@ -1,11 +1,21 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { hides } from "./permission-shown.ts"
+import { permissionShown } from "./permission-shown.ts"
 import { mapEvent } from "./sb.ts"
 
-/** One test per class, so that a class the code forgets is still here. */
+/** Letters, numbers, punctuation and symbols that are drawn blank. */
+const BLANK = [
+  0x115f, 0x1160, 0x2800, 0x3164, 0xffa0, 0xfffc, 0x13441, 0x13442, 0x1d159,
+].map((n) => String.fromCodePoint(n))
+const seen = (c: string) =>
+  c === " " ||
+  ([/\p{L}/u, /\p{N}/u, /\p{P}/u, /\p{S}/u].some((r) => r.test(c)) &&
+    !BLANK.includes(c))
+const unseen = (c: string) => !seen(c)
+/** What the random requests draw from, each class as often as the others. */
 const CLASSES = [
+  /\p{M}/u,
   /\p{Cc}/u,
   /\p{Cf}/u,
   /\p{Cs}/u,
@@ -13,10 +23,8 @@ const CLASSES = [
   /\p{Cn}/u,
   /\p{Zl}|\p{Zp}/u,
   /(?! )\p{Zs}/u,
-  /\p{Default_Ignorable_Code_Point}/u,
-  /[\u2800\u{1d159}\u{16fe4}\u{13441}\u{13442}]/u,
+  new RegExp(`[${BLANK.join("")}]`, "u"),
 ]
-const unseen = (c: string) => CLASSES.some((r) => r.test(c))
 
 type Asked = {
   action: string
@@ -35,14 +43,22 @@ const ask = (data: object) =>
   )!.data as Asked
 
 describe("a permission with a character nobody sees", () => {
-  it("is told apart, for every code point", () => {
-    const wrong: string[] = []
-    for (let n = 0; n < 0x110000; n++) {
-      const c = String.fromCodePoint(n)
-      if (hides(`a${c}b`) !== unseen(c)) wrong.push(n.toString(16))
-    }
-    assert.deepEqual(wrong.slice(0, 20), [])
-  })
+  // a test per plane: each has the time limit to itself
+  for (let plane = 0; plane < 17; plane++)
+    it(`is refused, and every other allowed, in plane ${plane}`, () => {
+      const wrong: string[] = []
+      for (let n = plane * 0x10000; n < (plane + 1) * 0x10000; n++) {
+        const c = String.fromCodePoint(n)
+        const { why } = permissionShown({
+          action: "tool",
+          resources: [`a${c}b`],
+          metadata: { input: {} },
+        })
+        if ((why === undefined) !== seen(c)) wrong.push(n.toString(16))
+        if (/\p{Default_Ignorable_Code_Point}/u.test(c)) assert.ok(unseen(c))
+      }
+      assert.deepEqual([wrong.length, wrong.slice(0, 20)], [0, []])
+    })
 
   it("is never allowed, in random requests", () => {
     let seed = 20261226

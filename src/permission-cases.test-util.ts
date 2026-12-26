@@ -12,6 +12,7 @@ const SHELL = "folder, timeout and background are not sent by OpenCode"
 const MASKED = "a value was masked"
 const UNSEEN = "it has a line break or a character that cannot be seen"
 const TAGS = "https://example.com/a\u{e0061}\u{e0062}"
+const PILE = "https://example.com/a" + "\u0335\u0336".repeat(36)
 const SECRET = "sk-" + "a".repeat(30)
 
 /** Shown whole: the lines that must be there next to the resources. */
@@ -35,8 +36,8 @@ export const WHOLE: Array<[string, Record<string, unknown>, string[]]> = [
     "accents, CJK and emoji",
     {
       action: "websearch",
-      resources: ["d\u00e9j\u00e0 e\u0301 東京 한국 ❤️ 👨‍👩‍👧 🇫🇷 1️⃣ 👍🏽"],
-      metadata: { query: "d\u00e9j\u00e0 e\u0301 東京 한국 ❤️ 👨‍👩‍👧 🇫🇷 1️⃣ 👍🏽" },
+      resources: ["d\u00e9j\u00e0 жук سلام 東京 한국 ❤️ 👨‍👩‍👧 🇫🇷 1️⃣ 👍🏽"],
+      metadata: { query: "d\u00e9j\u00e0 жук سلام 東京 한국 ❤️ 👨‍👩‍👧 🇫🇷 1️⃣ 👍🏽" },
       message: "Où ça ? 検索 🎉",
     },
     ["Où ça ? 検索 🎉"],
@@ -101,6 +102,42 @@ export const WHOLE: Array<[string, Record<string, unknown>, string[]]> = [
 type Hidden = [string, Record<string, unknown>, string, string?]
 /** Reject only, the reason, and what the card must show of it. */
 export const HIDDEN: Hidden[] = [
+  [
+    "a pile of overlays in a URL that is its resource",
+    { ...WEB, resources: [PILE], metadata: { url: PILE, format: "text" } },
+    UNSEEN,
+    "https://example.com/a\\u0335\\u0336\\u0335",
+  ],
+  [
+    "a dot over an i",
+    {
+      ...WEB,
+      resources: ["https://example.com/i\u0307"],
+      metadata: { url: "https://example.com/i\u0307", format: "text" },
+    },
+    UNSEEN,
+    "https://example.com/i\\u0307",
+  ],
+  [
+    "a stroke through a slash",
+    {
+      ...WEB,
+      resources: ["https://example.com/\u0338a"],
+      metadata: { url: "https://example.com/\u0338a", format: "text" },
+    },
+    UNSEEN,
+    "https://example.com/\\u0338a",
+  ],
+  [
+    "a decomposed accent",
+    {
+      ...WEB,
+      resources: ["https://example.com/e\u0301"],
+      metadata: { url: "https://example.com/e\u0301", format: "text" },
+    },
+    UNSEEN,
+    "https://example.com/e\\u0301",
+  ],
   [
     "tag characters in a URL that is its resource",
     { ...WEB, resources: [TAGS], metadata: { url: TAGS, format: "text" } },

@@ -89,13 +89,14 @@ export const MASKED = "a value was masked"
 export const HIDES = "it has a line break or a character that cannot be seen"
 
 /**
- * What a person cannot see or that moves other text, by Unicode property: controls, formats, surrogates, private use and
- * unassigned (C), line and paragraph separators, default ignorables, every space but U+0020, and the few symbols and
- * letters that are drawn blank. An emoji of the standard set is matched first, with its joiners and selectors; one
- * spelled with tag characters is not. Built from text: the compiler's target has no `v` flag.
+ * Seen is a letter, a number, punctuation, a symbol, U+0020 or an emoji of the standard set, which is matched first with
+ * its joiners and selectors (one spelled with tag characters is not). All else is unseen, a combining mark too: a pile
+ * of them looks like one. So are the characters of the seen categories that are drawn blank: the four that are default
+ * ignorable (the Hangul fillers), the empty Braille pattern, the object replacement character, the two blank
+ * hieroglyphs and the null notehead. Built from text: the compiler's target has no `v` flag.
  */
 const UNSEEN = new RegExp(
-  String.raw`([\p{RGI_Emoji}--\p{RGI_Emoji_Tag_Sequence}])|[\p{C}\p{Zl}\p{Zp}\p{DI}[\p{Zs}--[\u0020]]\u2800\u{1d159}\u{16fe4}\u{13441}\u{13442}]`,
+  String.raw`([\p{RGI_Emoji}--\p{RGI_Emoji_Tag_Sequence}])|[^\p{L}\p{N}\p{P}\p{S}\u0020]|[\p{DI}\u2800\ufffc\u{13441}\u{13442}\u{1d159}]`,
   "gv",
 )
 const swap = (s: string, to: (c: string) => string) =>

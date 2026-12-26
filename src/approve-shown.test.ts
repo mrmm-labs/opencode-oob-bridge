@@ -538,7 +538,11 @@ describe("a tool's input", () => {
       for (const t of [plainText(card), published[i].message!]) {
         assert.match(t, /Answer at the Mac/, name)
         assert.ok(!seen || t.includes(seen), `${name}: ${t}`)
-        assert.doesNotMatch(t, /[\u200b\u202e\u{e0061}]/u, name)
+        assert.doesNotMatch(
+          t,
+          /[\u0301\u0307\u0335\u0338\u200b\u202e\u{e0061}]/u,
+          name,
+        )
       }
       for (const c of ["once", "always"] as const) {
         const out = await r.bridge.answerPermissionFromClient(id, c)
