@@ -285,7 +285,7 @@ export function createController({
           api.action(
             q.view.session,
             "answer",
-            F.body(q.id, q.view.items, q.draft),
+            F.body(q.view.id, q.view.items, q.draft),
           ),
         )
       } catch (err) {

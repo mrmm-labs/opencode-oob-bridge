@@ -79,6 +79,9 @@ export type ApiDeps = {
   edge?: {
     operator(): number | undefined
     botToken(): string | undefined
+    /** Set when init data is checked by Telegram's signature for this bot, with no bot token. */
+    botId?: number
+    publicKey?: string
     maxAgeSeconds?: number
     now?: () => number
   }
@@ -289,7 +292,13 @@ export function handler(d: ApiDeps) {
       })
     }
     if (a === "approvals") return approvalsRoute(req, res, p, edge)
-    if (get && a === "prompts" && id && !b && /^[A-Za-z0-9]{1,16}$/.test(id)) {
+    if (
+      get &&
+      a === "prompts" &&
+      id &&
+      !b &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(id)
+    ) {
       const v = d.views.prompt(id)
       return v ? send(res, 200, v) : send(res, 404, { error: "not found" })
     }
@@ -412,7 +421,8 @@ export function handler(d: ApiDeps) {
     if (p !== "/v1" && !p.startsWith("/v1/"))
       return send(res, 404, { error: "not found" })
     const operator = d.edge?.operator()
-    const token = d.edge?.botToken()
+    const botId = d.edge?.botId
+    const token = botId === undefined ? d.edge?.botToken() : undefined
     const raw = fromHeader(req.headers.authorization)
     const refuse = (status: 401 | 403, reason: Refusal) => {
       // A refusal the bridge's own set-up causes is not the client's failure: it does not count towards the block.
@@ -422,11 +432,14 @@ export function handler(d: ApiDeps) {
       return send(res, status, { error: reason })
     }
     if (operator === undefined) return refuse(401, "no_operator")
-    if (token === undefined) return refuse(401, "no_bot_token")
+    if (token === undefined && botId === undefined)
+      return refuse(401, "no_bot_token")
     if (raw === undefined) return refuse(401, "missing")
     const v = checkInitData(raw, {
       operator,
       token,
+      botId,
+      publicKey: d.edge?.publicKey,
       maxAgeSeconds: d.edge?.maxAgeSeconds ?? DEFAULT_INIT_AGE_S,
       now: d.edge?.now,
     })

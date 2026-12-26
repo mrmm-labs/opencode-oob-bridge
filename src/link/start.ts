@@ -33,15 +33,18 @@ function botTokenSource(cfg: Config): TokenSource | undefined {
 /** The bot token stays on this machine: it is read here, and only to check init data. */
 export function edgeAuth(cfg: Config, bridge: Bridge) {
   let token: string | undefined
+  // With transport "sb" the bridge runs no channel: who the operator is comes from the settings.
+  const sb = cfg.transport === "sb"
   const edge: NonNullable<ApiDeps["edge"]> = {
-    operator: () => operatorId(bridge),
+    operator: () => (sb ? cfg.miniApp.operator : operatorId(bridge)),
+    botId: sb ? cfg.miniApp.botId : undefined,
     botToken: () => token,
     maxAgeSeconds: cfg.miniApp.maxAgeSeconds,
   }
   return {
     edge,
     async refresh(): Promise<void> {
-      if (token) return
+      if (token || sb) return
       token = await resolveToken(botTokenSource(cfg)).catch((err: Error) => {
         log("link_bot_token_error", { message: err.message })
         return undefined

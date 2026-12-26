@@ -164,6 +164,9 @@
   // "miniApp": {
   //   "url": "https://app.example.com/app/",
   //   "link": "https://t.me/examplebot/app",
+  //   // With "transport": "sb" only: the bot's numeric id and your Telegram user id.
+  //   // "botId": 123456,
+  //   // "operator": 4242,
   // },
 
   // Mask outbound text through a local secret broker's scrub socket (README, "Secret

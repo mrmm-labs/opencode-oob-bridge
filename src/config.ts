@@ -101,7 +101,14 @@ export type Config = {
   /** The core API listener: off unless `bind` is set. */
   core: { bind?: string; port: number }
   /** The Telegram Mini App: opened from Telegram only when `url` is set. */
-  miniApp: { url?: string; link?: string; maxAgeSeconds: number }
+  miniApp: {
+    url?: string
+    link?: string
+    maxAgeSeconds: number
+    /** With `transport: "sb"`: the bot that signs the init data, and the only Telegram user let in. */
+    botId?: number
+    operator?: number
+  }
   /** The dead-man heartbeat: off unless `url` is set. */
   deadman: { url?: string; token?: TokenSource; intervalSeconds: number }
   /** `allowHosts`: exact hostnames, besides loopback and the tailnet, the link may dial over wss. `key`: sent as X-OOB-Link-Key. */
@@ -487,7 +494,14 @@ function parseMiniApp(raw: unknown): Config["miniApp"] | { error: string } {
     maxAgeSeconds > 86_400
   )
     return { error: "miniApp.maxAgeSeconds must be 60 to 86400" }
+  for (const k of ["botId", "operator"] as const) {
+    const n = raw[k]
+    if (n !== undefined && !(Number.isSafeInteger(n) && (n as number) > 0))
+      return { error: `miniApp.${k} must be a positive whole number` }
+  }
   return {
+    ...(raw.botId !== undefined && { botId: raw.botId as number }),
+    ...(raw.operator !== undefined && { operator: raw.operator as number }),
     url: url as string | undefined,
     link: (link as string | undefined)?.replace(/\/+$/, ""),
     maxAgeSeconds,
