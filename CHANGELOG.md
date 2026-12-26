@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.59.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.58.0...v0.59.0) (2026-12-26)
+
+
+### Features
+
+* **log:** give every log line ts, level and svc ([#264](https://github.com/mrmm-labs/opencode-oob-bridge/issues/264)) ([c207f86](https://github.com/mrmm-labs/opencode-oob-bridge/commit/c207f86972152f598ca78bfd3474715b6a19038e))
+* **sb:** run chat commands through the direct-mode guards ([#247](https://github.com/mrmm-labs/opencode-oob-bridge/issues/247)) ([10e130e](https://github.com/mrmm-labs/opencode-oob-bridge/commit/10e130e5409472a16e99aa25220cd81f5e25c1c5))
+* **sb:** sign in to the mini app by Telegram's Ed25519 signature ([#245](https://github.com/mrmm-labs/opencode-oob-bridge/issues/245)) ([24c413d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/24c413df28e6ebb91cb1fd9f04e4c91ed4d73eb2))
+* **verify:** compare an install with the archive of its release ([#265](https://github.com/mrmm-labs/opencode-oob-bridge/issues/265)) ([a46d3b3](https://github.com/mrmm-labs/opencode-oob-bridge/commit/a46d3b35bf78ad0d185e3a9a96ac006e9c251af1))
+
+
+### Bug Fixes
+
+* **away:** a failed ioreg or loginctl is an unknown lock, not "not locked" ([#261](https://github.com/mrmm-labs/opencode-oob-bridge/issues/261)) ([2370aca](https://github.com/mrmm-labs/opencode-oob-bridge/commit/2370aca8738dbc02e465404678cdc38a2cff2741)), closes [#252](https://github.com/mrmm-labs/opencode-oob-bridge/issues/252)
+* **chat:** close the gaps in chat.deny on every send ([#250](https://github.com/mrmm-labs/opencode-oob-bridge/issues/250)) ([e0801c6](https://github.com/mrmm-labs/opencode-oob-bridge/commit/e0801c679257a34c439d6299ea556e1ef3308327))
+* **control:** a failed sqlite3 probe is unknown, not nothing suspended ([#260](https://github.com/mrmm-labs/opencode-oob-bridge/issues/260)) ([ab9a686](https://github.com/mrmm-labs/opencode-oob-bridge/commit/ab9a6862f77baf4209bec56950f902208e262cdb)), closes [#251](https://github.com/mrmm-labs/opencode-oob-bridge/issues/251)
+* **log:** warn for failures, and never throw for bad fields ([#266](https://github.com/mrmm-labs/opencode-oob-bridge/issues/266)) ([3b81d53](https://github.com/mrmm-labs/opencode-oob-bridge/commit/3b81d53134442cc4c1c773b8b2bfc7cc045181ab))
+* **sb:** publish session notices and trace the link ([#248](https://github.com/mrmm-labs/opencode-oob-bridge/issues/248)) ([5fd0d90](https://github.com/mrmm-labs/opencode-oob-bridge/commit/5fd0d902b591c739dee31bfe7ac12065dbf7e08b))
+* **sb:** show Mac prompts, honour chat.deny on every send ([#249](https://github.com/mrmm-labs/opencode-oob-bridge/issues/249)) ([571ff59](https://github.com/mrmm-labs/opencode-oob-bridge/commit/571ff5905a477f5ceb4d2ca4fae165f4fd4c24e1))
+* **topics:** say why a close failed, and close quiet topics in sb mode ([#267](https://github.com/mrmm-labs/opencode-oob-bridge/issues/267)) ([48d202f](https://github.com/mrmm-labs/opencode-oob-bridge/commit/48d202f3cc87fe179e2bf7d7e1fc4d394464c067))
+* **version:** a failed git is an unknown state, not "no checkout" ([#263](https://github.com/mrmm-labs/opencode-oob-bridge/issues/263)) ([6cc8a2c](https://github.com/mrmm-labs/opencode-oob-bridge/commit/6cc8a2c5145b4b626d154ba72e87a39bc64d5df9)), closes [#253](https://github.com/mrmm-labs/opencode-oob-bridge/issues/253)
+
 ## [0.58.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.57.0...v0.58.0) (2026-12-26)
 
 
