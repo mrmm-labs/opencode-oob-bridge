@@ -16,13 +16,15 @@ import { Router } from "./routing.ts"
 
 const MIN = 60_000
 
-function setup() {
+function setup(more: { chat?: unknown; rules?: unknown } = {}) {
   let t = 1_700_000_000_000
   const now = () => t
   const cfg = parseConfig({
     server: "https://ntfy.example",
     topics: { out: "oc-out", in: "oc-in" },
+    ...more,
   }) as Config
+  const state = { agent: "coordinator" }
   const published: Publish[] = []
   const ntfy = {
     publish: async (p: Publish) => {
@@ -36,7 +38,7 @@ function setup() {
   const host: Host = {
     session: async (id) => ({
       id,
-      agent: "coordinator",
+      agent: state.agent,
       directory: "/w/shop",
       title: "Fix checkout",
     }),
@@ -59,6 +61,7 @@ function setup() {
   )
   bridge.start()
   return {
+    state,
     bridge,
     router,
     published,
@@ -157,6 +160,33 @@ describe("quiet while present", () => {
     s.advance(MIN)
     await s.bridge.presenceTick()
     assert.equal(s.published.length, before, "once, not again")
+    s.bridge.stop()
+  })
+
+  it("a session chat.deny blocks keeps only what waits in the digest", async () => {
+    const s = setup({
+      chat: { deny: [{ agent: "^ops$" }] },
+      rules: [{ directory: "/w/other" }],
+    })
+    s.bridge.restoreChat("root")
+    s.advance(11 * MIN)
+    await s.bridge.presenceTick()
+    // sent already, so it is counted and not sent again
+    await s.bridge.onEvent(ask("frm_1"))
+    assert.equal(s.published.length, 1)
+    s.router.touch()
+    await s.bridge.presenceTick()
+    await s.bridge.onEvent(ask("frm_1"))
+    await s.bridge.onEvent(done())
+    s.state.agent = "ops"
+    s.advance(11 * MIN)
+    await s.bridge.presenceTick()
+    const digests = s.published.filter((p) =>
+      /While you were at the Mac/.test(p.message),
+    )
+    assert.equal(digests.length, 1)
+    assert.match(digests[0].message, /1 question waiting/)
+    assert.doesNotMatch(digests[0].message, /finished/)
     s.bridge.stop()
   })
 

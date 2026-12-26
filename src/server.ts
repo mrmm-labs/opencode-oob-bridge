@@ -113,9 +113,15 @@ export class Sessions {
   readonly info = new Map<string, Info>()
   readonly running = new Set<string>()
   private readonly get: (id: string) => Promise<Info | undefined>
+  private readonly needAgent: boolean
 
-  constructor(get: (id: string) => Promise<Info | undefined>) {
+  /** `needAgent`: a `chat.deny` rule reads the agent, so `load` asks again for one not known. */
+  constructor(
+    get: (id: string) => Promise<Info | undefined>,
+    needAgent = false,
+  ) {
     this.get = get
+    this.needAgent = needAgent
   }
 
   /** Loads a session and its parents, once. */
@@ -129,6 +135,18 @@ export class Sessions {
         this.running.add(id)
       id = info.parentID
     }
+  }
+
+  /** `ensure`, and the agent of a session that had none when it was first read. */
+  async load(id: string): Promise<Info | undefined> {
+    await this.ensure(id)
+    const info = this.info.get(id)
+    if (this.needAgent && info && !info.agent) {
+      const agent = (await this.get(id))?.agent
+      // an event may have named it meanwhile
+      if (agent && !info.agent) info.agent = agent
+    }
+    return info
   }
 
   root(id: string): string {
@@ -165,6 +183,16 @@ export class Sessions {
         break
       case "session.agent.selected":
         if (info && typeof d.agent === "string") info.agent = d.agent
+        break
+      case "session.step.started":
+        // the host stores no agent for a session that runs on the default one: only its steps name it
+        if (
+          this.needAgent &&
+          info &&
+          !info.agent &&
+          typeof d.agent === "string"
+        )
+          info.agent = d.agent
         break
       case "session.model.selected":
         if (info && isObject(d.model)) info.model = d.model as Info["model"]
@@ -268,8 +296,7 @@ export function serverHost(
 ): Host {
   return {
     async session(id) {
-      await sessions.ensure(id)
-      const i = sessions.info.get(id)
+      const i = await sessions.load(id)
       return i && toSession(i)
     },
     root: (id) => sessions.root(id),
@@ -532,7 +559,7 @@ async function boot(
         log("host_timeout", { call: "session.get", message: err.message })
       return undefined
     }
-  })
+  }, cfg.chat.deny.some((d) => d.agent))
   let control!: Control
   // The service answers a form with no window open; a TUI relays it only when the service cannot.
   const replyForm = async (r: Omit<FormRelay, "token">): Promise<void> => {
@@ -728,7 +755,10 @@ async function boot(
           if (id)
             void sessions
               .ensure(id)
-              .then(() => bridge.activity(sessions.root(id)))
+              .then(() => {
+                if (ev.type === "session.step.started") sessions.apply(ev)
+                bridge.activity(sessions.root(id))
+              })
               .catch(() => {})
           if ((ACTIVITY as string[]).includes(ev.type)) continue
           control.onEvent(ev)

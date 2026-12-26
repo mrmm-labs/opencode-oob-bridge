@@ -40,7 +40,14 @@ async function rig(
     transport: "sb",
     sb: { module: "/m.ts", socketDir: "/s" },
   }) as Config
-  const state = { busy: false, agent: "build", down: false, waiting: 1 }
+  const state = {
+    busy: false,
+    agent: "build" as string | undefined,
+    /** Whether the host answers for a session. */
+    known: true,
+    down: false,
+    waiting: 1,
+  }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
   const models = Array.from({ length: 2 }, (_, i) => ({
@@ -49,12 +56,10 @@ async function rig(
     variants: ["high"],
   }))
   const host: Host = {
-    session: async (id) => ({
-      id,
-      agent: state.agent,
-      directory: "/w/shop",
-      title: "Fix",
-    }),
+    session: async (id) =>
+      state.known
+        ? { id, agent: state.agent, directory: "/w/shop", title: "Fix" }
+        : undefined,
     root: (id) => (id === "sub" ? "root" : id),
     replyForm: async () => {},
     prompt: async (id, text, delivery) => {
@@ -342,6 +347,10 @@ describe("bridge: a prompt typed at the Mac under sb", () => {
     assert.doesNotMatch(long!, /ghp_/)
     assert.match(long!, /…$/)
     assert.ok(long!.length <= 1000)
+    await typed(r, "z".repeat(501))
+    assert.equal(lines(r)[1], "🖥 You at the Mac: " + "z".repeat(499) + "…")
+    await typed(r, "z".repeat(500))
+    assert.equal(lines(r)[2], "🖥 You at the Mac: " + "z".repeat(500))
     const title = await rig({ chat: { redact: "title" } })
     await typed(title, "private words")
     assert.equal(lines(title).length, 1)
@@ -359,6 +368,25 @@ describe("bridge: a prompt typed at the Mac under sb", () => {
     const remote = await rig({ chat: { mirror: "remote-only" } })
     await typed(remote, "not mirrored")
     assert.deepEqual([...lines(r), ...lines(remote)], [])
+  })
+
+  it("says nothing when chat is turned off while the host is asked", async () => {
+    // here, not away: only the chat's outlet can take it
+    const r = await rig()
+    r.router.setAfk("off", Infinity)
+    const excluded = r.bridge.excluded.bind(r.bridge)
+    let off = false
+    r.bridge.excluded = async (root, asked) => {
+      const out = await excluded(root, asked)
+      if (!off) {
+        off = true
+        await r.bridge.setChat("root", false)
+      }
+      return out
+    }
+    await typed(r, "too late")
+    assert.equal(off, true)
+    assert.deepEqual(lines(r), [])
   })
 })
 
@@ -416,6 +444,68 @@ describe("bridge: chat.deny on a session whose chat is on already", () => {
     await turn(free)
     for (const t of ["turn.text", "session.notice"])
       assert.ok(types(free, start).has(t), t)
+  })
+
+  it("holds a session back while the host does not say what the rules read, and only then", async () => {
+    const ask = (r: Rig, id: string) =>
+      r.sb.onEvent(
+        {
+          type: "form.created",
+          data: {
+            form: {
+              id,
+              sessionID: "root",
+              metadata: { kind: "question" },
+              fields: [{ key: "q", type: "string", title: "Pick" }],
+            },
+          },
+        } as never,
+        "root",
+      )
+    for (const lost of [{ known: false }, { agent: undefined }]) {
+      const r = await rig()
+      Object.assign(r.state, lost)
+      const from = r.published.length
+      await turn(r)
+      assert.deepEqual([...types(r, from)], [], JSON.stringify(lost))
+      await ask(r, "frm_1")
+      assert.ok(types(r, from).has("question.asked"))
+      Object.assign(r.state, { known: true, agent: "build" })
+      const back = r.published.length
+      await turn(r)
+      assert.ok(types(r, back).has("turn.text"), "back once it is known")
+
+      const free = await rig({ chat: { deny: [] } })
+      Object.assign(free.state, lost)
+      const start = free.published.length
+      await turn(free)
+      assert.ok(types(free, start).has("turn.text"), "no rules, no change")
+    }
+    // a directory rule does not read the agent
+    const dir = await rig({ chat: { deny: [{ directory: "/w/other" }] } })
+    dir.state.agent = undefined
+    const from = dir.published.length
+    await turn(dir)
+    assert.ok(types(dir, from).has("turn.text"))
+  })
+
+  it("turning chat on says when the rules cannot be checked", async () => {
+    const r = await rig()
+    await r.bridge.setChat("root", false)
+    r.state.known = false
+    const lost = await r.bridge.setChat("root", true)
+    assert.equal(lost.ok, false)
+    assert.match(lost.text, /chat\.deny cannot be checked\. Try again/)
+    assert.equal(r.bridge.chatEnabled("root"), false)
+    Object.assign(r.state, { known: true, agent: undefined })
+    const unset = await r.bridge.setChat("root", true)
+    assert.equal(unset.ok, true)
+    assert.match(unset.text, /agent is not known yet/)
+    r.state.agent = "build"
+    assert.equal(
+      (await r.bridge.setChat("root", true)).text,
+      "Chat is on for this session.",
+    )
   })
 
   it("follows the session's agent: silent on a denied one, back on another", async () => {

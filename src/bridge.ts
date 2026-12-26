@@ -1350,19 +1350,26 @@ export class Bridge {
     const lines: string[] = []
     for (const [root, u] of held) {
       const open = await this.stillOpen(u)
-      const text = [
-        u.finished && `✅ ${u.finished} finished`,
-        u.failed && `❌ ${u.failed} failed`,
+      const waiting = [
         open.question &&
           `❓ ${open.question} question${open.question === 1 ? "" : "s"} waiting`,
         open.permission &&
           `🔐 ${open.permission} approval${open.permission === 1 ? "" : "s"} waiting`,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-      if (!text) continue
-      const r = await this.routed(root)
+      ].filter(Boolean)
+      const ended = [
+        u.finished && `✅ ${u.finished} finished`,
+        u.failed && `❌ ${u.failed} failed`,
+      ].filter(Boolean)
+      if (ended.length + waiting.length === 0) continue
+      const all = await this.routed(root)
+      // what a session asks goes out though `chat.deny` holds back the rest
+      const r =
+        all ??
+        (waiting.length > 0
+          ? await this.routed(root, undefined, true)
+          : undefined)
       if (!r) continue
+      const text = (all ? [...ended, ...waiting] : waiting).join(" · ")
       const note = "While you were at the Mac: " + text
       const f = this.fmt("notice", { text: note })
       const threaded = r.to.filter((c) => c.capabilities.threads)
@@ -1468,7 +1475,7 @@ export class Bridge {
       agent: root?.agent,
       directory: root?.directory,
       // what a session asks goes out as before, denied or not
-      chat: this.chat.has(rootID) && (asked || !this.denied(root)),
+      chat: this.chat.has(rootID) && (asked || !this.withheld(root)),
     }
     const decision = await this.router.decide(facts)
     const to = decision.routes ? this.targets(rootID) : []
@@ -1681,7 +1688,7 @@ export class Bridge {
         )
           return this.subSchedule(id, sub)
         const r = await this.routed(id)
-        if (!r) return
+        if (!r || this.barred(r)) return
         const status = this.subStatus(id, sub)
         const ms =
           (isFinal(status) ? (sub.endedAt ?? this.now()) : this.now()) -
@@ -2700,11 +2707,11 @@ export class Bridge {
 
   /**
    * Turned off or left out by the rules (`Router.excluded`), from what the host knows of the session now.
-   * One that `chat.deny` blocks is left out too, except for what it asks (`asked`).
+   * One that `chat.deny` holds back (`withheld`) is left out too, except for what it asks (`asked`).
    */
   async excluded(root: string, asked = false): Promise<boolean> {
     const s = await this.host.session(root)
-    if (!asked && this.denied(s)) return true
+    if (!asked && this.withheld(s)) return true
     return this.router.excluded({
       id: root,
       agent: s?.agent,
@@ -2929,9 +2936,22 @@ export class Bridge {
     return this.denial(facts) !== undefined
   }
 
-  /** Whether `chat.deny` blocks the session as it is now: its agent may have changed since it was routed. */
+  /** Whether `chat.deny` holds back what a session says: it blocks it, or the host has not said what the rules read. */
+  private withheld(
+    facts: { agent?: string; directory?: string } | undefined,
+  ): boolean {
+    const rules = this.cfg.chat.deny
+    if (rules.length === 0) return false
+    return (
+      !facts ||
+      (!facts.agent && rules.some((d) => d.agent)) ||
+      this.denied(facts)
+    )
+  }
+
+  /** Whether `chat.deny` holds the session back as it is now: its agent may have changed since it was routed. */
   private barred(r: Routed): boolean {
-    return this.denied(this.host.peek?.(r.rootID) ?? r.root)
+    return this.withheld(this.host.peek?.(r.rootID) ?? r.root)
   }
 
   /** Why chat is blocked for the session by `chat.deny`, from what is known without asking. */
@@ -3001,10 +3021,15 @@ export class Bridge {
       this.changed(root)
       return { ok: true, text: "Chat is off for this session." }
     }
-    const why = this.denial(await this.host.session(root))
+    const s = await this.host.session(root)
+    const why = this.denial(s)
     if (why)
       return no(
         `Chat is blocked for this session by chat.deny in the config (${why}).`,
+      )
+    if (!s && this.cfg.chat.deny.length > 0)
+      return no(
+        "Chat was not switched on: OpenCode did not say what this session is, so chat.deny cannot be checked. Try again.",
       )
     // With a turn sink the chat's channel is the core's, so there is none to select here.
     if (
@@ -3018,7 +3043,12 @@ export class Bridge {
     this.chat.add(root)
     await this.onState(root)
     this.changed(root)
-    return { ok: true, text: "Chat is on for this session." }
+    return {
+      ok: true,
+      text: this.withheld(s)
+        ? "Chat is on for this session. Its agent is not known yet: chat.deny holds back what it says until a turn starts."
+        : "Chat is on for this session.",
+    }
   }
 
   private joined(root: string): string {
@@ -3344,8 +3374,11 @@ export class Bridge {
   ): Promise<FileOutcome> {
     const r = await this.routed(sessionID)
     if (!r) return { ok: false, error: "this session is not routed to a chat" }
-    if (this.barred(r))
-      return { ok: false, error: "chat.deny blocks chat for this session" }
+    const denied: FileOutcome = {
+      ok: false,
+      error: "chat.deny blocks chat for this session",
+    }
+    if (this.barred(r)) return denied
     const ch = this.outlet ?? r.to.find((c) => c.file)
     if (!ch)
       return { ok: false, error: "no chat channel of this session takes files" }
@@ -3359,6 +3392,7 @@ export class Bridge {
       ).path,
     })
     const refused = async (error: string): Promise<FileOutcome> => {
+      if (this.barred(r)) return denied
       // the caller gets the error; the topic is told here, under transport `sb` only
       await this.outlet?.notice(
         r.rootID,
@@ -3374,6 +3408,8 @@ export class Bridge {
       file.name,
     )
     if (scan.error) return refused(`${file.name} ${scan.error}`)
+    // the agent may have changed while the file was read and scanned
+    if (this.barred(r)) return denied
     const note = scan.note ?? ""
     const said =
       typeof input.caption === "string"
@@ -3475,7 +3511,7 @@ export class Bridge {
     const kind = failed ? "failed" : "finished"
     const r = await this.routed(sessionID, { kind })
     if (!r) return
-    const final = this.barred(r) ? "" : this.joined(sessionID).trim()
+    const final = this.joined(sessionID).trim()
     const born = this.createdAt.get(sessionID)
     if (failed && born !== undefined && this.now() - born < UNSTARTED_MS) {
       this.unstarted.add(sessionID)
@@ -3626,6 +3662,7 @@ export class Bridge {
       ? await this.host.diff?.(dir).catch(() => undefined)
       : undefined
     const d = delta(before, after)
+    const barred = this.barred(r)
     const seconds = started === undefined ? 0 : (this.now() - started) / 1000
     if (
       !shouldCard({
@@ -3647,10 +3684,11 @@ export class Bridge {
         d && d.files.length > 0
           ? { files: d.files.length, added: d.added, removed: d.removed }
           : undefined,
-      summary: final
-        ? redact(lastParagraph(final, MAX_SUMMARY), this.cfg.chat.redact)
-        : undefined,
-      files: hide ? [] : (d?.files ?? []).map(filterSecrets),
+      summary:
+        final && !barred
+          ? redact(lastParagraph(final, MAX_SUMMARY), this.cfg.chat.redact)
+          : undefined,
+      files: hide || barred ? [] : (d?.files ?? []).map(filterSecrets),
     }
     await Promise.all(
       r.to
@@ -3765,6 +3803,7 @@ export class Bridge {
         return no("No changes to show.")
       const r = await this.routed(root)
       if (!r) return no("Could not send the diff.")
+      const denied = no("Blocked by chat.deny: the diff was not sent.")
       const mode = this.cfg.chat.redact
       let files: Awaited<ReturnType<typeof showable>>
       try {
@@ -3776,6 +3815,7 @@ export class Bridge {
         )
       } catch {
         log("diff_scrub_failed", { session: r.rootID })
+        if (this.barred(r)) return denied
         const why = "The secret scrubber is unavailable: the diff was not sent."
         await outlet?.notice(r.rootID, why)
         return no(why)
@@ -3801,6 +3841,8 @@ export class Bridge {
       )
       const head = `📄 Diff · ${files.length} file${files.length === 1 ? "" : "s"} +${total.a} -${total.d}`
       let photos: boolean | undefined = true
+      // asked again before each send: scrubbing, drawing and uploading take time
+      if (this.barred(r)) return denied
       if (drawn?.images.length)
         photos = await this.safely(out, async () =>
           out.photos?.(
@@ -3824,10 +3866,11 @@ export class Bridge {
           : drawn
             ? "📄 Patch"
             : head
+      if (this.barred(r)) return denied
       const sent = await this.safely(out, async () =>
         out.document?.(r.session, "changes.patch", patch, caption),
       )
-      if (!sent || !photos)
+      if ((!sent || !photos) && !this.barred(r))
         await outlet?.notice(r.rootID, "The diff was not sent in full.")
       return sent ? yes("Diff sent.") : no("Could not send the diff.")
     } catch (err) {

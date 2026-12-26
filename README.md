@@ -496,8 +496,12 @@ How it behaves:
   topic of a session whose chat is off gets one hint an hour ("Chat is off for this session").
 - **`chat.deny`** blocks sessions by agent or directory glob even after `/oob chat on`, and the
   toggle says why. It is checked at each send too: chat kept from before a restart, or a session that
-  switches to a denied agent, posts no reply, prompt, notice or file. The stored choice is kept, so chat
-  works again once the rule no longer matches. Questions, permissions and finish notices still follow the routing.
+  switches to a denied agent, posts no reply, prompt, notice, subagent card, diff or file, and its turn card
+  names no changed file. The stored choice is kept, so chat works again once the rule no longer matches.
+  Questions, permissions and finish notices still follow the routing. While OpenCode does not say what a
+  session is, or which agent it runs when a rule reads the agent, the session is held back the same way until
+  it does: a session on the default agent is known from its first step, so a prompt typed at the Mac before
+  that is not shown. Chat cannot be turned on for a session OpenCode does not answer for.
 - **Permissions are answered remotely only when you set `permissions.remote`** (default off).
 - **ntfy never chats.** Only a channel with the `inboundPrompt` capability can, and ntfy does not
   have it.

@@ -416,6 +416,25 @@ describe("cards.enabled: false", () => {
   })
 })
 
+describe("a parent that chat.deny blocks", () => {
+  it("gets no card for its subagent, whose question still goes out", async () => {
+    const r = await rig({
+      config: { chat: { deny: [{ agent: "^coord$" }] } },
+    })
+    await r.ev("session.execution.started", "ses_c1")
+    await r.ev("session.text.ended", "ses_c1", { text: "secret plan" })
+    await r.ev("session.execution.succeeded", "ses_c1")
+    await r.wait(300)
+    assert.equal(r.cards().length, 0)
+    await r.question("ses_c1", "Use the cache?")
+    await r.tg.waitFor(() =>
+      r.sends().find((b) => /Use the cache\?/.test(b.text)),
+    )
+    assert.ok(!r.sends().some((b) => /secret plan/.test(b.text)))
+    await r.done()
+  })
+})
+
 describe("a parent without a topic of its own", () => {
   it("gets no card, and its subagent's question goes to the shared topic as before", async () => {
     const r = await rig({
