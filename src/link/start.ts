@@ -44,7 +44,7 @@ export function edgeAuth(cfg: Config, bridge: Bridge) {
   return {
     edge,
     async refresh(): Promise<void> {
-      if (token || edge.botId !== undefined) return
+      if (token || sb) return
       token = await resolveToken(botTokenSource(cfg)).catch((err: Error) => {
         log("link_bot_token_error", { message: err.message })
         return undefined

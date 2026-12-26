@@ -1494,7 +1494,13 @@ export class Bridge {
       })
       .end()
     const project = root?.directory ? basename(root.directory) : "opencode"
-    if (!decision.routes) {
+    // Under `sb` the core decides away: what a session asks is kept for the app even while the operator is here.
+    const kept =
+      this.cfg.transport === "sb" &&
+      held?.requestID !== undefined &&
+      decision.reason === "present" &&
+      !(await this.router.excluded(facts))
+    if (!decision.routes && !kept) {
       if (held && decision.reason === "present")
         this.holdUnsent(
           rootID,
@@ -2881,9 +2887,9 @@ export class Bridge {
   }
 
   /** Prompts of the session that wait for an answer, oldest first. */
-  /** One pending entry by its short id, in any state. */
+  /** One pending entry in any state, by its short id or by OpenCode's, which a chat under `sb` got. */
   promptEntry(id: string): Pending | undefined {
-    return this.store.get(id)
+    return this.store.get(id) ?? this.store.byRequest(id)
   }
 
   openPromptList(root: string): Pending[] {

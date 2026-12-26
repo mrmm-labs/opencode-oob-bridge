@@ -374,6 +374,17 @@ describe("the question screen", () => {
     assert.equal(r.ctl.state.question.sent, true)
   })
 
+  it("answers by the id the bridge gave, when opened by the one of the chat", async () => {
+    const sent = []
+    const r = rig({
+      prompt: asked([item("a", ["x (Recommended)", "y"])]),
+      action: async (...a) => (sent.push(a), { ok: true, text: "ok" }),
+    })
+    await r.ctl.openPrompt("frm_1")
+    await r.ctl.sendAnswers()
+    assert.equal(sent[0][2].prompt, "p5gf")
+  })
+
   it("does not send while a question has no answer", async () => {
     const sent = []
     const r = rig({
