@@ -76,8 +76,9 @@ jobs:
       - uses: jdx/mise-action@v2
       - run: pnpm --dir relay install --frozen-lockfile
       - run: pnpm --dir relay typecheck
-      - run: pnpm --dir relay test
+      # A test starts and stops the built relay.
       - run: pnpm --dir relay build
+      - run: pnpm --dir relay test
 
   # The image is built, never pushed: once for both architectures, once natively to run it.
   relay-image:
@@ -146,6 +147,7 @@ jobs:
       - uses: jdx/mise-action@v2
       - run: mise run install
       - run: pnpm --dir relay install --frozen-lockfile
+      - run: pnpm --dir relay build
       - run: pnpm run test:factors
         env:
           NEEDS: ${{ toJSON(needs) }}
