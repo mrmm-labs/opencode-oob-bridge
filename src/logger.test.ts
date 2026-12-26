@@ -37,6 +37,47 @@ describe("logger in a test run", () => {
     }
   })
 
+  it("gives every line ts, level and svc, and keeps a caller's own field of that name apart", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "oobb-log-")), "log.jsonl")
+    const keep = process.env.OPENCODE_OOB_BRIDGE_LOG
+    process.env.OPENCODE_OOB_BRIDGE_LOG = file
+    try {
+      log("topic_pin", { outcome: "ok" })
+      log("probe_failed", { ts: 1, level: 2, svc: 3, event: 4, t: 5 })
+      log("trace_step", {}, "debug")
+      log("event_error", { message: "key sk-" + "a".repeat(35) })
+      await flushLog()
+    } finally {
+      if (keep === undefined) delete process.env.OPENCODE_OOB_BRIDGE_LOG
+      else process.env.OPENCODE_OOB_BRIDGE_LOG = keep
+    }
+    const text = await readFile(file, "utf8")
+    assert.doesNotMatch(text, /a{35}/)
+    const lines = text
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+    for (const l of lines) {
+      assert.equal(new Date(l.ts as string).toISOString(), l.ts)
+      delete l.ts
+    }
+    const svc = "opencode-oob-bridge"
+    assert.deepEqual(lines.slice(0, 3), [
+      { level: "info", svc, event: "topic_pin", outcome: "ok" },
+      {
+        level: "error",
+        svc,
+        event: "probe_failed",
+        field_ts: 1,
+        field_level: 2,
+        field_svc: 3,
+        field_event: 4,
+        field_t: 5,
+      },
+      { level: "debug", svc, event: "trace_step" },
+    ])
+  })
+
   it("outside a test run the default path is used", () => {
     assert.match(
       logTarget({ XDG_DATA_HOME: "/x" })!,

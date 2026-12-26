@@ -87,7 +87,7 @@ Every setting is an environment variable. A secret may instead be read from a fi
 | `STOPPING_GRACE_SECONDS`     | 300                        | How long a clean stop is tolerated before it counts as silence.                                                                                                                                                                            |
 | `REMINDER_SECONDS`           | 1800                       | Gap between repeated alerts while silent.                                                                                                                                                                                                  |
 
-The relay logs one JSON line per event. Warnings for unset values appear at start-up.
+The relay logs one JSON line per event, with `ts` (ISO time), `level` (`info`, `warn` or `error`), `svc` (`oob-relay`) and `event`. Warnings for unset values appear at start-up.
 
 ## Bots: a second one, or the same
 
