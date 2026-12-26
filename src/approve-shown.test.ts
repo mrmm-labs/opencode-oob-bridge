@@ -125,8 +125,9 @@ async function rig(
 const perm = (command: string) => ({
   id: "per_1",
   sessionID: "root",
-  action: "bash",
+  action: "websearch",
   resources: [command],
+  metadata: { query: command },
 })
 
 const form = (description: string, detail?: string) => ({
@@ -473,7 +474,12 @@ describe("a tool's input", () => {
     data: object,
   ) => {
     const before = r.sends().length
-    await r.ev("permission.asked", { ...perm("ls"), ...data, id })
+    await r.ev("permission.asked", {
+      ...perm("ls"),
+      ...("action" in data && { metadata: undefined }),
+      ...data,
+      id,
+    })
     const card = await r.tg.waitFor(() =>
       r
         .sends()

@@ -1050,8 +1050,9 @@ describe("answers of what the chat showed whole", () => {
             data: {
               id,
               sessionID: "child",
-              action: "bash",
+              action: "websearch",
               resources: ["ls"],
+              metadata: "action" in data ? undefined : { query: "ls" },
               ...data,
             },
           },
@@ -1090,7 +1091,7 @@ describe("answers of what the chat showed whole", () => {
     assert.deepEqual(await r.permission("p1", { message: "list files" }), {
       session: "root",
       id: "p1",
-      action: "bash",
+      action: "websearch",
       resources: ["ls", "list files"],
       choices: ["reject"],
       if_whole: { choices: ["once"] },

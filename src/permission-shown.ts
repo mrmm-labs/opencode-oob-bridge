@@ -56,6 +56,16 @@ const INPUT = new Map<string, Check>([
   ["images", listOf(text)],
   ["model", text],
 ])
+/** Every part a tool always sends when all of its input is in the request. A tool that is not here must send `input`. */
+const SENT = new Map<unknown, string[]>([
+  ["webfetch", ["url", "format"]],
+  ["websearch", ["query"]],
+  ["glob", ["root"]],
+  ["grep", ["root"]],
+  ["opencode_read_mcp_resource", ["server", "uri"]],
+  ["experimental_image_generate", ["prompt", "model"]],
+  ["generate_image", ["prompt", "model"]],
+])
 const CHANGES = ["diff", "files", "patch"]
 /** Their tools name them as the resource too. */
 const IN_RESOURCES = ["url", "query", "model"]
@@ -134,12 +144,15 @@ export function permissionShown(request: object): PermissionShown {
       secret ||= l.secret
     }
   }
+  const sent = (key: string) => parts.some(([k]) => k === key)
+  const all =
+    sent("input") || (resources.length && SENT.get(d.action)?.every(sent))
   const why =
     d.action === "edit" || parts.some(([k]) => CHANGES.includes(k))
       ? CHANGE
       : unknown
         ? UNKNOWN
-        : !parts.length && resources.every((r) => r === "*")
+        : !all
           ? NO_INPUT
           : secret
             ? MASKED

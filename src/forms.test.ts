@@ -424,9 +424,10 @@ describe("forms: one tap in the chat, the rest in the app", () => {
 const permission = {
   id: "per_1",
   sessionID: "root",
-  action: "bash",
+  action: "websearch",
   resources: ["rm -rf build"],
   save: ["rm *"],
+  metadata: { query: "rm -rf build" },
 }
 const keys = (m: { reply_markup?: any }) =>
   (m.reply_markup?.inline_keyboard?.[0] ?? []).map(
@@ -438,7 +439,7 @@ describe("forms: permissions", () => {
     const r = await rig()
     await r.ev("permission.asked", permission)
     const m = await r.tg.waitFor(() =>
-      r.sends().find((b) => /bash/.test(b.text)),
+      r.sends().find((b) => /websearch/.test(b.text)),
     )
     assert.deepEqual(keys(m), [])
     const id = r.store.list()[0].id
@@ -453,7 +454,7 @@ describe("forms: permissions", () => {
     const r = await rig({ permissions: { remote: "once" } })
     await r.ev("permission.asked", permission)
     const m = await r.tg.waitFor(() =>
-      r.sends().find((b) => /bash/.test(b.text)),
+      r.sends().find((b) => /websearch/.test(b.text)),
     )
     assert.deepEqual(keys(m), ["Allow once", "Deny"])
     const id = r.store.list()[0].id
@@ -472,7 +473,7 @@ describe("forms: permissions", () => {
   it("once has no Always, and a forged Always is refused", async () => {
     const r = await rig({ permissions: { remote: "once" } })
     await r.ev("permission.asked", permission)
-    await r.tg.waitFor(() => r.sends().find((b) => /bash/.test(b.text)))
+    await r.tg.waitFor(() => r.sends().find((b) => /websearch/.test(b.text)))
     const id = r.store.list()[0].id
     r.tap(`p:${id}:a`)
     await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
@@ -493,7 +494,7 @@ describe("forms: permissions", () => {
       const r = await rig({ permissions: { remote: "all" } })
       await r.ev("permission.asked", permission)
       const m = await r.tg.waitFor(() =>
-        r.sends().find((b) => /bash/.test(b.text)),
+        r.sends().find((b) => /websearch/.test(b.text)),
       )
       assert.deepEqual(keys(m), ["Allow once", "Always", "Deny"])
       const id = r.store.list()[0].id
@@ -509,7 +510,7 @@ describe("forms: permissions", () => {
       assert.ok(line, "a log line")
       assert.match(line, /"decision":"reject"/)
       assert.match(line, /"channel":"telegram"/)
-      assert.match(line, /"action":"bash"/)
+      assert.match(line, /"action":"websearch"/)
       await r.done()
     } finally {
       if (old === undefined) delete process.env.OPENCODE_OOB_BRIDGE_LOG
@@ -520,7 +521,7 @@ describe("forms: permissions", () => {
   it("the first answer wins: a second tap is told it is answered", async () => {
     const r = await rig({ permissions: { remote: "once" } })
     await r.ev("permission.asked", permission)
-    await r.tg.waitFor(() => r.sends().find((b) => /bash/.test(b.text)))
+    await r.tg.waitFor(() => r.sends().find((b) => /websearch/.test(b.text)))
     const id = r.store.list()[0].id
     r.tap(`p:${id}:o`)
     await r.tg.waitFor(() => r.seen.permissions[0])
@@ -540,11 +541,11 @@ describe("permissions with an approvals gate", () => {
       return { kind: "refuse", text: "This one is answered at the Mac." }
     })
     await r.ev("permission.asked", permission)
-    await r.tg.waitFor(() => r.sends().find((b) => /bash/.test(b.text)))
+    await r.tg.waitFor(() => r.sends().find((b) => /websearch/.test(b.text)))
     r.tap(`p:${r.store.list()[0].id}:a`)
     await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
     assert.deepEqual(asked, [
-      { action: "bash", decision: "always", id: "telegram" },
+      { action: "websearch", decision: "always", id: "telegram" },
     ])
     assert.match(
       r.tg.of("answerCallbackQuery")[0].body.text,
@@ -559,7 +560,7 @@ describe("permissions with an approvals gate", () => {
     const r = await rig({ permissions: { remote: "once" } })
     r.bridge.setPermissionGate(() => ({ kind: "allow" }))
     await r.ev("permission.asked", permission)
-    await r.tg.waitFor(() => r.sends().find((b) => /bash/.test(b.text)))
+    await r.tg.waitFor(() => r.sends().find((b) => /websearch/.test(b.text)))
     r.tap(`p:${r.store.list()[0].id}:o`)
     await r.tg.waitFor(() => r.seen.permissions[0])
     assert.deepEqual(r.seen.permissions, [
@@ -576,7 +577,7 @@ describe("permissions with an approvals gate", () => {
       wait: new Promise<"approved" | "denied">((res) => (release = res)),
     }))
     await r.ev("permission.asked", permission)
-    await r.tg.waitFor(() => r.sends().find((b) => /bash/.test(b.text)))
+    await r.tg.waitFor(() => r.sends().find((b) => /websearch/.test(b.text)))
     r.tap(`p:${r.store.list()[0].id}:o`)
     await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
     assert.equal(r.seen.permissions.length, 0, "nothing before the code")

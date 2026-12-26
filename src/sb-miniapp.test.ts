@@ -272,10 +272,11 @@ describe("bridge", () => {
         action,
         resources: ["a.ts"],
         save: ["*"],
+        ...(action === "websearch" && { metadata: { query: "a.ts" } }),
       })
     await question("cut", "x".repeat(5000))
     await question("hidden", "use ghp_" + "a1B2".repeat(9))
-    await permission("run", "bash")
+    await permission("run", "websearch")
     await permission("edit", "edit")
     assert.equal(
       published.find(([, x]) => x.id === "cut")?.[1].if_whole,
