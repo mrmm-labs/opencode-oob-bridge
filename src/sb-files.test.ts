@@ -55,6 +55,7 @@ async function rig(
     diff?: DiffFile[]
     scrub?: string
     exclude?: string[]
+    deny?: unknown[]
     /** The session's directory, under home. */
     sub?: string
   } = {},
@@ -71,6 +72,7 @@ async function rig(
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
     transport: "sb",
+    chat: o.deny ? { deny: o.deny } : undefined,
     scrub: o.scrub ? { socket: o.scrub } : undefined,
     diff: o.exclude ? { exclude: o.exclude } : undefined,
     sb: o.noDir ? SB : { ...SB, filesDir: spool },
@@ -91,12 +93,17 @@ async function rig(
       patch: "diff --git a/.env.local b/.env.local\n@@ -0,0 +1 @@\n+HIDDEN=1",
     },
   ]
+  /** `looks`: the agents the next checks see, before `agent`. */
+  const state = { agent: "build", looks: [] as string[] }
+  const info = (id: string, agent: string) => ({
+    id,
+    agent,
+    directory: join(home, o.sub ?? ""),
+    title: "Fix",
+  })
   const host: Host = {
-    session: async (id) => ({
-      id,
-      directory: join(home, o.sub ?? ""),
-      title: "Fix",
-    }),
+    session: async (id) => info(id, state.agent),
+    peek: (id) => info(id, state.looks.shift() ?? state.agent),
     root: (id) => id,
     replyForm: async () => {},
     prompt: async () => {},
@@ -144,7 +151,18 @@ async function rig(
     await bridge.stop()
     await sb.stop()
   }
-  return { bridge, home, spool, root, sent, notices, logs, spooled, stop }
+  return {
+    bridge,
+    state,
+    home,
+    spool,
+    root,
+    sent,
+    notices,
+    logs,
+    spooled,
+    stop,
+  }
 }
 
 describe("sb transport: files out", () => {
@@ -218,6 +236,24 @@ describe("sb transport: files out", () => {
       )
     assert.deepEqual(r.sent, [])
     assert.deepEqual(await r.spooled(), [])
+    await r.stop()
+  })
+
+  it("sends neither the file nor a word of it once the session is denied meanwhile", async () => {
+    const r = await rig({ deny: [{ agent: "^ops$" }] })
+    await writeFile(join(r.home, "note.txt"), "x")
+    assert.ok((await r.bridge.sendFile("root", { path: "note.txt" })).ok)
+    r.state.agent = "ops"
+    const told = r.notices.length
+    for (const path of ["note.txt", "none.txt"]) {
+      // allowed at the first check, denied after the file was read
+      r.state.looks = ["build"]
+      const res = await r.bridge.sendFile("root", { path })
+      assert.match(res.ok ? "" : res.error, /chat\.deny/)
+      assert.deepEqual(r.state.looks, [])
+    }
+    assert.equal(r.sent.length, 1)
+    assert.equal(r.notices.length, told)
     await r.stop()
   })
 

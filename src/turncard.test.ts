@@ -69,12 +69,21 @@ async function rig(
     turnCard: o.turnCard,
     diff: o.diffCfg,
   }) as Config
-  const state = { files: [] as F[], prompts: [] as string[], stops: 0 }
+  const state = {
+    files: [] as F[],
+    prompts: [] as string[],
+    stops: 0,
+    agent: "coord",
+  }
+  const root = () => ({
+    id: "root",
+    agent: state.agent,
+    directory: "/w/shop",
+    title: "Fix",
+  })
   const host: Host = {
-    session: async (id) =>
-      id === "root"
-        ? { id, agent: "coord", directory: "/w/shop", title: "Fix" }
-        : undefined,
+    session: async (id) => (id === "root" ? root() : undefined),
+    peek: (id) => (id === "root" ? root() : undefined),
     root: (id) => (id === "sub" ? "root" : id),
     replyForm: async () => {},
     prompt: async (_id, text) => void state.prompts.push(text),
@@ -106,6 +115,7 @@ async function rig(
       .filter((b) => /Done|Failed/.test(b.text ?? ""))
   return {
     tg,
+    channel,
     bridge,
     state,
     ev,
@@ -593,13 +603,73 @@ describe("turn card: the Diff button draws images", () => {
 
   it("a denied session gets no diff and is told why", async () => {
     const r = await rig({ chat: { deny: [{ directory: "**/shop" }] } })
-    await r.turn([hunk(2)])
-    await r.tg.waitFor(() => r.cards()[0])
+    await r.turn([hunk(2)], "The secret plan.")
+    const card = await r.tg.waitFor(() => r.cards()[0])
+    assert.match(card.text, /1 file/)
+    assert.doesNotMatch(card.text, /a\.ts|secret plan/)
     tap(r, "ctl:diff")
     const t = await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
     assert.match(t.body.text, /chat\.deny/)
     assert.equal(r.tg.of("sendDocument").length, 0)
     await r.done()
+  })
+
+  it("a session denied while its changes are read gets no file names on its card", async () => {
+    let reads = 0
+    const r = await rig({
+      chat: { deny: [{ agent: "^ops$" }] },
+      diff: async () => {
+        // the second read is the one at the end of the turn
+        if (++reads === 2) r.state.agent = "ops"
+        return r.state.files
+      },
+    })
+    await r.turn([hunk(2)], "The secret plan.")
+    const card = await r.tg.waitFor(() => r.cards()[0])
+    assert.match(card.text, /1 file/)
+    assert.doesNotMatch(card.text, /a\.ts|secret plan/)
+    await r.done()
+  })
+
+  it("a session denied while its diff is drawn or uploaded gets no more of it", async () => {
+    for (const slow of ["drawing", "uploading"]) {
+      const r = await rig({ chat: { deny: [{ agent: "^ops$" }] } })
+      let reached = false
+      const deny = () => {
+        reached = true
+        r.state.agent = "ops"
+      }
+      if (slow === "drawing") {
+        const b = r.bridge as unknown as {
+          drawer: (...a: unknown[]) => Promise<unknown>
+        }
+        const draw = b.drawer
+        b.drawer = async (...a) => {
+          const out = await draw(...a)
+          deny()
+          return out
+        }
+      } else {
+        const photos = r.channel.photos.bind(r.channel)
+        r.channel.photos = async (...a) => {
+          const out = await photos(...a)
+          deny()
+          return out
+        }
+      }
+      await r.turn([hunk(2)])
+      await r.tg.waitFor(() => r.cards()[0])
+      tap(r, "ctl:diff")
+      await r.tg.waitFor(() => reached || undefined)
+      await sleep(150)
+      assert.equal(
+        r.tg.of("sendPhoto").length,
+        slow === "drawing" ? 0 : 1,
+        slow,
+      )
+      assert.equal(r.tg.of("sendDocument").length, 0, slow)
+      await r.done()
+    }
   })
 
   it("diff.theme must be dark or light", () => {

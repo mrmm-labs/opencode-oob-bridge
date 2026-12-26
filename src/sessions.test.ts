@@ -38,3 +38,59 @@ describe("the viewed signal of a session", () => {
     assert.equal(s.root("a"), "a")
   })
 })
+
+describe("the agent of a session that has none stored", () => {
+  it("is asked for again, and a failed or empty answer keeps what is known", async () => {
+    const answers = [{ id: "a", title: "Fix" }, undefined, { id: "a" }]
+    let asked = 0
+    const s = new Sessions(async () => {
+      asked++
+      return answers.length ? answers.shift() : { id: "a", agent: "ops" }
+    }, true)
+    assert.equal((await s.load("a"))?.title, "Fix")
+    assert.equal((await s.load("a"))?.agent, undefined)
+    assert.equal((await s.load("a"))?.agent, "ops")
+    assert.equal((await s.load("a"))?.title, "Fix")
+    assert.equal(asked, 4, "not asked once it is known")
+  })
+
+  it("is taken from a step, which never replaces a selected one", async () => {
+    const step = (agent: string) => ({
+      type: "session.step.started",
+      data: { sessionID: "a", agent },
+    })
+    const s = new Sessions(async (id) => ({ id }), true)
+    await s.ensure("a")
+    s.apply(step("build"))
+    assert.equal(s.info.get("a")!.agent, "build")
+    s.apply(step("title"))
+    assert.equal(s.info.get("a")!.agent, "build")
+  })
+
+  it("is looked up once at a time, so no older answer replaces a selected one", async () => {
+    const answer: ((i: { id: string }) => void)[] = []
+    const s = new Sessions(() => new Promise((r) => answer.push(r)), true)
+    const both = Promise.all([s.ensure("a"), s.ensure("a")])
+    assert.equal(answer.length, 1)
+    for (const done of answer) done({ id: "a" })
+    await both
+    s.apply({
+      type: "session.agent.selected",
+      data: { sessionID: "a", agent: "ops" },
+    })
+    assert.equal(s.info.get("a")!.agent, "ops")
+  })
+
+  it("changes nothing when no rule reads the agent", async () => {
+    let asked = 0
+    const s = new Sessions(async (id) => (asked++, { id }))
+    await s.load("a")
+    await s.load("a")
+    s.apply({
+      type: "session.step.started",
+      data: { sessionID: "a", agent: "build" },
+    })
+    assert.equal(asked, 1)
+    assert.equal(s.info.get("a")!.agent, undefined)
+  })
+})

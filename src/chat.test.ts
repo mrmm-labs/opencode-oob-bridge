@@ -42,6 +42,8 @@ async function chatRig(
     permissions?: Record<string, unknown>
     turnCard?: Record<string, unknown>
     rules?: Record<string, unknown>[]
+    /** The host does not answer for the session. */
+    unknown?: boolean
     states?: Map<string, "open" | "answered" | "cancelled" | "gone" | undefined>
   } = {},
 ) {
@@ -92,7 +94,7 @@ async function chatRig(
   let failures = 0
   const host: Host = {
     session: async (id) =>
-      id === "root"
+      id === "root" && !o.unknown
         ? {
             id,
             agent: o.agent ?? "coord",
@@ -425,6 +427,59 @@ describe("chat from Telegram: deny list and the Stop button", () => {
     o.agent = "ops"
     await turn("later plan")
     assert.equal(said("later plan"), 0)
+    await r.done()
+  })
+
+  it("chat.deny: a session routed by its chat alone still asks, and says nothing while the host does not know it", async () => {
+    const o = {
+      agent: "ops",
+      unknown: false,
+      chat: { deny: [{ agent: "^ops$" }] },
+      rules: [{ directory: "/w/other" }],
+    }
+    const r = await chatRig(o)
+    r.bridge.restoreChat("root")
+    const shown = (text: string) =>
+      r.sends().find((b) => (b.text ?? "").includes(text))
+    const say = async (text: string) => {
+      await r.ev("session.execution.started")
+      await r.ev("session.text.ended", {
+        assistantMessageID: text,
+        ordinal: 0,
+        text,
+      })
+      await r.ev("session.execution.succeeded")
+      await sleep(100)
+    }
+    const ask = (id: string, description: string) =>
+      r.ev("form.created", {
+        form: {
+          id,
+          sessionID: "root",
+          metadata: { kind: "question" },
+          fields: [
+            {
+              key: "q0",
+              type: "string",
+              description,
+              options: [{ label: "Yes" }, { label: "No" }],
+            },
+          ],
+        },
+      })
+    await say("denied words")
+    await ask("frm_1", "Deploy denied?")
+    await r.tg.waitFor(() => shown("Deploy denied?"))
+    o.agent = "build"
+    o.unknown = true
+    await say("unknown words")
+    await ask("frm_2", "Deploy unknown?")
+    await r.tg.waitFor(() => shown("Deploy unknown?"))
+    assert.equal(shown("denied words"), undefined)
+    assert.equal(shown("unknown words"), undefined)
+    o.unknown = false
+    await say("known words")
+    await r.tg.waitFor(() => shown("known words"))
     await r.done()
   })
 
@@ -1939,6 +1994,15 @@ describe("where a prompt came from", () => {
     const long = await r.tg.waitFor(() => macLines(r)[1])
     assert.ok(long.body.text.length < 600)
     await r.done()
+    const plain = await chatRig()
+    await chatOn(plain)
+    await typed(plain, "x".repeat(501))
+    const cut = await plain.tg.waitFor(() => macLines(plain)[0])
+    assert.equal(cut.body.text, "🖥 You at the Mac: " + "x".repeat(499) + "…")
+    await typed(plain, "x".repeat(500))
+    const whole = await plain.tg.waitFor(() => macLines(plain)[1])
+    assert.equal(whole.body.text, "🖥 You at the Mac: " + "x".repeat(500))
+    await plain.done()
   })
 
   it("a prompt that came from Telegram is not echoed back", async () => {
