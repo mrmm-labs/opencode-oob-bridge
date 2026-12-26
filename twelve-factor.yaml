@@ -2,6 +2,7 @@
 # A check is "<test file> <group> > <test>", which has to run and pass, or "job <id>" of ci.yml, which has to succeed.
 # An exception with an issue and an end date is a gap. One with neither does not fit this repo.
 # Factor 1 proves the plugin only: the relay does not name its version.
+# Factor 5 proves the plugin only: a command compares an install with its release, and nothing does that for the relay.
 # Factor 9 proves the relay only: the plugin has no process of its own, it stops with its host.
 factors:
   1:
@@ -41,7 +42,17 @@ factors:
           "relay/src/deadman.test.ts telegramSender > calls sendMessage with the alert bot's token and nothing else, and never logs the URL",
         ],
     }
-  5: { name: "Build, release, run" }
+  5:
+    {
+      name: "Build, release, run",
+      checks:
+        [
+          "src/verify-install.test.ts verify-install > says same, and names what it did not compare",
+          "src/verify-install.test.ts verify-install > says differs, with each changed, missing and extra file",
+          "src/verify-install.test.ts verify-install > cannot tell when the archive does not match its sha256",
+          "src/verify-install.test.ts verify-install > cannot tell without a network, or without such a release",
+        ],
+    }
   6:
     {
       name: Processes,
@@ -138,10 +149,17 @@ exceptions:
       reason: "the name of the SVG namespace, never fetched",
     }
   - {
-      factor: 5,
-      reason: "nothing compares an installed copy with the sha256 of its release",
-      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/254",
-      until: 2027-02-28,
+      factor: 4,
+      covers:
+        [
+          "src/verify-install.ts: https://github.com/mrmm-labs/opencode-oob-bridge/releases/download/",
+        ],
+      reason: "the releases an install is compared with: another address could answer for a changed install",
+    }
+  - {
+      factor: 11,
+      covers: ["src/verify-install.ts: logs with process.stdout.write"],
+      reason: "the answer of a command to the person who ran it, not a log line",
     }
   - {
       factor: 11,
@@ -150,5 +168,5 @@ exceptions:
     }
   - {
       factor: 12,
-      reason: "there is no migration, repair or one-off command to ship",
+      reason: "there is no migration or repair to ship; the one command, verify-install, only reads",
     }
