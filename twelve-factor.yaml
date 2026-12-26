@@ -83,14 +83,6 @@ exceptions:
   - {
       factor: 2,
       covers:
-        ["src/version.ts: runs git", "src/version.ts: drops the error of git"],
-      reason: "a missing git reads as an install that is no checkout, and the README does not name it",
-      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/253",
-      until: 2027-02-28,
-    }
-  - {
-      factor: 2,
-      covers:
         [
           "src/routing.ts: runs cmd",
           "src/station.ts: runs bin",

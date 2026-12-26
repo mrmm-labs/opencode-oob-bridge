@@ -101,6 +101,11 @@ other it sends nothing and says so, and a message to that session wakes it. Ever
 not count as away, the other away rules still decide, and a failure is logged once per cause as
 `probe_failed`.
 
+A checkout needs `git` on the `PATH` of OpenCode. The bridge asks it which commit is installed, for
+`/version` and `/oob version`. Without it, or when it fails or takes over 2 seconds, they say
+`git unknown` next to the installed version, and each cause is logged once as `probe_failed`.
+Everything else works. An installed copy without a `.git` does not use it.
+
 ```sh
 mise install && mise run build   # or: pnpm install && pnpm run build
 ```

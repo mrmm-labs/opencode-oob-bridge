@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 
+import { withProgram } from "./program.test-util.ts"
 import {
   activeConfigPath,
   INSTALL_DIR,
@@ -245,7 +246,38 @@ describe("what is loaded and what is on disk", () => {
     const got = await readInstalled(inner)
     assert.equal(got.version, "1.0.0")
     assert.equal(got.describe, undefined)
+    // A broken checkout of its own: git answers for the outer one.
+    await mkdir(join(inner, ".git"))
+    assert.equal((await readInstalled(inner)).describe, "unknown")
   })
+
+  for (const [name, script, reason] of [
+    ["is missing", undefined, "not found"],
+    ["fails", "echo SECRET >&2; exit 3", "exit 3"],
+    ["hangs", "exec /bin/sleep 20", "timed out"],
+  ] as const)
+    it(`says the git state is unknown when git ${name}, and logs why once; a copy that is no checkout logs nothing`, async () => {
+      const outer = await tmp()
+      git(outer, "init", "-q")
+      const copy = join(outer, "copy")
+      await mkdir(copy)
+      for (const dir of [outer, copy])
+        await writeFile(join(dir, "package.json"), '{"version":"1.0.0"}')
+      const read = (dir: string) => async () => {
+        const all = [1, 2, 3].map(() => readInstalled(dir))
+        for (const got of await Promise.all(all))
+          assert.deepEqual(got, {
+            version: "1.0.0",
+            describe: dir === copy ? undefined : "unknown",
+            dir,
+          })
+      }
+      assert.deepEqual(await withProgram("git", script, read(copy)), [])
+      const lines = await withProgram("git", script, read(outer))
+      assert.equal(lines.length, 1, lines.join("\n"))
+      const { t: _, ...line } = JSON.parse(lines[0])
+      assert.deepEqual(line, { event: "probe_failed", program: "git", reason })
+    })
 
   it("finds the config file in use: the named one, the default, or the legacy name", async () => {
     const home = await tmp()
