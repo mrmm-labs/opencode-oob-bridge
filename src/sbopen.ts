@@ -12,16 +12,32 @@ const AGE_MS = 24 * 3_600_000
 
 type Entry<T> = { root: string; at: number; open: T }
 
+function isEntry<T>(v: unknown): v is [string, Entry<T>] {
+  if (!Array.isArray(v) || typeof v[0] !== "string") return false
+  const e = v[1] as Partial<Entry<T>> | null | undefined
+  return (
+    typeof e?.root === "string" &&
+    typeof e.at === "number" &&
+    typeof e.open === "object" &&
+    e.open !== null
+  )
+}
+
 export async function openStore<T = Open>(
   file: string | undefined,
   now: () => number,
   log: (event: string) => void,
   age = AGE_MS,
 ) {
-  let kept = new Map<string, Entry<T>>()
+  const kept = new Map<string, Entry<T>>()
   if (file) {
     try {
-      kept = new Map(JSON.parse(await readFile(file, "utf8")))
+      const read = JSON.parse(await readFile(file, "utf8")) as unknown[]
+      const good = read.filter(isEntry<T>)
+      if (good.length < read.length) log("sb_open_unread")
+      // the clock may have gone back since; a date in the future would never expire
+      for (const [id, e] of good)
+        kept.set(id, { ...e, at: Math.min(e.at, now()) })
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") log("sb_open_unread")
     }
