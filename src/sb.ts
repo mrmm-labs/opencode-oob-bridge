@@ -416,6 +416,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
   const tails = new Map<string, Promise<void>>()
+  const silent = async (session: string) => {
+    try {
+      return (await d.excluded?.(session)) ?? false
+    } catch {
+      // not known to be allowed, so nothing of it leaves
+      d.log("sb_excluded_failed", { session })
+      return true
+    }
+  }
   const inOrder = (session: string, fn: () => Promise<void>) => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
     tails.set(session, p)
@@ -445,7 +454,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     return inOrder(session, async () => {
       let data = next
       const last = shown.get(session)
-      if (await d.excluded?.(session)) {
+      if (await silent(session)) {
         // nothing new of it: a card already shown only stops being busy, or closes
         if (!last || (!last.busy && !closed)) return
         data = { ...last, busy: false, ...(closed ? { closed } : {}) }
@@ -486,13 +495,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const ask = async (m: NonNullable<ReturnType<typeof mapEvent>>) => {
     const session = m.data.session as string
     // as direct mode, which sends neither for such a session
-    try {
-      if (await d.excluded?.(session)) return
-    } catch {
-      // not known to be allowed, so nothing of it leaves
-      d.log("sb_excluded_failed", { session })
-      return
-    }
+    if (await silent(session)) return
     ensure(session)
     await open.set(m.data.id as string, session, m.open)
     await client.publish(m.type, m.data)
