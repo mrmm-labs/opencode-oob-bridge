@@ -114,6 +114,8 @@ describe("bridge: sb publishes input and gates nothing", () => {
   it("publishes no question or permission of an excluded session", async () => {
     const r = await rig({ rules: [{ directory: "/w/other" }] })
     const published: string[] = []
+    const logged: string[] = []
+    let broken = false
     const mod = {
       socketCore: () => ({}),
       startBridgeClient: () => ({
@@ -136,9 +138,13 @@ describe("bridge: sb publishes input and gates nothing", () => {
         },
       }) as Config,
       actions: {} as never,
-      log: () => {},
+      log: (e) => void logged.push(e),
       load: async () => mod,
-      excluded: async (s) => (await sleep(slow), r.bridge.excluded(s)),
+      excluded: async (s) => {
+        await sleep(slow)
+        if (broken) throw new Error("host gone")
+        return r.bridge.excluded(s)
+      },
     }))!
     const ask = (id: string) =>
       sb.onEvent(
@@ -187,6 +193,12 @@ describe("bridge: sb publishes input and gates nothing", () => {
     published.length = 0
     await question("f2")
     assert.deepEqual(published, [])
+    // a lookup that fails publishes nothing and says so
+    r.router.set("root", true)
+    broken = true
+    await question("f3")
+    assert.deepEqual(published, [])
+    assert.ok(logged.includes("sb_excluded_failed"), String(logged))
     await sb.stop()
     await r.bridge.stop()
   })

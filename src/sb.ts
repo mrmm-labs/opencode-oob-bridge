@@ -411,7 +411,13 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const ask = async (m: NonNullable<ReturnType<typeof mapEvent>>) => {
     const session = m.data.session as string
     // as direct mode, which sends neither for such a session
-    if (await d.excluded?.(session)) return
+    try {
+      if (await d.excluded?.(session)) return
+    } catch {
+      // not known to be allowed, so nothing of it leaves
+      d.log("sb_excluded_failed", { session })
+      return
+    }
     ensure(session)
     await open.set(m.data.id as string, session, m.open)
     await client.publish(m.type, m.data)
