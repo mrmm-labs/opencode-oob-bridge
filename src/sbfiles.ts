@@ -4,6 +4,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises"
 import { extname, join } from "node:path"
 
 import type { Outlet } from "./bridge.ts"
+import { filterSecrets } from "./filter.ts"
 import { CAPTION_MAX } from "./sendfile.ts"
 
 /** The contract allows 128 characters; a bound in bytes also fits the file system's. */
@@ -81,10 +82,13 @@ export function sbFiles(d: Deps): Outlet {
         await d.publish("local.opencode.session.notice", {
           session,
           id: randomUUID(),
-          text: text.slice(0, 1000),
+          // masked before the cut: half a secret matches no pattern
+          text: filterSecrets(text).slice(0, 1000),
         })
+        return true
       } catch {
         d.log("sb_notice_failed", { session })
+        return false
       }
     },
     async file(session, f, caption) {

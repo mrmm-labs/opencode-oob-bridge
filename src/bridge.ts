@@ -497,8 +497,8 @@ const INPUT_SEEN_MS = 10_000
 export type Outlet = Required<
   Pick<Connector, "id" | "file" | "photos" | "document">
 > & {
-  /** Says one line in the session's topic. Never throws. */
-  notice(session: string, text: string): Promise<void>
+  /** Says one line in the session's topic; whether it was sent. Never throws. */
+  notice(session: string, text: string): Promise<boolean>
 }
 
 /** Partial text of a running turn goes to the sink at most this often, per session. */
@@ -666,10 +666,10 @@ export class Bridge {
   private night: NightSource | undefined
   private readonly tally = { pushes: 0, answered: 0, finished: 0, failed: 0 }
   private resumeListener: ((root: string, outcome: string) => void) | undefined
-  /** The alert sent for each stuck session, and whether its button was used. */
+  /** The alert for each stuck session: whether it was sent, and whether its button was used. */
   private readonly alerts = new Map<
     string,
-    { refs: Record<string, string>; used: boolean }
+    { refs: Record<string, string>; used: boolean; sent: boolean }
   >()
   /** How long a Resume is watched, and how often; tests shorten both. */
   private resumeWatchMs = 30_000
@@ -883,19 +883,7 @@ export class Bridge {
     text: string,
     loud: boolean,
   ): Promise<void> {
-    const r = await this.routed(root)
-    if (!r) return
-    const f = this.fmt("notice", { text })
-    await this.dispatch(
-      "notice",
-      r.to,
-      (ch) => ({
-        ...f,
-        ...this.shape(ch, r.session),
-        ...this.card(ch, "notice", r.facts, () => ({ kind: "notice", text })),
-      }),
-      { root, silent: !loud },
-    )
+    if (!(await this.sessionNotice(root, text, { silent: !loud }))) return
     log("overnight_note", { session: root, kind, loud })
   }
 
@@ -3705,13 +3693,13 @@ export class Bridge {
     if (!out) return
     // with chat off only Diff and Stop run, as in direct mode
     if ((what === "qa" || what === "update") && !this.chat.has(root))
-      return out.notice(root, "Chat is off for this session.")
+      return void (await out.notice(root, "Chat is off for this session."))
     let said = false
     const r = await this.cardButton(out, root, what, {
       ...out,
       notice: async (session, text) => {
         said = true
-        await out.notice(session, text)
+        return out.notice(session, text)
       },
     })
     if (!said && !(what === "diff" && r.ok)) await out.notice(root, r.text)
@@ -4371,28 +4359,58 @@ export class Bridge {
     await this.tellAlert(root, text)
   }
 
+  /**
+   * A notice to the session's channels. When none of them took it, it goes out
+   * through the outlet, with chat on only. Undefined when it had nowhere to go.
+   */
+  private async sessionNotice(
+    root: string,
+    text: string,
+    o: {
+      silent?: boolean
+      refs?: Record<string, string>
+      action?: (ch: Connector) => Push["action"]
+      /** The text where there are no buttons to name. */
+      typed?: string
+    } = {},
+  ): Promise<{ refs: Record<string, string>; sent: boolean } | undefined> {
+    const r = await this.routed(root)
+    const f = this.fmt("notice", { text })
+    const { refs, ok } = r
+      ? await this.dispatch(
+          "notice",
+          r.to,
+          (ch) => ({
+            ...f,
+            ...this.shape(ch, r.session),
+            ...this.card(ch, "notice", r.facts, () => ({
+              kind: "notice",
+              text,
+            })),
+            action: o.action?.(ch),
+          }),
+          { root, silent: o.silent, refs: o.refs, session: r.session },
+        )
+      : { refs: {}, ok: {} }
+    if (Object.values(ok).some(Boolean)) return { refs, sent: true }
+    // The core alone decides away; only an excluded session stays silent.
+    const sent =
+      this.outlet !== undefined &&
+      !(await this.excluded(root)) &&
+      this.chat.has(root) &&
+      (await this.outlet.notice(root, o.typed ?? text))
+    return r || sent ? { refs, sent } : undefined
+  }
+
   /** Rewrites the session's alert without its button; a notice when there is no alert. */
   private async tellAlert(root: string, text: string): Promise<void> {
-    const r = await this.routed(root)
-    if (!r) return
-    const alert = this.alerts.get(root)
-    const f = this.fmt("notice", { text })
-    await this.dispatch(
-      "notice",
-      r.to,
-      (ch) => ({
-        ...f,
-        ...this.shape(ch, r.session),
-        ...this.card(ch, "notice", r.facts, () => ({ kind: "notice", text })),
-      }),
-      { root, refs: alert?.refs, session: r.session },
-    )
+    await this.sessionNotice(root, text, { refs: this.alerts.get(root)?.refs })
   }
 
   /** The session woke by some other route: its alert says so and loses its button. */
   async alertGone(root: string): Promise<void> {
     const alert = this.alerts.get(root)
-    if (!alert || alert.used) return
+    if (!alert?.sent || alert.used) return
     alert.used = true
     await this.tellAlert(
       root,
@@ -4408,9 +4426,7 @@ export class Bridge {
     root: string,
     o: { pending: number; minutes: number },
   ): Promise<boolean> {
-    const r = await this.routed(root)
-    if (!r) return false
-    const text =
+    const text = (resume: string) =>
       (o.pending === 1 ? "A message" : o.pending + " messages") +
       " to this session " +
       (o.pending === 1 ? "has" : "have") +
@@ -4418,28 +4434,21 @@ export class Bridge {
       o.minutes +
       " min and it is not working on " +
       (o.pending === 1 ? "it" : "them") +
-      ". Resume wakes it, or open it at the Mac."
-    const f = this.fmt("notice", { text })
-    const { ok, refs } = await this.dispatch(
-      "notice",
-      r.to,
-      (ch) => ({
-        ...f,
-        ...this.shape(ch, r.session),
-        ...this.card(ch, "notice", r.facts, () => ({ kind: "notice", text })),
-        action:
-          ch.capabilities.buttons && this.host.resume
-            ? { label: "▶ Resume", control: "resume" }
-            : undefined,
-      }),
-      { root },
-    )
+      `. ${resume} wakes it, or open it at the Mac.`
+    const out = await this.sessionNotice(root, text("Resume"), {
+      typed: text("/resume"),
+      action: (ch) =>
+        ch.capabilities.buttons && this.host.resume
+          ? { label: "▶ Resume", control: "resume" }
+          : undefined,
+    })
+    if (!out) return false
     const old = this.alerts.get(root)
     if (old && !old.used)
       for (const ch of this.active())
         if (old.refs[ch.id]) await ch.unbutton?.(old.refs[ch.id])
-    this.alerts.set(root, { refs, used: false })
-    return Object.values(ok).some(Boolean)
+    this.alerts.set(root, { ...out, used: false })
+    return out.sent
   }
 
   /** Top-level sessions shown to a channel, newest first, with what was last shown. */
