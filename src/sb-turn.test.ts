@@ -196,14 +196,14 @@ describe("turn reports for the core", () => {
   })
 
   it("reports a card with the turn's numbers, once, for changes or a long turn only", async () => {
-    const r = await rig({ chat: false })
+    const r = await rig()
     await r.turn({})
     assert.deepEqual(r.out, [])
     await r.turn({ files: [file("a.ts", 3, 1), file("b.ts", 2, 0)], ms: 4000 })
     await r.ev("session.execution.succeeded")
     await r.turn({ ms: 25_000, end: "failed" })
     assert.deepEqual(
-      r.out.map((t) => t.card),
+      r.out.map((t) => t.card && { ...t.card, summary: undefined }),
       [
         {
           outcome: "done",
@@ -212,9 +212,15 @@ describe("turn reports for the core", () => {
           added: 5,
           removed: 1,
           file_names: ["a.ts", "b.ts"],
-          commands: ["diff", "stop"],
+          summary: undefined,
+          commands: ["diff", "continue", "qa", "update", "stop"],
         },
-        { outcome: "failed", seconds: 25, commands: ["diff", "stop"] },
+        {
+          outcome: "failed",
+          seconds: 25,
+          summary: undefined,
+          commands: ["diff", "continue", "qa", "update", "stop"],
+        },
       ],
     )
     assert.notEqual(r.out[0].turn, r.out[1].turn)

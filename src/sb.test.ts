@@ -317,30 +317,6 @@ describe("the host the core commands run against", () => {
     )
     assert.deepEqual(calls, [["replyPermission", "root", "p1", "reject"]])
   })
-
-  it("maps the host commands", async () => {
-    const { actions, calls } = fakeHost()
-    const h = sbHost(actions, "off", new Map())
-    const run = (name: string, args: string[] = []) =>
-      h.command({ session: "root", name, args, by })
-    await run("stop")
-    await run("compact")
-    await run("rename", ["a", "b"])
-    await run("agent", ["build"])
-    await run("model", ["prov/m#high"])
-    await run("qa", ["topic"])
-    assert.deepEqual(calls.slice(0, 5), [
-      ["interrupt", "root"],
-      ["compact", "root"],
-      ["rename", "root", "a b"],
-      ["switchAgent", "root", "build"],
-      ["switchModel", "root", { providerID: "prov", id: "m", variant: "high" }],
-    ])
-    assert.deepEqual(calls[5].slice(0, 2), ["prompt", "root"])
-    assert.match(calls[5][2] as string, /Focus: topic/)
-    assert.equal(calls[5][3], "steer")
-    await assert.rejects(run("model", ["nomodel"]))
-  })
 })
 
 type Fake = {
@@ -813,7 +789,11 @@ export class BridgeReader { constructor(c) { g.readers.push(c) } stop = async ()
     // the condition, not a number of turns: under load the publish takes more
     while (g.published.length === 0) await new Promise((r) => setImmediate(r))
     assert.equal(g.published[0]?.[0], "local.opencode.question.asked")
-    assert.equal(g.readers.length, 1)
+    // the session's own, and the one for commands that act on no session
+    assert.deepEqual(
+      (g.readers as Array<{ session: string }>).map((r) => r.session).sort(),
+      ["link", "root"],
+    )
   })
 
   it("is inactive for direct: the module is never loaded for chat on or off, or a deleted session", async () => {

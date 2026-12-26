@@ -16,7 +16,9 @@ import { filterSecrets } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
 import type { Actions } from "./core/actions.ts"
 import { type Question } from "./inbound.ts"
+import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
 import { appliedLog } from "./sbapplied.ts"
+import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
@@ -46,6 +48,12 @@ export type SbHost = {
     by: string
     files: SbFileRef[]
     mode: "queue" | "steer"
+    /** The chat message's id, for its receipt. */
+    id?: string
+    /** The id of the reply it was typed to. */
+    reply_to?: string
+    /** `text` without the operator label. */
+    typed?: string
   }): Promise<void>
   answer(a: {
     session: string
@@ -58,8 +66,10 @@ export type SbHost = {
     name: string
     args: string[]
     by: string
+    card?: boolean
   }): Promise<void>
 }
+type Message = Parameters<SbHost["message"]>[0]
 type Endpoint = { dir: string; label: string; client: string }
 export type SbModule = {
   socketCore(e: Endpoint): unknown
@@ -173,16 +183,7 @@ export function sbHost(
   remote: Remote,
   open: Pick<Map<string, Open>, "get">,
   inbound: SbInbound = { tell: async () => {} },
-  card?: SbDeps["card"],
 ): SbHost {
-  const run = async (
-    name: string,
-    session: string,
-    body: Record<string, unknown> = {},
-  ) => {
-    const r = await actions.run(name, session, body)
-    if (!r.ok) throw bad(name)
-  }
   return {
     async message({ session, text, files, mode }) {
       if (!files.length) return actions.prompt(session, text, mode)
@@ -204,37 +205,9 @@ export function sbHost(
       await actions.replyPermission(o.session, id, choice as Choice)
       return "ok"
     },
-    async command({ session, name, args }) {
-      switch (name) {
-        case "resume":
-          return actions.wake(session)
-        case "interrupt":
-          return run("stop", session)
-        case "rename":
-          return run(name, session, { title: args.join(" ") })
-        case "agent":
-          return run(name, session, { agent: args[0] })
-        case "model": {
-          const [model, variant] = (args[0] ?? "").split("#")
-          return run(name, session, { model, variant })
-        }
-        case "diff":
-        case "continue":
-          if (!card) throw bad("command")
-          return card(session, name)
-        case "qa":
-        case "update":
-          // without a topic it is the card's button, which says what came of it
-          if (card && !args.length) return card(session, name)
-          return run(name, session, { topic: args.join(" ") })
-        case "stop":
-          return card ? card(session, name) : run(name, session)
-        case "compact":
-        case "undo":
-          return run(name, session)
-        default:
-          throw bad("command")
-      }
+    // commands run through the bridge's guard path (`sbchat.ts`)
+    async command() {
+      throw bad("command")
     },
   }
 }
@@ -265,6 +238,9 @@ export type SbDeps = {
   actions: Actions
   /** Runs a card button and answers in the session's topic. */
   card?: (session: string, what: CardCommand) => Promise<void>
+  /** Runs a chat command, a pick or a follow-up through the guard path the connectors use. */
+  command?: (m: Inbound, ch: Connector) => Promise<Outcome | undefined>
+  busy?: (session: string) => boolean
   log: Log
   /** The state directory: where the applied chat events are remembered. */
   dir?: string
@@ -311,26 +287,20 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     now,
     d.log,
   )
-  const host = sbHost(
-    d.actions,
-    remote,
-    open,
-    {
-      dir: d.cfg.sb.filesDir,
-      async tell(session, text) {
-        try {
-          await client.publish("local.opencode.session.notice", {
-            session,
-            id: randomUUID(),
-            text,
-          })
-        } catch {
-          d.log("sb_notice_failed", { session })
-        }
-      },
+  const plainHost = sbHost(d.actions, remote, open, {
+    dir: d.cfg.sb.filesDir,
+    async tell(session, text) {
+      try {
+        await client.publish("local.opencode.session.notice", {
+          session,
+          id: randomUUID(),
+          text,
+        })
+      } catch {
+        d.log("sb_notice_failed", { session })
+      }
     },
-    d.card,
-  )
+  })
   const applied = d.dir
     ? await appliedLog(join(d.dir, "sb-applied"))
     : undefined
@@ -375,9 +345,6 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     return inflight
   }
   await refresh()
-  // What was asked before a restart can be answered again, with chat off too.
-  for (const root of open.roots()) ensure(root)
-
   // The core keeps the flag with an expiry: this only refreshes it, and puts it back if the core lost it.
   const chat = async (session: string, on: boolean) => {
     if (gone.has(session)) return
@@ -427,7 +394,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   const inOrder = (session: string, fn: () => Promise<void>) => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
-    tails.set(session, p)
+    // one failure must not stop what comes after it
+    tails.set(
+      session,
+      p.catch(() => {}),
+    )
     return p
   }
   const report = (t: TurnReport) =>
@@ -476,6 +447,104 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       }
     })
   }
+  /** `/status`: the last card again. */
+  const restatus = async (session: string) => {
+    let sent = false
+    await inOrder(session, async () => {
+      const last = shown.get(session)
+      if (!last || (await silent(session))) return
+      try {
+        await client.publish("local.opencode.session.status", {
+          session,
+          id: randomUUID(),
+          ...last,
+        })
+        sent = true
+      } catch {
+        d.log("sb_status_failed", { session })
+      }
+    })
+    return sent
+  }
+  // What the commands need of a connector. `/topics` sees the topics this process published a status for.
+  const channel = {
+    id: "sb",
+    type: "sb",
+    capabilities: { inboundPrompt: true },
+    refresh: restatus,
+    topicEntries: async () =>
+      [...shown].map(([id, s]) => ({
+        id,
+        kind: "session" as const,
+        name: s.title,
+        closed: !!s.closed,
+      })),
+    closeTopic: async (session: string) => {
+      const last = shown.get(session)
+      if (!last) return false
+      const data = { ...last, busy: false, closed: true }
+      try {
+        await client.publish("local.opencode.session.status", {
+          session,
+          id: randomUUID(),
+          ...data,
+        })
+      } catch (err) {
+        d.log("sb_close_failed", { session, message: (err as Error).message })
+        return false
+      }
+      shown.set(session, data)
+      return true
+    },
+  } as unknown as Connector
+  const chats = sbChat({
+    run: async (m, ch) => d.command?.(m, ch),
+    ch: channel,
+    publish: (type, data) => client.publish(type, data),
+    log: d.log,
+  })
+  const host: SbHost = {
+    async message(m: Message) {
+      const session = m.session
+      if (m.reply_to && d.command) {
+        if (await chats.followUp(session, m.reply_to, m.typed ?? m.text)) {
+          if (m.id && session !== SESSIONLESS)
+            await chats.receipt(session, m.id, "sent")
+          return
+        }
+      }
+      if (session === SESSIONLESS) throw bad("session")
+      const busy = d.busy?.(session)
+      try {
+        // the core's own notices of a delivery go in whatever the chat says
+        if (m.by !== "system:chat" && !d.chats?.().includes(session))
+          throw Object.assign(bad("chat is off"), {
+            refused: true,
+            reason: "chat_off",
+          })
+        await plainHost.message(m)
+      } catch (err) {
+        if (m.id) await chats.receipt(session, m.id, "failed")
+        throw err
+      }
+      if (m.id)
+        await chats.receipt(
+          session,
+          m.id,
+          !busy ? "sent" : m.mode === "steer" ? "steered" : "queued",
+        )
+    },
+    async answer(a) {
+      if (await chats.pick(a.session, a.id, a.choice)) return "ok"
+      return plainHost.answer(a)
+    },
+    command: (c) => chats.command({ ...c, onCard: d.card }),
+  }
+  // What was asked before a restart can be answered again, with chat off too.
+  for (const root of open.roots()) ensure(root)
+  // The commands that act on no session have a reader of their own.
+  if (d.command) ensure(SESSIONLESS)
+
   const republish = async () => {
     for (const s of d.chats?.() ?? []) await chat(s, true)
   }

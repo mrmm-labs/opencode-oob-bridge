@@ -1,0 +1,184 @@
+/**
+ * The operator's chat under `sb`: commands, picks, typed follow-ups and receipts. What a command may do is
+ * decided by `Commands.run`, the same guard path the connectors use.
+ */
+import { randomUUID } from "node:crypto"
+
+import type { CardCommand } from "./bridge.ts"
+import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
+import { filterSecrets } from "./filter.ts"
+
+/** The reader of the commands that act on no session. */
+export const SESSIONLESS = "link"
+
+const CARD = new Set(["diff", "continue", "qa", "update", "stop"])
+const MAX_OPTIONS = 12
+const MAX_OPTION = 200
+const MAX_TEXT = 4000
+const MAX_ARGS = 4000
+const MAX_MENUS = 100
+
+type Menu = {
+  session: string
+  command: string
+  kind: "pick" | "reply"
+  /** The offered label to the value the command knows. */
+  choices: Map<string, string>
+}
+
+export type ChatDeps = {
+  run: (m: Inbound, ch: Connector) => Promise<Outcome | undefined>
+  ch: Connector
+  publish: (type: string, data: Record<string, unknown>) => Promise<unknown>
+  log: (event: string, fields?: Record<string, unknown>) => void
+}
+
+const cut = (s: string, max: number) =>
+  s.length <= max ? s : s.slice(0, max - 1) + "…"
+
+export function sbChat(d: ChatDeps) {
+  const menus = new Map<string, Menu>()
+
+  const inbound = (
+    session: string,
+    name: string,
+    args: string,
+    token?: string,
+  ): Inbound => ({
+    kind: "command",
+    id: randomUUID(),
+    time: Math.floor(Date.now() / 1000),
+    sessionKey: session === SESSIONLESS || !session ? undefined : session,
+    text: "",
+    from: { connector: "sb", chat: "operator" },
+    command: { name, args },
+    token,
+  })
+
+  const reply = async (
+    session: string,
+    command: string,
+    out: Outcome | undefined,
+  ) => {
+    if (!out) return
+    // no topic links here: the session is named
+    let text = out.text.replace(/\{topic:([^}]*)\}/g, "$1")
+    let options: string[] | undefined
+    let freeText = false
+    const id = out.menu?.id ?? out.ask?.id ?? randomUUID()
+    if (out.menu) {
+      const { choices } = out.menu
+      const twice = (l: string) =>
+        choices.filter((c) => c.label === l).length > 1
+      const offered = new Map(
+        choices.map((c) => [
+          cut(
+            filterSecrets(twice(c.label) ? `${c.label} (${c.value})` : c.label),
+            MAX_OPTION,
+          ),
+          c.value,
+        ]),
+      )
+      if (offered.size <= MAX_OPTIONS) options = [...offered.keys()]
+      else {
+        // too many for buttons: named here, and a typed reply picks one
+        freeText = true
+        text += `\n\nReply with one of these, or send /${command} <value>:\n${choices.map((c) => c.value).join("\n")}`
+        for (const c of choices) offered.set(c.value, c.value)
+      }
+      keep(id, { session, command, kind: "pick", choices: offered })
+    } else if (out.ask) {
+      freeText = true
+      keep(id, { session, command, kind: "reply", choices: new Map() })
+    }
+    try {
+      await d.publish("local.opencode.command.reply", {
+        ...(session && session !== SESSIONLESS ? { session } : {}),
+        id,
+        command,
+        ok: out.ok,
+        text: cut(
+          filterSecrets(text) || (out.ok ? "Done." : "That did not work."),
+          MAX_TEXT,
+        ),
+        ...(options ? { options } : {}),
+        ...(freeText ? { free_text: true } : {}),
+      })
+    } catch {
+      d.log("sb_reply_failed", { session, command })
+    }
+  }
+
+  const keep = (id: string, m: Menu) => {
+    while (menus.size >= MAX_MENUS) menus.delete(menus.keys().next().value!)
+    menus.set(id, m)
+  }
+
+  /** Runs a pick or a typed follow-up of a reply this process sent. */
+  const follow = async (id: string, menu: Menu, value: string) => {
+    // a value that was not offered is refused, and the menu stays
+    if (menu.kind === "reply" || [...menu.choices.values()].includes(value))
+      menus.delete(id)
+    await reply(
+      menu.session,
+      menu.command,
+      await d.run(inbound(menu.session, menu.kind, value, id), d.ch),
+    )
+  }
+
+  return {
+    async command(c: {
+      session: string
+      name: string
+      args: string[]
+      /** A tap on a card's button, not a typed command. */
+      card?: boolean
+      onCard?: (session: string, what: CardCommand) => Promise<void>
+    }) {
+      if (c.card && CARD.has(c.name) && c.onCard)
+        return c.onCard(c.session, c.name as CardCommand)
+      // the pieces of one text, unchanged
+      let args = c.args.join("")
+      let name = c.name
+      // the Telegram plugin's name for "/chat off"
+      if (name === "chat_off") [name, args] = ["chat", "off"]
+      await reply(
+        c.session,
+        name,
+        args.length > MAX_ARGS
+          ? { ok: false, text: `Too long: at most ${MAX_ARGS} characters.` }
+          : await d.run(inbound(c.session, name, args), d.ch),
+      )
+    },
+    /** True when `id` was a menu of a command, now run. */
+    async pick(session: string, id: string, choice: string) {
+      const menu = menus.get(id)
+      if (!menu || menu.session !== session) return false
+      const value = menu.choices.get(choice)
+      await follow(id, menu, value ?? choice)
+      return true
+    },
+    /** True when the message was the typed follow-up to a command's reply. */
+    async followUp(session: string, to: string, text: string) {
+      const menu = menus.get(to)
+      if (!menu || menu.session !== session) return false
+      await follow(to, menu, menu.choices.get(text.trim()) ?? text)
+      return true
+    },
+    async receipt(
+      session: string,
+      id: string,
+      state: "sent" | "steered" | "queued" | "failed",
+    ) {
+      try {
+        await d.publish("local.opencode.message.receipt", {
+          session,
+          id,
+          state,
+        })
+      } catch {
+        d.log("sb_receipt_failed", { session })
+      }
+    },
+  }
+}

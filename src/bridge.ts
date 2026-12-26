@@ -833,7 +833,8 @@ export class Bridge {
 
   /** A session started from a chat: mirrored to that channel, with chat on. */
   private startChat(root: string, ch: Connector) {
-    this.router.set(root, undefined, ch.id)
+    // under `sb` the chat's channel is the core's, so there is none to select
+    if (ch !== this.sbChannel) this.router.set(root, undefined, ch.id)
     this.chat.add(root)
     this.changed(root)
   }
@@ -1869,7 +1870,8 @@ export class Bridge {
       this.store
         .list()
         .some((p) => p.state === "pending" && p.rootSessionID === id)
-    for (const ch of this.active()) {
+    const sb = this.sbChannel ? [this.sbChannel] : []
+    for (const ch of [...this.active(), ...sb]) {
       const entries = await this.safely(ch, async () => ch.topicEntries?.())
       for (const e of entries ?? []) {
         const name = e.name ?? e.id.slice(-6)
@@ -2717,6 +2719,14 @@ export class Bridge {
     })
   }
 
+  private sbChannel?: Connector
+
+  /** A chat command, pick or follow-up under `sb`: the guard path of the connectors (`Commands.run`). */
+  sbCommand(m: Inbound, ch: Connector): Promise<Outcome | undefined> {
+    this.sbChannel = ch
+    return this.commands.run(ch, m, { outcome: "" })
+  }
+
   private statusSink?: (s: StatusReport) => Promise<void>
 
   /** Hands every change of a session's status to `fn` (the `sb` transport keeps the status card and topic). */
@@ -3246,8 +3256,9 @@ export class Bridge {
     // `chat` is what it was when the turn ended
     const facts = { id: root, agent: s?.agent, directory: s?.directory, chat }
     if (await this.router.excluded(facts)) return
+    // nothing made from the answer leaves a session with chat off
+    if (!chat) return
     const reply =
-      chat &&
       (!failed || streamed) &&
       text &&
       (this.cfg.chat.mirror !== "remote-only" || remote)
@@ -3276,7 +3287,7 @@ export class Bridge {
           ...(d && d.files.length > 0
             ? { files: d.files.length, added: d.added, removed: d.removed }
             : {}),
-          ...(chat && text
+          ...(text
             ? {
                 summary: redact(
                   lastParagraph(text, MAX_SUMMARY),
@@ -3291,9 +3302,7 @@ export class Bridge {
                   .map((f) => filterSecrets(f).slice(0, 200)),
               }
             : {}),
-          commands: chat
-            ? ["diff", "continue", "qa", "update", "stop"]
-            : ["diff", "stop"],
+          commands: ["diff", "continue", "qa", "update", "stop"],
         }
     }
     if (!reply && !card) return
@@ -3694,6 +3703,9 @@ export class Bridge {
   async cardCommand(root: string, what: CardCommand): Promise<void> {
     const out = this.outlet
     if (!out) return
+    // with chat off only Diff and Stop run, as in direct mode
+    if ((what === "qa" || what === "update") && !this.chat.has(root))
+      return out.notice(root, "Chat is off for this session.")
     let said = false
     const r = await this.cardButton(out, root, what, {
       ...out,

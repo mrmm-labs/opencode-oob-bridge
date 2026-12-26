@@ -82,26 +82,16 @@ describe("bridge: sb publishes input and gates nothing", () => {
     await r.bridge.stop()
   })
 
-  it("reports nothing of a chat-off session the rules leave out, here or away", async () => {
-    for (const [directory, reported] of [
-      ["/w/other", false],
-      ["/w/shop", true],
-    ] as const) {
-      const r = await rig({
-        rules: [{ directory }],
-        turnCard: { minSeconds: 0 },
-      })
-      await r.bridge.setChat("root", false)
-      r.router.input("tui")
-      await r.turn("Done")
-      assert.equal(r.turns.length > 0, reported, `here, ${directory}`)
-      r.turns.length = 0
-      r.state.now += 3_600_000
-      assert.equal(r.router.away(), true)
-      await r.turn("Done")
-      assert.equal(r.turns.length > 0, reported, `away, ${directory}`)
-      await r.bridge.stop()
-    }
+  it("reports nothing of a chat-off session, here or away", async () => {
+    const off = await rig({ turnCard: { minSeconds: 0 } })
+    await off.bridge.setChat("root", false)
+    off.router.input("tui")
+    await off.turn("Done")
+    off.state.now += 3_600_000
+    assert.equal(off.router.away(), true)
+    await off.turn("Done")
+    assert.deepEqual(off.turns, [])
+    await off.bridge.stop()
     // a chat is the operator's own yes: the rules do not leave it out
     const r = await rig({ rules: [{ directory: "/w/other" }] })
     r.router.input("tui")
