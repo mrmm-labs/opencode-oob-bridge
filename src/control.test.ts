@@ -288,6 +288,63 @@ describe("a session with messages it is not working on", () => {
     await r.done()
   })
 
+  it("a probe that fails is unknown: the alert stays, nothing is resumed, and it is said", async () => {
+    type Rows = Awaited<ReturnType<Probe>>
+    const row = { id: "root", pending: 3, since: 1_000_000 - 5 * 60_000 }
+    let rows: Rows = [row]
+    const r = await rig({ probe: async () => rows })
+    const alerts = () => r.sends().filter((b) => /3 messages/.test(b.text))
+    const gone = () =>
+      r.tg.of("editMessageText").filter((c) => /on its own/.test(c.body.text))
+    await r.control.op("overnight", {
+      action: "add",
+      root: "root",
+      tasks: ["a"],
+    })
+    const inbox = () =>
+      r.control.night.preflight().find((c) => c.text.includes("inbox"))?.level
+    await r.control.refreshProbe()
+    await r.tg.waitFor(() => alerts()[0])
+    assert.equal(r.control.waitingCount("root"), 3)
+    assert.equal(r.control.snapshot().stuckUnknown, undefined)
+    assert.equal(inbox(), "ok")
+
+    rows = undefined
+    await r.control.refreshProbe()
+    await sleep(80)
+    assert.deepEqual(gone(), [], "nobody saw it resume")
+    assert.deepEqual(r.control.stuck(), [], "nobody saw it suspended either")
+    assert.equal(r.control.waitingCount("root"), undefined)
+    assert.equal(r.control.snapshot().stuckUnknown, true)
+    assert.equal(inbox(), "warning")
+    assert.deepEqual(r.resumed, [])
+    // What the events tell is still known.
+    r.enqueue("i1")
+    assert.equal(r.control.waitingCount("root"), 1)
+    r.control.onEvent({ type: "session.deleted", data: { sessionID: "root" } })
+
+    rows = [row]
+    await r.control.refreshProbe()
+    await sleep(80)
+    assert.equal(alerts().length, 1, "the same suspension is told once")
+    assert.equal(r.control.snapshot().stuckUnknown, undefined)
+
+    rows = []
+    await r.control.refreshProbe()
+    await r.tg.waitFor(() => gone()[0])
+    assert.equal(r.control.waitingCount("root"), 0)
+    await r.done()
+  })
+
+  it("while the probe fails, /resume still tries the session it is asked for", async () => {
+    const r = await rig({ probe: async () => undefined })
+    await r.control.refreshProbe()
+    const out = await r.bridge.resume("root")
+    assert.equal(out.ok, true, out.text)
+    assert.deepEqual(r.resumed, ["root"])
+    await r.done()
+  })
+
   it("a session that is not mirrored is listed but nothing is sent", async () => {
     const r = await rig({ route: false })
     r.enqueue("i1")

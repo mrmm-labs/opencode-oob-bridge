@@ -77,7 +77,13 @@ import {
   type SubStatus,
 } from "./subcards.ts"
 import { traces } from "./trace.ts"
-import { clock, formatDuration, sleep, truncate } from "./util.ts"
+import {
+  STUCK_UNKNOWN,
+  clock,
+  formatDuration,
+  sleep,
+  truncate,
+} from "./util.ts"
 import type { Gate } from "./approvals/service.ts"
 
 /** The repository a directory belongs to: a git worktree is named after its main checkout, so all its worktrees share one topic. */
@@ -661,7 +667,7 @@ export class Bridge {
   /** Every client acts on a session through this. */
   readonly actions: Actions
   private watchListener: ((root: string) => void) | undefined
-  private waitingSource: ((id: string) => number) | undefined
+  private waitingSource: ((id: string) => number | undefined) | undefined
   private versionSource: (() => Promise<string>) | undefined
   private night: NightSource | undefined
   private readonly tally = { pushes: 0, answered: 0, finished: 0, failed: 0 }
@@ -678,6 +684,7 @@ export class Bridge {
   private stuckSource:
     | (() => Array<{ id: string; label: string; pending: number }>)
     | undefined
+  private stuckUnknown: () => boolean = () => false
   /** What each connector was last told of a session, to show a change of watch state. */
   private readonly lastStates = new Map<string, SessionState>()
   /** When each session this process created was created, and which of them failed at once. */
@@ -771,6 +778,7 @@ export class Bridge {
       trace: (n) => traces.format(n),
       digest: () => this.digestNow(),
       stuck: () => this.stuckSource?.() ?? [],
+      stuckUnknown: () => this.stuckUnknown(),
       resume: (root) => this.resume(root),
       night: () => this.night?.status() ?? "Overnight: not planned",
       endNight: async () =>
@@ -845,11 +853,13 @@ export class Bridge {
   }
 
   /** Starts the reply subscription of every enabled channel; returns at once. */
-  /** Sessions with messages they are not working on, for `/resume`. */
+  /** Sessions with messages they are not working on, for `/resume`, and whether some may be missing. */
   onStuck(
     fn: () => Array<{ id: string; label: string; pending: number }>,
+    unknown: () => boolean = () => false,
   ): void {
     this.stuckSource = fn
+    this.stuckUnknown = unknown
   }
 
   /** What the bridge has done so far, to tell what happened while the operator was away. */
@@ -890,7 +900,7 @@ export class Bridge {
   /** Sends the night report as a digest once a plan has ended. */
   async nightDigest(): Promise<void> {
     if (!this.night?.pending()) return
-    const text = this.digestBody() || "Nothing to report."
+    const text = this.digestNote(this.digestBody() || "Nothing to report.")
     this.digestLog.append({ k: "digest", at: this.now() })
     await this.dispatch(
       "notice",
@@ -901,7 +911,7 @@ export class Bridge {
   }
 
   /** How many messages wait on a session, to tell a resume that took them from one that did nothing. */
-  onWaiting(fn: (id: string) => number): void {
+  onWaiting(fn: (id: string) => number | undefined): void {
     this.waitingSource = fn
   }
 
@@ -3586,11 +3596,18 @@ export class Bridge {
     return digestText({ records: this.digestLog.pending(), waiting, night })
   }
 
+  /** The text of a digest, which says when its list of stuck sessions may miss some. */
+  private digestNote(text: string): string {
+    return this.stuckUnknown()
+      ? (text ? text + "\n" : "") + STUCK_UNKNOWN
+      : text
+  }
+
   /** The digest as it would be sent now, without covering its period. */
   digestPreview(): { enabled: boolean; text: string } {
     return {
       enabled: this.cfg.digest !== undefined,
-      text: this.digestBody(true),
+      text: this.digestNote(this.digestBody(true)),
     }
   }
 
@@ -3600,7 +3617,9 @@ export class Bridge {
     const body = this.digestBody()
     this.digestLog.append({ k: "digest", at: this.now() })
     return yes(
-      body ? "Digest\n" + body : "Nothing to report since the last digest.",
+      this.digestNote(
+        body ? "Digest\n" + body : "Nothing to report since the last digest.",
+      ),
     )
   }
 
@@ -3620,7 +3639,7 @@ export class Bridge {
     const body = this.digestBody()
     this.digestLog.append({ k: "digest", at: this.now() })
     if (!body && !d.empty) return
-    const text = body || "Nothing to report."
+    const text = this.digestNote(body || "Nothing to report.")
     await this.dispatch(
       "notice",
       this.active().filter((c) => c.capabilities.inboundPrompt),

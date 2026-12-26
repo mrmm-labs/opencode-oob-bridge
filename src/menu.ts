@@ -7,7 +7,7 @@ import { parseBriefWords } from "./overnight.ts"
 import type { Afk, SettingsStore } from "./settings.ts"
 import type { ChannelView, Outcome, Pilot } from "./view.ts"
 import { rowDialog, sidebarState, TITLE } from "./sidebar.ts"
-import { STALL_MS } from "./util.ts"
+import { STALL_MS, STUCK_UNKNOWN } from "./util.ts"
 import {
   dispatch,
   helpText,
@@ -527,7 +527,9 @@ export function buildCommands(ctx: Context, app: App): SubCommand[] {
       group: "Instance",
       unavailable: () =>
         (app.pilot.instance()?.stuck.length ?? 0) === 0
-          ? "No session is suspended with messages waiting"
+          ? app.pilot.instance()?.stuckUnknown
+            ? STUCK_UNKNOWN
+            : "No session is suspended with messages waiting"
           : undefined,
       args: [
         {
@@ -832,6 +834,7 @@ export function instanceLines(app: App): string[] {
     lines.push(
       `Suspended: ${s.title ?? s.id} (${s.pending} waiting, ${ago(Date.now() - s.since)})`,
     )
+  if (i.stuckUnknown) lines.push(STUCK_UNKNOWN)
   const watched = i.sessions.filter((s) => s.mode !== "auto" || s.chat)
   if (watched.length > 0)
     lines.push(

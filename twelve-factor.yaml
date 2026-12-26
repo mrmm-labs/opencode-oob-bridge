@@ -77,17 +77,6 @@ exceptions:
       factor: 2,
       covers:
         [
-          "src/control.ts: runs sqlite3",
-          "src/control.ts: drops the error of sqlite3",
-        ],
-      reason: "a missing sqlite3 reads as no suspended session, and the README does not name it",
-      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/251",
-      until: 2027-02-28,
-    }
-  - {
-      factor: 2,
-      covers:
-        [
           "src/screenlock.ts: runs cmd",
           "src/screenlock.ts: drops the error of cmd",
         ],

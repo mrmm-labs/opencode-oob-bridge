@@ -33,6 +33,7 @@ async function rig(
     host?: Partial<Host>
     menuStore?: { get(): string | undefined; set(key: string): void }
     stuck?: Array<{ id: string; label: string; pending: number }>
+    stuckUnknown?: boolean
   } = {},
 ) {
   const tg = await fakeTelegram()
@@ -148,7 +149,11 @@ async function rig(
     Date.now,
     tel,
   )
-  if (o.stuck) bridge.onStuck(() => o.stuck!)
+  if (o.stuck)
+    bridge.onStuck(
+      () => o.stuck!,
+      () => o.stuckUnknown === true,
+    )
   bridge.start()
   router.set("root", true)
   await bridge.onEvent({
@@ -1031,6 +1036,21 @@ describe("commands: the menu and /undo /resume /afk /digest", () => {
     await r.answered(/Waking it/)
     assert.deepEqual(woken, ["root"])
     await r.done()
+  })
+
+  it("/resume in General says when suspended sessions could not be checked", async () => {
+    const none = await rig({ stuck: [], stuckUnknown: true })
+    none.say("/resume")
+    await none.answered(/could not be checked/)
+    await none.done()
+    const some = await rig({
+      stuck: [{ id: "root", label: "shop", pending: 2 }],
+      stuckUnknown: true,
+    })
+    some.say("/resume")
+    await some.answered(/Wake which session[^]*could not be checked/)
+    assert.deepEqual(buttons(lastMenu(some)), ["shop (2 waiting)"])
+    await some.done()
   })
 
   it("/afk status shows the state and why, and changes nothing", async () => {

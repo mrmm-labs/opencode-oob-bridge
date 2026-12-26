@@ -5,7 +5,7 @@ import { Bridge, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
 import type { Connector } from "./connectors/types.ts"
 import { Control } from "./control.ts"
-import { setSidebarMode, type App } from "./menu.ts"
+import { instanceLines, setSidebarMode, type App } from "./menu.ts"
 import { PendingStore } from "./pending.ts"
 import { Remote, type Transport } from "./remote.ts"
 import { Router } from "./routing.ts"
@@ -121,6 +121,11 @@ describe("sidebarRows", () => {
         "Bridge|42 · up 10m|muted",
       ],
     )
+    assert.deepEqual(rows({ stuckUnknown: true }), [
+      "Away|here · auto|normal",
+      "Stuck|not known|warn",
+      "Bridge|42 · up 10m|muted",
+    ])
     assert.deepEqual(rows({ problem: "telegram" }), [
       "Away|here · auto|normal",
       "Bridge|telegram error|warn",
@@ -170,6 +175,26 @@ describe("sidebarRows", () => {
         .options,
       [],
     )
+  })
+
+  it("the stuck row says when suspended sessions could not be checked", () => {
+    const s = state({ bridge: { ...state().bridge, stuckUnknown: true } })
+    const d = rowDialog(s, "stuck")
+    assert.match(d.title, /could not be checked/)
+    assert.deepEqual(d.options, [])
+    assert.match(
+      compactParts(s)
+        .map((p) => p.text)
+        .join(""),
+      /stuck not known/,
+    )
+    const instance = { online: true, sessions: [], stuck: [] }
+    const lines = (stuckUnknown?: boolean) =>
+      instanceLines({
+        pilot: { instance: () => ({ ...instance, stuckUnknown }) },
+      } as never).join("\n")
+    assert.match(lines(true), /could not be checked/)
+    assert.doesNotMatch(lines(), /could not be checked/)
   })
 
   it("chat.deny shows denied in the warning tone", async () => {

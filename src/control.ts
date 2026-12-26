@@ -5,7 +5,7 @@
  * TUI sends. It holds no OpenCode API of its own: the bridge, the router and
  * the settings are handed in.
  */
-import { execFile } from "node:child_process"
+import { execFile, type ExecFileException } from "node:child_process"
 
 import { enrolLink } from "./approvals/link.ts"
 import type { ApprovalService } from "./approvals/service.ts"
@@ -48,15 +48,24 @@ export const SCAN_MS = 15_000
 export const PROBE_MS = 60_000
 const MAX_SESSIONS = 40
 
-/** Sessions the database says are suspended while they hold messages. */
+/** Sessions the database says are suspended while they hold messages; undefined when it could not be asked. */
 export type Probe = () => Promise<
-  Array<{ id: string; pending: number; since: number }>
+  Array<{ id: string; pending: number; since: number }> | undefined
 >
+
+/** Why sqlite3 gave no answer. Never the error's message: it holds the query and the path. */
+const failure = (err: ExecFileException): string =>
+  err.code === "ENOENT"
+    ? "not found"
+    : typeof err.code === "number"
+      ? `exit ${err.code}`
+      : (err.code ?? (err.killed ? "timed out" : (err.signal ?? "failed")))
 
 /**
  * Asks OpenCode's session database, read-only, which top-level sessions have
  * `time_suspended` set and messages in their inbox. The plugin API shows
- * neither. Any failure (no sqlite3, a schema that moved) is an empty answer.
+ * neither. Any failure (no sqlite3, a schema that moved) is undefined, never an
+ * empty answer, and each cause is logged once.
  */
 export function sqliteProbe(db: string): Probe {
   const sql =
@@ -65,6 +74,12 @@ export function sqliteProbe(db: string): Probe {
     "from session_v2 s where s.time_suspended is not null and s.parent_id is null " +
     // A turn running now is not stuck, whatever time_suspended still says.
     "and not (s.time_busy is not null and (s.time_idle is null or s.time_busy > s.time_idle))"
+  const logged = new Set<string>()
+  const unknown = (reason: string): undefined => {
+    if (logged.has(reason)) return
+    logged.add(reason)
+    log("probe_failed", { program: "sqlite3", reason })
+  }
   return () =>
     new Promise((resolve) => {
       execFile(
@@ -72,7 +87,7 @@ export function sqliteProbe(db: string): Probe {
         ["-readonly", "-json", db, sql],
         { timeout: 5000, maxBuffer: 1 << 20 },
         (err, stdout) => {
-          if (err) return resolve([])
+          if (err) return resolve(unknown(failure(err)))
           try {
             const rows = JSON.parse(stdout || "[]") as Array<
               Record<string, unknown>
@@ -89,7 +104,7 @@ export function sqliteProbe(db: string): Probe {
                 })),
             )
           } catch {
-            resolve([])
+            resolve(unknown("unreadable answer"))
           }
         },
       )
@@ -151,6 +166,8 @@ export class Control {
     string,
     { key: string; pending: number; at: number }
   >()
+  /** The last probe got no answer: a session missing from `probed` may still be suspended. */
+  private probeFailed = false
   private readonly pairings = new Map<string, { p: Pairing; done?: boolean }>()
   private seen = 0
   private lastAt: number | undefined
@@ -177,12 +194,14 @@ export class Control {
     o.bridge.onChat((root) => this.saveSession(root))
     o.bridge.onWatch((root) => this.saveSession(root))
     o.bridge.onAfk((mode, until) => o.settings.setAfk(mode, until))
-    o.bridge.onStuck(() =>
-      this.stuck().map((s) => ({
-        id: s.id,
-        label: s.title ?? s.id,
-        pending: s.pending,
-      })),
+    o.bridge.onStuck(
+      () =>
+        this.stuck().map((s) => ({
+          id: s.id,
+          label: s.title ?? s.id,
+          pending: s.pending,
+        })),
+      () => this.probeFailed,
     )
     o.bridge.onWaiting((id) => this.waitingCount(id))
     o.bridge.onVersion(() => this.versionText())
@@ -195,7 +214,8 @@ export class Control {
       {
         now: this.now,
         busy: (id) => o.host.busy(id),
-        waiting: (id) => this.waitingCount(id),
+        // Unknown is not a reason to act on a session by itself.
+        waiting: (id) => this.waitingCount(id) ?? 0,
         denied: (id) => bridge.chatBlocked(id) !== undefined,
         resume: (id) => bridge.resume(id, "overnight"),
         send: (id, text) => bridge.actions.prompt(id, text, "queue"),
@@ -235,7 +255,7 @@ export class Control {
         facts: (id) => ({
           known: bridge.known().some((k) => k.id === id),
           channelUp: anyUp(),
-          inbox: o.probe !== undefined || this.seen > 0,
+          inbox: !this.probeFailed && (o.probe !== undefined || this.seen > 0),
         }),
         plan: () => ({
           channelUp: anyUp(),
@@ -472,20 +492,28 @@ export class Control {
     )
   }
 
-  /** How many messages wait on a session. */
-  waitingCount(sessionID: string): number {
+  /** How many messages wait on a session; undefined when none is known and the database could not be asked. */
+  waitingCount(sessionID: string): number | undefined {
     let n = 0
     for (const w of this.waiting.values())
       if (w.sessionID === sessionID && w.type === "user") n++
-    return n || (this.probed.get(sessionID)?.pending ?? 0)
+    if (n || this.probeFailed) return n || undefined
+    return this.probed.get(sessionID)?.pending ?? 0
   }
 
   /** Tells the channels about each newly stuck session, once; an alert whose session woke by itself is closed. */
   async scan(): Promise<void> {
     this.trackAway()
     const rows = this.stuck()
-    for (const [id] of this.alerts)
+    for (const [id, a] of this.alerts)
       if (!rows.some((s) => s.id === id)) {
+        // Only the database can tell that this one resumed, and it did not answer.
+        if (
+          this.probeFailed &&
+          a.key.startsWith(id + ":db:") &&
+          !this.o.host.busy(id)
+        )
+          continue
         this.alerts.delete(id)
         this.v++
         await this.o.bridge.alertGone(id)
@@ -547,8 +575,9 @@ export class Control {
   async refreshProbe(): Promise<void> {
     if (!this.o.probe) return
     const rows = await this.o.probe()
+    this.probeFailed = rows === undefined
     this.probed.clear()
-    for (const r of rows) this.probed.set(r.id, r)
+    for (const r of rows ?? []) this.probed.set(r.id, r)
     this.v++
     await this.scan()
   }
@@ -639,6 +668,7 @@ export class Control {
       trace: traces.statLines(),
       sessions,
       stuck: this.stuck(),
+      stuckUnknown: this.probeFailed || undefined,
       events: { seen: this.seen, lastAt: this.lastAt },
       defaultSidebar: bridge.defaultSidebar(),
       defaultChannel: bridge.defaultChannel(),

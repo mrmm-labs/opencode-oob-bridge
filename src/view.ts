@@ -140,4 +140,6 @@ export type InstanceView = {
     since: number
     source: "events" | "db"
   }>
+  /** `stuck` may miss a session: the database could not be asked. */
+  stuckUnknown?: boolean
 }

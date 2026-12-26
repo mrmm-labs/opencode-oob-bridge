@@ -130,6 +130,8 @@ export type Snapshot = {
   waiting?: string[]
   sessions: SessionRow[]
   stuck: StuckRow[]
+  /** The database could not be asked, so `stuck` may miss a session. */
+  stuckUnknown?: boolean
   events: { seen: number; lastAt?: number }
   /** The core API listener, when the controller knows of one. */
   core?: {
