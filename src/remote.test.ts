@@ -11,6 +11,22 @@ import { sleep } from "./util.ts"
 const installed = async () => ({ version: "test", dir: "/opt/plugin" })
 
 describe("Remote polling", () => {
+  it("asks the server at once, however long the install directory takes to read", async () => {
+    let read = (_: Awaited<ReturnType<typeof installed>>) => {}
+    let calls = 0
+    const remote = new Remote({
+      call: async () => {
+        calls++
+        return { sessions: [], channels: [] }
+      },
+      installed: () => new Promise((ok) => (read = ok)),
+    })
+    const poll = remote.poll()
+    assert.equal(calls, 1)
+    read(await installed())
+    await poll
+  })
+
   it("backs off while the server refuses, logs the outage once, and recovers", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oobb-remote-"))
     const logFile = join(dir, "bridge.log")
