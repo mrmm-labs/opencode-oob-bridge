@@ -96,6 +96,11 @@ suspended sessions could not be checked, and the log has one `probe_failed` line
 resume (command, button or API) then only wakes a session the bridge saw a message wait on; for any
 other it sends nothing and says so, and a message to that session wakes it. Everything else works.
 
+`away.lock` needs `ioreg` (macOS, part of the system) or `loginctl` (Linux, part of systemd) on the
+`PATH` of the OpenCode server. Without it, or on another OS, the lock is unknown: a locked screen does
+not count as away, the other away rules still decide, and a failure is logged once per cause as
+`probe_failed`.
+
 ```sh
 mise install && mise run build   # or: pnpm install && pnpm run build
 ```

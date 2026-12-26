@@ -3172,6 +3172,8 @@ export class Bridge {
   private inputSink?: (i: InputSeen) => void
   private toldInput = -Infinity
   private toldLocked = false
+  /** When the screen was last seen locked. */
+  private lockedAt = -Infinity
   private toldSleep = false
 
   /** Hands the operator's input, lock, sleep and afk to `fn` (the `sb` transport publishes them). */
@@ -3188,12 +3190,15 @@ export class Bridge {
   private tellInput(): void {
     const tell = this.inputSink
     if (!tell) return
-    const locked = this.router.isLocked()
+    const at = this.router.lastTuiAt()
+    let locked = this.router.isLocked()
+    if (locked) this.lockedAt = this.now()
+    // Unknown is no unlock: what was told stands until there is input at the Mac.
+    locked ??= this.toldLocked && !(at !== undefined && at > this.lockedAt)
     if (locked !== this.toldLocked) {
       this.toldLocked = locked
       tell({ source: locked ? "lock" : "unlock", at: this.now() })
     }
-    const at = this.router.lastTuiAt()
     if (at === undefined || at - this.toldInput < INPUT_SEEN_MS) return
     if (this.toldSleep) {
       // The input from before the sleep does not end it.
