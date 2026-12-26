@@ -192,6 +192,7 @@ export function withScrub(ch: Connector, scrub: Scrub, log: Log): Connector {
   }
 
   let chain: Promise<void> = Promise.resolve()
+  const cuts = new Map<string, number>()
   const wrapped: Record<string, unknown> = {
     send: async (push: Push) => ch.send(await safePush("send", push)),
     update:
@@ -201,14 +202,23 @@ export function withScrub(ch: Connector, scrub: Scrub, log: Log): Connector {
     stream:
       ch.stream &&
       ((session: Session, text: string, gapMs?: number) => {
+        const cut = cuts.get(session.id)
         chain = chain.then(async () => {
           try {
             const [t, name] = await scrubAll(scrub, [text, session.name])
+            // cut off while the scrubber had it
+            if (cuts.get(session.id) !== cut) return
             ch.stream!({ ...session, name }, t, gapMs)
           } catch (err) {
             failed("stream", err)
           }
         })
+      }),
+    unstream:
+      ch.unstream &&
+      ((id: string) => {
+        cuts.set(id, (cuts.get(id) ?? 0) + 1)
+        ch.unstream!(id)
       }),
     reply:
       ch.reply &&

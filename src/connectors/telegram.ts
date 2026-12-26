@@ -376,6 +376,8 @@ type Stream = {
   timer?: ReturnType<typeof setTimeout>
   chain: Promise<void>
   running: boolean
+  /** Set by `unstream`; the steps of a turn share it. */
+  cut: { off: boolean }
 }
 
 type UploadFile = {
@@ -3618,6 +3620,7 @@ export class TelegramConnector implements Connector {
         budget,
         chain: Promise.resolve(),
         running: false,
+        cut: { off: false },
       }
       this.streams.set(session.id, st)
     }
@@ -3644,9 +3647,19 @@ export class TelegramConnector implements Connector {
         .then(() => this.settleSealed(old))
         .catch((err) => this.fail(err)),
       running: false,
+      cut: old.cut,
     }
     this.streams.set(old.session.id, next)
     return next
+  }
+
+  unstream(sessionID: string): void {
+    const st = this.streams.get(sessionID)
+    if (!st) return
+    st.cut.off = true
+    clearTimeout(st.timer)
+    clearTimeout(st.refresh)
+    this.streams.delete(sessionID)
   }
 
   /** Shows the last text of a sealed stream, so what the person reads of that step is all of it. */
@@ -3655,6 +3668,7 @@ export class TelegramConnector implements Connector {
       // A draft is a preview, not a message: its text is posted so that it stays.
       const thread = await this.thread(old.session)
       for (const html of this.shownText(old)) {
+        if (old.cut.off) return
         if (!html.trim()) continue
         const m = await this.call<{ message_id: number }>("sendMessage", {
           chat_id: this.chatId,
@@ -3668,7 +3682,7 @@ export class TelegramConnector implements Connector {
       }
       return
     }
-    for (let i = 0; i < 3 && this.dirty(old); i++) {
+    for (let i = 0; i < 3 && !old.cut.off && this.dirty(old); i++) {
       old.nextAt = 0
       await this.paint(old, true)
       const wait = old.nextAt - this.now()
@@ -3733,7 +3747,7 @@ export class TelegramConnector implements Connector {
   private async paintDraft(st: Stream): Promise<boolean> {
     const thread = await this.thread(st.session)
     const text = this.shownText(st).at(-1)
-    if (!text?.trim()) return true
+    if (st.cut.off || !text?.trim()) return true
     try {
       await this.call(
         "sendMessageDraft",
@@ -3806,6 +3820,7 @@ export class TelegramConnector implements Connector {
     const thread = await this.thread(st.session)
     const html = this.shownText(st)
     for (const [i, h] of html.entries()) {
+      if (st.cut.off) return
       if (!h.trim()) continue
       const had = st.shown[i]
       if (had?.html === h) continue

@@ -308,6 +308,8 @@ export interface Connector {
     /** The assistant message the text belongs to. A different one is a later step: what was shown stays, and the new text goes in new messages. */
     step?: string,
   ): void
+  /** Shows no more of the reply being written: text that still waits is dropped, what was shown stays. */
+  unstream?(sessionID: string): void
   /** Posts the final text of a turn to the session's thread. Only with `inboundPrompt`; never throws. */
   reply?(
     session: NonNullable<Push["session"]>,
