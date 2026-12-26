@@ -258,6 +258,16 @@ export class Router {
     return this.lastInput
   }
 
+  /** When a TUI last had input; undefined while the start of the bridge is all there is. */
+  lastTuiAt(): number | undefined {
+    return this.inputSource === "tui" ? this.lastInput : undefined
+  }
+
+  /** The screen is locked, whatever a forced mode says. */
+  isLocked(): boolean {
+    return (this.cfg.away.lock && this.locked()) === true
+  }
+
   /**
    * `on` and `off` force away and present, for `until` (epoch ms; the default time-box when omitted)
    * and then the rules decide again; `auto` is the rules.

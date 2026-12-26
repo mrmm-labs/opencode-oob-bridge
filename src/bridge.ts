@@ -483,6 +483,15 @@ const MAX_MAC_PROMPT = 500
 /** The shortest time between two edits of a permission digest. */
 export const PERM_DIGEST_GAP_MS = 10_000
 
+/** What the message core is told of the operator at the Mac: it alone decides away under transport `sb`. */
+export type InputSeen = {
+  source: "tui" | "lock" | "unlock" | "sleep" | "wake" | "afk" | "back" | "auto"
+  at: number
+  until?: number
+}
+/** Input is told this often at most: well inside the core's grace for continuous input. */
+const INPUT_SEEN_MS = 10_000
+
 /** A finished turn as another transport reports it: the answer text and the card's numbers, either may be absent. */
 /** The file side of a channel, for a transport that runs no channel here. */
 export type Outlet = Required<
@@ -958,6 +967,7 @@ export class Bridge {
     const until = this.now() + ms
     this.router.setAfk(mode, until)
     this.afkListener?.(mode, until)
+    this.afkSaid(mode, until)
     this.notify()
     void this.presenceTick()
     return yes(`Routing: ${this.router.why()}`)
@@ -1293,8 +1303,14 @@ export class Bridge {
   async presenceTick(): Promise<void> {
     const now = this.now()
     // A gap far longer than the tick means the machine slept.
-    if (this.tickedAt && now - this.tickedAt > SLEEP_GAP_MS)
+    if (this.tickedAt && now - this.tickedAt > SLEEP_GAP_MS) {
       this.router.slept(this.tickedAt)
+      if (this.inputSink && this.cfg.away.sleep) {
+        this.toldSleep = true
+        this.inputSink({ source: "sleep", at: now })
+      }
+    }
+    this.tellInput()
     this.tickedAt = now
     if (now - this.stuckCheckedAt >= STUCK_CHECK_MS) {
       this.stuckCheckedAt = now
@@ -3082,6 +3098,42 @@ export class Bridge {
     { at: number; msg?: string; timer?: ReturnType<typeof setTimeout> }
   >()
 
+  private inputSink?: (i: InputSeen) => void
+  private toldInput = -Infinity
+  private toldLocked = false
+  private toldSleep = false
+
+  /** Hands the operator's input, lock, sleep and afk to `fn` (the `sb` transport publishes them). */
+  onInput(fn: (i: InputSeen) => void): void {
+    this.inputSink = fn
+  }
+
+  /** The operator forced away or here, or gave the choice back. */
+  afkSaid(mode: "on" | "off" | "auto", until?: number): void {
+    const source = mode === "on" ? "afk" : mode === "off" ? "back" : "auto"
+    this.inputSink?.({ source, at: this.now(), until })
+  }
+
+  private tellInput(): void {
+    const tell = this.inputSink
+    if (!tell) return
+    const locked = this.router.isLocked()
+    if (locked !== this.toldLocked) {
+      this.toldLocked = locked
+      tell({ source: locked ? "lock" : "unlock", at: this.now() })
+    }
+    const at = this.router.lastTuiAt()
+    if (at === undefined || at - this.toldInput < INPUT_SEEN_MS) return
+    if (this.toldSleep) {
+      // The input from before the sleep does not end it.
+      if (at <= this.toldInput) return
+      this.toldSleep = false
+      tell({ source: "wake", at })
+    }
+    this.toldInput = at
+    tell({ source: "tui", at })
+  }
+
   private partial(root: string): void {
     let st = this.partials.get(root)
     if (!st) this.partials.set(root, (st = { at: -Infinity }))
@@ -3106,18 +3158,13 @@ export class Bridge {
   ): Promise<void> {
     try {
       st.at = this.now()
-      const s = await this.host.session(root)
-      const decision = await this.router.decide({
-        id: root,
-        agent: s?.agent,
-        directory: s?.directory,
-        chat: true,
-      })
+      const excluded = await this.excluded(root)
       const buf = this.turns.get(root)
       const text = this.joined(root).trim()
       // Settled while this waited: the whole text has gone already.
       if (this.partials.get(root) !== st || !this.chat.has(root)) return
-      if (!decision.routes || !buf?.msg || !text) return
+      // The core alone decides away; only an excluded session stays silent.
+      if (excluded || !buf?.msg || !text) return
       st.msg = buf.msg
       void this.turnSink!({
         session: root,
@@ -3178,13 +3225,9 @@ export class Bridge {
     const remote = this.remote.delete(root)
     const chat = this.chat.has(root)
     const s = await this.host.session(root)
-    const decision = await this.router.decide({
-      id: root,
-      agent: s?.agent,
-      directory: s?.directory,
-      chat,
-    })
-    if (!decision.routes) return
+    // `chat` is what it was when the turn ended
+    const facts = { id: root, agent: s?.agent, directory: s?.directory, chat }
+    if (await this.router.excluded(facts)) return
     const reply =
       chat &&
       (!failed || streamed) &&

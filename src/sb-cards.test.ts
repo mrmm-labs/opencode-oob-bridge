@@ -29,6 +29,8 @@ async function rig(more: Record<string, unknown> = {}, ...watch: [boolean?]) {
   }) as Config
   const prompts: string[] = []
   const state = { files: [] as ReturnType<typeof file>[] }
+  const logged: string[] = []
+  let broken = false
   const host: Host = {
     session: async (id) => ({ id, directory: "/w/shop", title: "Fix" }),
     root: (id) => id,
@@ -65,9 +67,12 @@ async function rig(more: Record<string, unknown> = {}, ...watch: [boolean?]) {
     cfg,
     actions: bridge.actions,
     card: (s, what) => bridge.cardCommand(s, what),
-    log: () => {},
+    log: (event) => void logged.push(event),
     load: async () => mod,
-    excluded: (s) => bridge.excluded(s),
+    excluded: async (s) => {
+      if (broken) throw new Error("no host")
+      return bridge.excluded(s)
+    },
     schedule: () => () => {},
   }))!
   bridge.onTurn((t) => sb.turn(t))
@@ -104,10 +109,37 @@ async function rig(more: Record<string, unknown> = {}, ...watch: [boolean?]) {
     await bridge.stop()
     await sb.stop()
   }
-  return { router, bridge, ev, turn, tap, of, prompts, published, stop }
+  const breaks = (on: boolean) => void (broken = on)
+  return {
+    router,
+    bridge,
+    ev,
+    turn,
+    tap,
+    of,
+    prompts,
+    published,
+    stop,
+    logged,
+    breaks,
+  }
 }
 
 describe("bridge: sb card buttons run", () => {
+  it("publishes no status when the exclusion lookup fails, and still the turn after it", async () => {
+    const r = await rig()
+    await sleep(10) // the status of chat going on
+    r.published.length = 0
+    r.breaks(true)
+    await r.ev("session.execution.started")
+    assert.deepEqual(r.of("session.status"), [])
+    assert.ok(r.logged.includes("sb_excluded_failed"), String(r.logged))
+    r.breaks(false)
+    await r.turn()
+    assert.equal(r.of("turn.card").length, 1)
+    await r.stop()
+  })
+
   it("publishes the card with its summary, file names and buttons", async () => {
     const r = await rig()
     await r.turn()

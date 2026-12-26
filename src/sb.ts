@@ -7,6 +7,7 @@ import {
   type BridgeEvent,
   type CardCommand,
   type Outlet,
+  type InputSeen,
   type StatusReport,
   type TurnReport,
 } from "./bridge.ts"
@@ -252,6 +253,7 @@ export type Sb = {
   deleted(session: string): Promise<void>
   /** Publishes the flag of every chat-on session again. */
   republish(): Promise<void>
+  input(i: InputSeen): Promise<void>
   /** The `/oob status` and sidebar lines, as of the last refresh. */
   lines(): string[]
   refresh(): Promise<void>
@@ -268,7 +270,7 @@ export type SbDeps = {
   dir?: string
   load?: (module: string) => Promise<SbModule>
   now?: () => number
-  /** Whether the session is turned off or left out by the rules: its title and status are not published then. */
+  /** Whether the session is turned off or left out by the rules: nothing it asks, nor its title and status, is published then. */
   excluded?: (session: string) => Promise<boolean>
   /** The sessions chat is on for now. */
   chats?: () => string[]
@@ -414,16 +416,28 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
   const tails = new Map<string, Promise<void>>()
+  const silent = async (session: string) => {
+    try {
+      return (await d.excluded?.(session)) ?? false
+    } catch {
+      // not known to be allowed, so nothing of it leaves
+      d.log("sb_excluded_failed", { session })
+      return true
+    }
+  }
   const inOrder = (session: string, fn: () => Promise<void>) => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
     tails.set(session, p)
     return p
   }
-  const report = (t: TurnReport) => {
-    // its buttons are read on the session's own name
-    if (t.card) ensure(t.session)
-    return inOrder(t.session, () => publishTurn(t))
-  }
+  const report = (t: TurnReport) =>
+    inOrder(t.session, async () => {
+      // The session may be turned off while its turn runs or its text waits here.
+      if (await silent(t.session)) return
+      // its buttons are read on the session's own name
+      if (t.card) ensure(t.session)
+      await publishTurn(t)
+    })
   type Status = {
     text: string
     title: string
@@ -443,7 +457,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     return inOrder(session, async () => {
       let data = next
       const last = shown.get(session)
-      if (await d.excluded?.(session)) {
+      if (await silent(session)) {
         // nothing new of it: a card already shown only stops being busy, or closes
         if (!last || (!last.busy && !closed)) return
         data = { ...last, busy: false, ...(closed ? { closed } : {}) }
@@ -479,12 +493,35 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       .catch(() => d.log("sb_chat_failed", { session }))
   }
 
+  // A reply can arrive while its question is still being looked at.
+  const asking = new Map<string, Promise<void>>()
+  const ask = async (m: NonNullable<ReturnType<typeof mapEvent>>) => {
+    const session = m.data.session as string
+    // as direct mode, which sends neither for such a session
+    if (await silent(session)) return
+    ensure(session)
+    await open.set(m.data.id as string, session, m.open)
+    await client.publish(m.type, m.data)
+  }
+
   return {
     chat,
     deleted,
     republish,
     turn: report,
     status,
+    async input({ source, at, until }) {
+      try {
+        await client.publish("local.opencode.input.seen", {
+          source,
+          at: new Date(at).toISOString(),
+          until:
+            until === undefined ? undefined : new Date(until).toISOString(),
+        })
+      } catch {
+        d.log("sb_input_failed", { source })
+      }
+    },
     files: sbFiles({
       dir: d.cfg.sb.filesDir,
       publish: (type, data) => client.publish(type, data),
@@ -493,11 +530,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     async onEvent(ev, root) {
       const m = mapEvent(ev, remote, root)
       if (m) {
-        const session = m.data.session as string
-        ensure(session)
-        await open.set(m.data.id as string, session, m.open)
-        await client.publish(m.type, m.data)
-        return
+        const id = m.data.id as string
+        const p = ask(m).finally(() => asking.delete(id))
+        asking.set(id, p)
+        return p
       }
       const id =
         ev.type === "form.replied" || ev.type === "form.cancelled"
@@ -505,6 +541,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           : ev.type === "permission.replied"
             ? ev.data.requestID
             : undefined
+      if (id !== undefined) await asking.get(id)?.catch(() => {})
       // Only what this process asked and nobody answered yet: a second report of the same answer is dropped.
       if (id === undefined || !open.has(id)) return
       await closed(root ?? (ev.data as { sessionID: string }).sessionID, id)

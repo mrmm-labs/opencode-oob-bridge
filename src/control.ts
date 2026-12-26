@@ -827,6 +827,7 @@ export class Control {
               : this.now() + (ms ?? router.overrideMs())
           router.setAfk(mode as Afk, until)
           settings.setAfk(mode as Afk, until)
+          bridge.afkSaid(mode, until)
           bridge.notify()
           return this.done({
             ok: true,
@@ -949,6 +950,7 @@ export class Control {
             if (out.ok) {
               router.setAfk("on", until)
               settings.setAfk("on", until)
+              bridge.afkSaid("on", until)
               bridge.notify()
             }
             return this.done({ ok: out.ok, text: out.text, data: out.checks })
