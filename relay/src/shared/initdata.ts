@@ -3,7 +3,12 @@
  * `Authorization: tma <init data>`. Shared by the bridge, which always checks
  * the hash, and the relay, which checks it only when it holds a verify token.
  */
-import { createHmac, timingSafeEqual } from "node:crypto"
+import {
+  createHmac,
+  createPublicKey,
+  timingSafeEqual,
+  verify,
+} from "node:crypto"
 
 export type Parsed = {
   userId: number
@@ -58,6 +63,38 @@ export function hashMatches(token: string, p: Parsed): boolean {
   return got.length === want.length && timingSafeEqual(got, want)
 }
 
+/** Telegram's production key for third-party validation (core.telegram.org/bots/webapps). */
+export const TELEGRAM_PUBLIC_KEY =
+  "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d"
+
+/** Whether Telegram signed these fields for this bot: needs no bot token. */
+export function signatureMatches(
+  botId: number,
+  p: Parsed,
+  publicKey = TELEGRAM_PUBLIC_KEY,
+): boolean {
+  const signature = p.pairs.find(([k]) => k === "signature")?.[1]
+  if (!signature) return false
+  const fields = p.pairs
+    .filter(([k]) => k !== "signature")
+    .map(([k, v]) => `${k}=${v}`)
+    .sort()
+  const key = createPublicKey({
+    format: "jwk",
+    key: {
+      kty: "OKP",
+      crv: "Ed25519",
+      x: Buffer.from(publicKey, "hex").toString("base64url"),
+    },
+  })
+  return verify(
+    null,
+    Buffer.from([`${botId}:WebAppData`, ...fields].join("\n")),
+    key,
+    Buffer.from(signature, "base64url"),
+  )
+}
+
 export type Verdict =
   | { ok: true; userId: number }
   | { ok: false; status: 401 | 403; why: string }
@@ -74,12 +111,17 @@ export function checkInitData(
     operator: number
     maxAgeSeconds: number
     token?: string
+    /** Check the signature Telegram made for this bot id, with `publicKey` in a test. */
+    botId?: number
+    publicKey?: string
     now?: () => number
   },
 ): Verdict {
   const p = raw === undefined ? undefined : parseInitData(raw)
   if (!p) return { ok: false, status: 401, why: "malformed" }
   if (o.token !== undefined && !hashMatches(o.token, p))
+    return { ok: false, status: 401, why: "hash" }
+  if (o.botId !== undefined && !signatureMatches(o.botId, p, o.publicKey))
     return { ok: false, status: 401, why: "hash" }
   if (p.userId !== o.operator) return { ok: false, status: 403, why: "user" }
   const age = Math.floor((o.now ?? Date.now)() / 1000) - p.authDate
