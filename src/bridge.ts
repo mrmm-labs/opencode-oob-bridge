@@ -1456,6 +1456,7 @@ export class Bridge {
       requestID?: string
       replay?: () => Promise<void>
     },
+    asked = held?.requestID !== undefined,
   ) {
     const rootID = this.host.root(sessionID)
     const [root, asking] = await Promise.all([
@@ -1466,7 +1467,8 @@ export class Bridge {
       id: rootID,
       agent: root?.agent,
       directory: root?.directory,
-      chat: this.chat.has(rootID),
+      // what a session asks goes out as before, denied or not
+      chat: this.chat.has(rootID) && (asked || !this.denied(root)),
     }
     const decision = await this.router.decide(facts)
     const to = decision.routes ? this.targets(rootID) : []
@@ -2476,7 +2478,7 @@ export class Bridge {
       return no(
         "That question was answered meanwhile: send your message again.",
       )
-    const r = await this.routed(root)
+    const r = await this.routed(root, undefined, true)
     if (!r) return no("This session is not routed to a channel.")
     const reachable = (await this.host.canReplyForm?.()) ?? true
     const questions = p.questions ?? []
@@ -2620,7 +2622,7 @@ export class Bridge {
       const first = Object.keys(d.refs).length === 0
       if (waiting.length === 0 && first)
         return void this.permDigests.delete(root)
-      const r = await this.routed(root)
+      const r = await this.routed(root, undefined, true)
       if (!r) return
       const text = permissionDigest(waiting)
       const to = r.to.filter((c) => c.capabilities.inboundPrompt)
@@ -2696,9 +2698,13 @@ export class Bridge {
     return next
   }
 
-  /** Turned off or left out by the rules (`Router.excluded`), from what the host knows of the session. */
-  async excluded(root: string): Promise<boolean> {
+  /**
+   * Turned off or left out by the rules (`Router.excluded`), from what the host knows of the session now.
+   * One that `chat.deny` blocks is left out too, except for what it asks (`asked`).
+   */
+  async excluded(root: string, asked = false): Promise<boolean> {
     const s = await this.host.session(root)
+    if (!asked && this.denied(s)) return true
     return this.router.excluded({
       id: root,
       agent: s?.agent,
@@ -2831,7 +2837,7 @@ export class Bridge {
     this.deliveries.set(root, d)
   }
 
-  /** Puts chat back on for a session from the stored settings. Whether it is allowed is checked at each prompt. */
+  /** Puts chat back on for a session from the stored settings. Whether it is allowed is checked at each prompt and each send. */
   restoreChat(root: string): void {
     this.chat.add(root)
   }
@@ -2921,6 +2927,11 @@ export class Bridge {
 
   private denied(facts: { agent?: string; directory?: string } | undefined) {
     return this.denial(facts) !== undefined
+  }
+
+  /** Whether `chat.deny` blocks the session as it is now: its agent may have changed since it was routed. */
+  private barred(r: Routed): boolean {
+    return this.denied(this.host.peek?.(r.rootID) ?? r.root)
   }
 
   /** Why chat is blocked for the session by `chat.deny`, from what is known without asking. */
@@ -3063,9 +3074,13 @@ export class Bridge {
     for (const c of this.connectors()) c.unstream?.(root)
   }
 
-  /** Asked again at each send, as a turn keeps the route of its start. With chat on, only "off" leaves a session out. */
-  private chatting(root: string): boolean {
-    return this.chat.has(root) && this.router.mode(root) !== "off"
+  /** Asked again at each send, as a turn keeps the route of its start. With chat on, only "off" and `chat.deny` leave a session out. */
+  private chatting(r: Routed): boolean {
+    return (
+      this.chat.has(r.rootID) &&
+      this.router.mode(r.rootID) !== "off" &&
+      !this.barred(r)
+    )
   }
 
   private async feed(root: string) {
@@ -3073,7 +3088,7 @@ export class Bridge {
       const feed = this.feeds.get(root)
       if (!feed || !this.chat.has(root)) return
       const r = (feed.r ??= await this.routed(root))
-      if (!r || !this.chatting(root)) return
+      if (!r || !this.chatting(r)) return
       const text = this.joined(root).trim()
       if (!text) return
       feed.streamed = true
@@ -3316,7 +3331,7 @@ export class Bridge {
     if (!final && !feed?.streamed) return
     if (this.cfg.chat.mirror === "remote-only" && !remote) return
     r ??= feed?.r ?? (await this.routed(sessionID))
-    if (r && this.chatting(sessionID)) await this.postReply(r, text)
+    if (r && this.chatting(r)) await this.postReply(r, text)
   }
 
   /**
@@ -3329,6 +3344,8 @@ export class Bridge {
   ): Promise<FileOutcome> {
     const r = await this.routed(sessionID)
     if (!r) return { ok: false, error: "this session is not routed to a chat" }
+    if (this.barred(r))
+      return { ok: false, error: "chat.deny blocks chat for this session" }
     const ch = this.outlet ?? r.to.find((c) => c.file)
     if (!ch)
       return { ok: false, error: "no chat channel of this session takes files" }
@@ -3458,7 +3475,7 @@ export class Bridge {
     const kind = failed ? "failed" : "finished"
     const r = await this.routed(sessionID, { kind })
     if (!r) return
-    const final = this.joined(sessionID).trim()
+    const final = this.barred(r) ? "" : this.joined(sessionID).trim()
     const born = this.createdAt.get(sessionID)
     if (failed && born !== undefined && this.now() - born < UNSTARTED_MS) {
       this.unstarted.add(sessionID)
@@ -3876,17 +3893,8 @@ export class Bridge {
     this.origins.set(root, "mac")
     await this.typedAtMac(root)
     if (!text.trim() || this.cfg.chat.mirror === "remote-only") return
-    const r = await this.routed(root)
-    if (!r) return
-    const to = r.to.filter((c) => c.capabilities.inboundPrompt)
-    if (to.length === 0) return
     const message = `🖥 You at the Mac: ${truncate(redact(text, this.cfg.chat.redact), MAX_MAC_PROMPT)}`
-    await this.dispatch(
-      "notice",
-      to,
-      (ch) => ({ message, ...this.shape(ch, r.session) }),
-      { root, silent: true },
-    )
+    await this.sessionNotice(root, message, { silent: true, prompt: true })
   }
 
   /** Counts an answer and how long the prompt waited for it. */
@@ -4361,7 +4369,8 @@ export class Bridge {
 
   /**
    * A notice to the session's channels. When none of them took it, it goes out
-   * through the outlet, with chat on only. Undefined when it had nowhere to go.
+   * through the outlet, with chat on only. Undefined when it had nowhere to go,
+   * or when `chat.deny` blocks the session.
    */
   private async sessionNotice(
     root: string,
@@ -4372,31 +4381,42 @@ export class Bridge {
       action?: (ch: Connector) => Push["action"]
       /** The text where there are no buttons to name. */
       typed?: string
+      /** The operator's own prompt: the bare text, only to channels that take prompts. */
+      prompt?: boolean
     } = {},
   ): Promise<{ refs: Record<string, string>; sent: boolean } | undefined> {
-    const r = await this.routed(root)
+    const routed = await this.routed(root)
+    const r = routed && !this.barred(routed) ? routed : undefined
+    const to =
+      r?.to.filter((c) => !o.prompt || c.capabilities.inboundPrompt) ?? []
     const f = this.fmt("notice", { text })
-    const { refs, ok } = r
-      ? await this.dispatch(
-          "notice",
-          r.to,
-          (ch) => ({
-            ...f,
-            ...this.shape(ch, r.session),
-            ...this.card(ch, "notice", r.facts, () => ({
-              kind: "notice",
-              text,
-            })),
-            action: o.action?.(ch),
-          }),
-          { root, silent: o.silent, refs: o.refs, session: r.session },
-        )
-      : { refs: {}, ok: {} }
+    const { refs, ok } =
+      r && to.length > 0
+        ? await this.dispatch(
+            "notice",
+            to,
+            (ch) =>
+              o.prompt
+                ? { message: text, ...this.shape(ch, r.session) }
+                : {
+                    ...f,
+                    ...this.shape(ch, r.session),
+                    ...this.card(ch, "notice", r.facts, () => ({
+                      kind: "notice",
+                      text,
+                    })),
+                    action: o.action?.(ch),
+                  },
+            { root, silent: o.silent, refs: o.refs, session: r.session },
+          )
+        : { refs: {}, ok: {} }
     if (Object.values(ok).some(Boolean)) return { refs, sent: true }
     // The core alone decides away; only an excluded session stays silent.
     const sent =
       this.outlet !== undefined &&
+      this.chat.has(root) &&
       !(await this.excluded(root)) &&
+      // chat may have been turned off meanwhile
       this.chat.has(root) &&
       (await this.outlet.notice(root, o.typed ?? text))
     return r || sent ? { refs, sent } : undefined

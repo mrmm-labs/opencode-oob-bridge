@@ -41,6 +41,7 @@ async function chatRig(
     failPrompt?: boolean | number
     permissions?: Record<string, unknown>
     turnCard?: Record<string, unknown>
+    rules?: Record<string, unknown>[]
     states?: Map<string, "open" | "answered" | "cancelled" | "gone" | undefined>
   } = {},
 ) {
@@ -77,6 +78,7 @@ async function chatRig(
     redact: o.redact,
     permissions: o.permissions,
     turnCard: o.turnCard,
+    rules: o.rules,
   }) as Config
   const skew = { ms: 0 }
   const prompts: Array<{
@@ -388,6 +390,58 @@ describe("chat from Telegram: deny list and the Stop button", () => {
     )
     assert.deepEqual(r.prompts, [])
     await r.done()
+  })
+
+  it("chat.deny keeps a restored session's turn, prompt and file out of the topic, and follows its agent", async () => {
+    const o = { agent: "ops", chat: { deny: [{ agent: "^ops$" }] } }
+    const r = await chatRig(o)
+    r.bridge.restoreChat("root")
+    r.router.set("root", true)
+    const turn = async (text: string) => {
+      await r.ev("session.execution.started")
+      await r.ev("session.text.ended", {
+        assistantMessageID: text,
+        ordinal: 0,
+        text,
+      })
+      await r.ev("session.inbox.enqueued", {
+        item: { type: "user", payload: { text: "typed " + text } },
+      })
+      await r.ev("session.execution.succeeded")
+      await sleep(100)
+    }
+    const said = (text: string) =>
+      r.sends().filter((b) => (b.text ?? "").includes(text)).length
+    await turn("secret plan")
+    assert.equal(said("secret plan"), 0)
+    const file = await r.bridge.sendFile("root", { path: "none.txt" })
+    assert.match(file.ok ? "" : file.error, /chat\.deny/)
+    assert.equal(r.bridge.chatEnabled("root"), true)
+    o.agent = "build"
+    await turn("open plan")
+    // the prompt and the reply
+    await r.tg.waitFor(() => said("open plan") >= 2 || undefined)
+    assert.equal(said("typed open plan"), 1)
+    o.agent = "ops"
+    await turn("later plan")
+    assert.equal(said("later plan"), 0)
+    await r.done()
+  })
+
+  it("chat.deny: restored chat does not route a session the rules leave out", async () => {
+    for (const deny of [[], [{ agent: "^coord$" }]]) {
+      const r = await chatRig({
+        chat: { deny },
+        rules: [{ directory: "/w/other" }],
+      })
+      r.bridge.restoreChat("root")
+      await r.ev("session.execution.started")
+      if (deny.length) {
+        await sleep(150)
+        assert.equal(r.tg.of("createForumTopic").length, 0)
+      } else await r.tg.waitFor(() => r.tg.of("createForumTopic")[0])
+      await r.done()
+    }
   })
 
   it("the card carries a Stop chat button while chat is on; tapping it turns chat off and removes the button", async () => {
@@ -1918,6 +1972,17 @@ describe("where a prompt came from", () => {
     await typed(r, "private thought")
     await new Promise((x) => setTimeout(x, 150))
     assert.equal(macLines(r).length, 0)
+    await r.done()
+  })
+
+  it("sends nothing to a channel that cannot take prompts", async () => {
+    const r = await chatRig()
+    await chatOn(r)
+    Object.assign(r.channel.capabilities, { inboundPrompt: false })
+    const before = r.sends().length
+    await typed(r, "not for this one")
+    await sleep(100)
+    assert.equal(r.sends().length, before)
     await r.done()
   })
 

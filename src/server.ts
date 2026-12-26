@@ -631,7 +631,7 @@ async function boot(
     log,
     dir,
     chats: () => bridge.chatSessions(),
-    excluded: (s) => bridge.excluded(s),
+    excluded: (s, asked) => bridge.excluded(s, asked),
   })
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
