@@ -1,6 +1,6 @@
-/** What a session's topic looks like and which pushes make no sound, decided once for the Telegram connector and for transport `sb`. */
+/** What a session's topic looks like and which messages make no sound, decided once for the Telegram connector and for transport `sb`. */
 import type { ChannelConfig } from "./config.ts"
-import type { Home, SessionState } from "./connectors/types.ts"
+import type { Home, Push, SessionState } from "./connectors/types.ts"
 import { filterSecrets } from "./filter.ts"
 import { globToRegExp } from "./routing.ts"
 
@@ -80,3 +80,7 @@ export function lookOf(
     seed: seedOf(topic),
   }
 }
+
+/** Whether a message makes no sound. A failure needs attention: it is the one push of low priority that may make one. */
+export const isSilent = (p: Pick<Push, "silent" | "card" | "priority">) =>
+  p.silent ?? (p.card?.kind === "failed" ? false : (p.priority ?? 3) <= 2)

@@ -354,7 +354,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const plainHost = sbHost(d.actions, remote, open, {
     dir: d.cfg.sb.filesDir,
     async tell(session, text) {
-      await files.notice(session, text)
+      // direct mode answers a message without a sound
+      await files.notice(session, text, true)
     },
   })
   const applied = d.dir

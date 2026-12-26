@@ -875,6 +875,23 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     assert.doesNotMatch(last().text, /\{topic/)
   })
 
+  it("says a file it could not take without a sound", async () => {
+    const r = await rig()
+    const file = { ref: "file/in/x/a.txt", name: "a.txt", sha256: "0" }
+    await r.host.message({
+      session: "root",
+      text: "look",
+      by: r.by,
+      files: [file] as never,
+      mode: "queue",
+    })
+    const [notice] = r.published
+      .filter(([t]) => t === "session.notice")
+      .map(([, d]) => d)
+    assert.match(String(notice!.text), /^A file you sent was not taken/)
+    assert.equal(notice!.silent, true)
+  })
+
   it("keeps publishing a session after a /status the core did not take", async () => {
     const r = await rig()
     const on = (type: string) =>

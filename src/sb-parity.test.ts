@@ -258,3 +258,56 @@ describe("transport sb tells the core what direct mode does: the topic", () => {
     assert.ok(!("shared" in r.statuses().at(-1)!))
   })
 })
+
+describe("transport sb tells the core what direct mode does: the sound", () => {
+  type Rig = Awaited<ReturnType<typeof open>>
+  const stalled = (r: Rig) =>
+    r.bridge.stalled(r.info.id, { pending: 1, minutes: 5 })
+  const note = (loud: boolean) => (r: Rig) =>
+    r.bridge.nightNote(r.info.id, "note", "night", loud)
+  const loud = { messages: { notice: { priority: 4 } } }
+  const quiet = { quiet: { from: "11:00", to: "13:00", timezone: "UTC" } }
+  const rows: [string, Setup, (r: Rig) => unknown, boolean][] = [
+    ["a prompt typed at the Mac", {}, (r) => r.typed(), true],
+    ["the same with loud notices", { config: loud }, (r) => r.typed(), true],
+    ["a quiet night note", {}, note(false), true],
+    ["a loud night note", {}, note(true), false],
+    ["a loud night note in quiet hours", { config: quiet }, note(true), false],
+    ["a stuck session", {}, stalled, true],
+    ["a stuck session, loud notices", { config: loud }, stalled, false],
+    [
+      "a stuck session, loud notices, in quiet hours",
+      { config: { ...loud, ...quiet } },
+      stalled,
+      true,
+    ],
+  ]
+  for (const [name, setup, act, silent] of rows)
+    it(name, async (t) => {
+      const direct = await open(t, "direct", { ...setup, chat: true })
+      const before = direct.tg.of("sendMessage").length
+      await act(direct)
+      const sent = () => direct.tg.of("sendMessage").slice(before)
+      const said = /typed here|night|has waited/
+      const line = () => sent().find((c) => said.test(c.body.text))
+      await until(() => !!line(), "a message")
+      assert.equal(line()!.body.disable_notification, silent, "direct")
+      const core = await open(t, "sb", { ...setup, chat: true })
+      await act(core)
+      await until(() => core.notices().length > 0, "a notice")
+      const { silent: got, text } = core.notices()[0]!
+      assert.match(String(text), said)
+      // the field is left out, not false
+      assert.equal(got, silent || undefined, "core")
+    })
+
+  it("an alert that is over: direct mode edits it without a sound", async (t) => {
+    const r = await open(t, "sb", { chat: true, config: loud })
+    await stalled(r)
+    await r.bridge.alertGone(r.info.id)
+    assert.deepEqual(
+      r.notices().map((n) => n.silent),
+      [undefined, true],
+    )
+  })
+})

@@ -39,7 +39,14 @@ import {
   type TokenSource,
 } from "../token.ts"
 import { isObject, sleep, truncate, URL_RE } from "../util.ts"
-import { hash, iconsFor, seedOf, sharesTopics, topicOf } from "../topiclook.ts"
+import {
+  hash,
+  iconsFor,
+  isSilent,
+  seedOf,
+  sharesTopics,
+  topicOf,
+} from "../topiclook.ts"
 import { Muted, SendBudget, VISIBLE, type Rate } from "./telegram-budget.ts"
 import { Inbox } from "./telegram-inbox.ts"
 import { StationPanel, type StationRun } from "../station.ts"
@@ -1033,12 +1040,7 @@ export class TelegramConnector implements Connector {
                     },
                   }
                 : {}),
-              // A failure needs attention: it is the one push that may make a sound.
-              disable_notification:
-                push.silent ??
-                (push.card?.kind === "failed"
-                  ? false
-                  : (push.priority ?? 3) <= 2),
+              disable_notification: isSilent(push),
               reply_markup: why ? markup : this.withOpen(push, markup),
             },
             undefined,

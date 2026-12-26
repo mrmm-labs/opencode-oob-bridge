@@ -54,7 +54,13 @@ import { noTelemetry, type Telemetry } from "./otel.ts"
 import type { Pending, PendingStore } from "./pending.ts"
 import { globToRegExp, type Router, type SessionFacts } from "./routing.ts"
 import { scrubClient } from "./scrub.ts"
-import { lookOf, sharesTopics, topicOptions, type Look } from "./topiclook.ts"
+import {
+  isSilent,
+  lookOf,
+  sharesTopics,
+  topicOptions,
+  type Look,
+} from "./topiclook.ts"
 import {
   delta,
   lastParagraph,
@@ -498,8 +504,8 @@ const INPUT_SEEN_MS = 10_000
 export type Outlet = Required<
   Pick<Connector, "id" | "file" | "photos" | "document">
 > & {
-  /** Says one line in the session's topic; whether it was sent. Never throws. */
-  notice(session: string, text: string): Promise<boolean>
+  /** Says one line in the session's topic, without a sound if `silent`; whether it was sent. Never throws. */
+  notice(session: string, text: string, silent?: boolean): Promise<boolean>
 }
 
 /** Partial text of a running turn goes to the sink at most this often, per session. */
@@ -4480,7 +4486,17 @@ export class Bridge {
       !(await this.excluded(root)) &&
       // chat may have been turned off meanwhile
       this.chat.has(root) &&
-      (await this.outlet.notice(root, o.typed ?? text))
+      (await this.outlet.notice(
+        root,
+        o.typed ?? text,
+        isSilent({
+          priority: f.priority,
+          ...this.silence("notice"),
+          // with `refs` a channel edits its message, which never makes a sound
+          ...(o.refs ? { silent: true } : {}),
+          ...(o.silent === undefined ? {} : { silent: o.silent }),
+        }),
+      ))
     return r || sent ? { refs, sent } : undefined
   }
 

@@ -1140,6 +1140,9 @@ channels, and it runs what the core sends back.
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
   closes.
+- A line in a session's topic asks for no sound where `direct` sends it without one: a prompt typed at the Mac, a
+  file of yours that was not taken, a night note that is not loud, and a stuck session or its waking by
+  `messages.notice.priority` (1 and 2 are silent, 2 is the default) and quiet hours.
 - The status also says how the topic looks, by the rules of `direct`: the name of the shared topic for a headless
   session that would post in one, a number the color is taken from (a hash of the project), and the emoji `icons`
   gives the session. `icons` and `topics.headless` are read from the first Telegram channel in the config, though no
