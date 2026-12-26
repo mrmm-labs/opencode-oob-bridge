@@ -625,6 +625,7 @@ async function boot(
   const sb = await startSb({
     cfg,
     actions: bridge.actions,
+    card: (session, what) => bridge.cardCommand(session, what),
     log,
     dir,
     chats: () => bridge.chatSessions(),
@@ -634,6 +635,7 @@ async function boot(
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
   if (sb) bridge.onTurn((t) => sb.turn(t))
   if (sb) bridge.onInput((i) => void sb.input(i))
+  if (sb) bridge.onStatus((s) => sb.status(s))
   if (sb) bridge.onFiles(sb.files)
   await core.start()
   const link = startLink({ cfg, core, edge })

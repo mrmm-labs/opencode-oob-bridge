@@ -1123,13 +1123,18 @@ channels, and it runs what the core sends back.
 - A finished turn is reported too: the final answer (only with chat on and a turn that did not fail or had text shown,
   redacted by `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers
   (outcome, files, lines added and removed, seconds) under the same `turnCard` rules as `direct`.
-  The card carries no file names, summary or buttons, and the core may shorten the text further.
+  The card also carries its buttons (Diff and Stop; with chat on also Continue, QA and Update), the changed file
+  names (at most 15, none with `chat.redact` mode `title`) and, with chat on, the end of the reply. A tap is answered
+  in the session's topic by the diff's files or a line saying what came of it.
+- A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
+  watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
+  turned off, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
+  closes.
 - Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads
   from) is set: `oob_send_file` and the diff (images and `changes.patch`) are written there
   (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files
   as in `direct`. The tool answers that the file is queued, not delivered. An empty file is refused. A file the
   bridge refuses or cannot write is also said once in the session's topic.
-  No card button carries the diff yet.
 - Files sent from the chat are read from `sb.filesDir` (`in/<id>/<name>`), checked against their size and
   hash, and go with the message as one prompt. Images, PDF and text types (the list of direct mode's
   media types) are attached after a content check; any other type is kept 0600 in `inbox/<session>/` and
@@ -1137,7 +1142,7 @@ channels, and it runs what the core sends back.
   to the agent, and the text still arrives. The size limit is the channel plugin's
   `max_inbound_file_bytes`. This needs a core whose OpenCode bridge module (`sb.module`) accepts a file
   hash; update it with the bridge.
-- Not carried yet: session state. A session with chat on reads
+- A session with chat on reads
   what the chat sends from the moment the bridge starts, under the name `chat:SESSION` on the core; a
   session with chat off, from the first question or permission it asks.
 - Cutover: stop the core's channel plugin from polling the same bot token, set the two keys, restart

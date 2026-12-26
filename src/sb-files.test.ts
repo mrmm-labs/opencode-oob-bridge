@@ -264,32 +264,44 @@ describe("sb transport: files out", () => {
     await r.stop()
   })
 
-  it("sends no content or value of a changed or renamed secret file", async () => {
-    const hunk = (from: string, to: string, ...lines: string[]) => ({
-      file: to,
-      status: "modified" as const,
-      additions: 1,
-      deletions: 1,
-      patch: `--- a/${from}\n+++ b/${to}\n@@ -1 +1 @@\n${lines.join("\n")}`,
-    })
-    const r = await rig({
-      diff: [
-        hunk(".env", ".env", "-TOKEN=oldValue1xq", "+TOKEN=newValue2xq"),
-        hunk("id_ed25519", "id_ed25519", "+keyBytesValue3xq"),
-        hunk(".env", "plain.txt", "+TOKEN=newValue2xq"),
-        hunk("notes.txt", "cert.pem", "-certValue4xq", "+certValue4xq"),
-        hunk("a.ts", "a.ts", '+use("newValue2xq")'),
-      ],
-    })
-    assert.ok((await r.bridge.sendDiff("root")).ok)
-    assert.ok(r.sent.length > 0)
-    for (const f of r.sent.flatMap((m) => m.files)) {
-      const body = await readFile(join(r.spool, f.ref.slice("file/".length)))
-      assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
-    }
-    assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
-    await r.stop()
-  })
+  for (const [how, send] of [
+    ["", async (b: Bridge) => assert.ok((await b.sendDiff("root")).ok)],
+    [
+      " from a card's Diff button",
+      (b: Bridge) => b.cardCommand("root", "diff"),
+    ],
+  ] as const)
+    it(
+      "sends no content or value of a changed or renamed secret file" + how,
+      async () => {
+        const hunk = (from: string, to: string, ...lines: string[]) => ({
+          file: to,
+          status: "modified" as const,
+          additions: 1,
+          deletions: 1,
+          patch: `--- a/${from}\n+++ b/${to}\n@@ -1 +1 @@\n${lines.join("\n")}`,
+        })
+        const r = await rig({
+          diff: [
+            hunk(".env", ".env", "-TOKEN=oldValue1xq", "+TOKEN=newValue2xq"),
+            hunk("id_ed25519", "id_ed25519", "+keyBytesValue3xq"),
+            hunk(".env", "plain.txt", "+TOKEN=newValue2xq"),
+            hunk("notes.txt", "cert.pem", "-certValue4xq", "+certValue4xq"),
+            hunk("a.ts", "a.ts", '+use("newValue2xq")'),
+          ],
+        })
+        await send(r.bridge)
+        assert.ok(r.sent.length > 0)
+        for (const f of r.sent.flatMap((m) => m.files)) {
+          const body = await readFile(
+            join(r.spool, f.ref.slice("file/".length)),
+          )
+          assert.doesNotMatch(body.toString("latin1"), /Value\dxq/, f.name)
+        }
+        assert.doesNotMatch(JSON.stringify(r.sent), /Value\dxq/)
+        await r.stop()
+      },
+    )
 
   it("refuses to send a secret file, behind a link too", async () => {
     const r = await rig()
