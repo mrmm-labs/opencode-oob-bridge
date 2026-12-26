@@ -3048,6 +3048,17 @@ export class Bridge {
     { at: number; msg?: string; timer?: ReturnType<typeof setTimeout> }
   >()
 
+  /** Turned off or left out by the rules (`Router.excluded`), from what the host knows of the session. */
+  async excluded(root: string): Promise<boolean> {
+    const s = await this.host.session(root)
+    return this.router.excluded({
+      id: root,
+      agent: s?.agent,
+      directory: s?.directory,
+      chat: this.chat.has(root),
+    })
+  }
+
   private inputSink?: (i: InputSeen) => void
   private toldInput = -Infinity
   private toldLocked = false
@@ -3108,13 +3119,7 @@ export class Bridge {
   ): Promise<void> {
     try {
       st.at = this.now()
-      const s = await this.host.session(root)
-      const excluded = await this.router.excluded({
-        id: root,
-        agent: s?.agent,
-        directory: s?.directory,
-        chat: true,
-      })
+      const excluded = await this.excluded(root)
       const buf = this.turns.get(root)
       const text = this.joined(root).trim()
       // Settled while this waited: the whole text has gone already.
@@ -3181,6 +3186,7 @@ export class Bridge {
     const remote = this.remote.delete(root)
     const chat = this.chat.has(root)
     const s = await this.host.session(root)
+    // `chat` is what it was when the turn ended
     const facts = { id: root, agent: s?.agent, directory: s?.directory, chat }
     if (await this.router.excluded(facts)) return
     const reply =

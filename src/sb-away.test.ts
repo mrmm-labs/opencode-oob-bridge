@@ -110,6 +110,87 @@ describe("bridge: sb publishes input and gates nothing", () => {
     await r.bridge.stop()
   })
 
+  // as direct mode: onForm and onPermission send nothing unless the session routes
+  it("publishes no question or permission of an excluded session", async () => {
+    const r = await rig({ rules: [{ directory: "/w/other" }] })
+    const published: string[] = []
+    const mod = {
+      socketCore: () => ({}),
+      startBridgeClient: () => ({
+        publish: async (t: string) => void published.push(t.slice(15)),
+        answered: async () => void published.push("closed"),
+        view: async () => [],
+        stop: async () => {},
+      }),
+      BridgeReader: class {
+        stop = async () => {}
+      },
+    } as unknown as SbModule
+    let slow = 0
+    const sb = (await startSb({
+      cfg: parseConfig({
+        transport: "sb",
+        sb: { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" },
+        channels: {
+          ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+        },
+      }) as Config,
+      actions: {} as never,
+      log: () => {},
+      load: async () => mod,
+      excluded: async (s) => (await sleep(slow), r.bridge.excluded(s)),
+    }))!
+    const ask = (id: string) =>
+      sb.onEvent(
+        {
+          type: "permission.asked",
+          data: { id, sessionID: "root", action: "bash" },
+        } as never,
+        "root",
+      )
+    const question = (id: string) =>
+      sb.onEvent(
+        {
+          type: "form.created",
+          data: {
+            form: {
+              id,
+              sessionID: "root",
+              metadata: { kind: "question" },
+              fields: [{ key: "q", type: "string", title: "Pick" }],
+            },
+          },
+        } as never,
+        "root",
+      )
+    const replied = (id: string) =>
+      sb.onEvent(
+        { type: "permission.replied", data: { requestID: id } } as never,
+        "root",
+      )
+    await r.bridge.setChat("root", false)
+    for (const present of [true, false]) {
+      if (present) r.router.input("tui")
+      else r.state.now += 3_600_000
+      assert.equal(r.router.away(), !present)
+      await ask("p1")
+      await question("f1")
+      await replied("p1")
+      assert.deepEqual(published, [], `present: ${present}`)
+    }
+    await r.bridge.setChat("root", true)
+    slow = 5
+    // an answer that arrives while the question is still on its way closes it after
+    await Promise.all([ask("p2"), replied("p2")])
+    assert.deepEqual(published, ["permission.asked", "closed"])
+    r.router.set("root", false)
+    published.length = 0
+    await question("f2")
+    assert.deepEqual(published, [])
+    await sb.stop()
+    await r.bridge.stop()
+  })
+
   it("tells the core of input at most every 10 s, and of lock, sleep and afk", async () => {
     const r = await rig()
     await r.tick(0)

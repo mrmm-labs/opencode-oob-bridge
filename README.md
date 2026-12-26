@@ -1117,8 +1117,9 @@ channels, and it runs what the core sends back.
   that used tools keeps its own message. The core needs to edit messages, or each update arrives as
   a new one.
 - The core alone decides whether you are away. The bridge tells it of TUI input (at most every 10 s), of the screen
-  lock (with `away.lock`), of a sleep (with `away.sleep`), and of `/afk` or `/back` given at the Mac, and holds nothing back itself: only a session turned off
-  stays silent. Update the core first: an older one holds nothing for a chat and refuses the new `/afk` report.
+  lock (with `away.lock`), of a sleep (with `away.sleep`), and of `/afk` or `/back` given at the Mac, and holds nothing back itself. A session turned off, or left out by the
+  rules with chat off, publishes no question, permission or turn, as in `direct`. Update the core first: an older one
+  holds nothing for a chat and refuses the new `/afk` report.
 - A finished turn is reported too: the final answer (only with chat on and a turn that did not fail or had text shown,
   redacted by `chat.redact`, cut at the core's 100000-character bound) and the turn card's numbers
   (outcome, files, lines added and removed, seconds) under the same `turnCard` rules as `direct`.
