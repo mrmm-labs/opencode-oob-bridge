@@ -208,7 +208,11 @@ export class Deadman {
   private noteLink(ok: boolean, beat: Heartbeat): void {
     if (ok === this.linkOk) return
     this.linkOk = ok
-    log("deadman_link", { acknowledged: ok, state: beat.state, seq: beat.seq })
+    log(
+      "deadman_link",
+      { acknowledged: ok, state: beat.state, seq: beat.seq },
+      ok ? "info" : "warn",
+    )
   }
 
   private async sendHttps(beat: Heartbeat, timeoutMs: number): Promise<void> {
@@ -231,7 +235,11 @@ export class Deadman {
     }
     if (outcome !== this.outcome) {
       this.outcome = outcome
-      log("deadman", { outcome, state: beat.state, seq: beat.seq })
+      log(
+        "deadman",
+        { outcome, state: beat.state, seq: beat.seq },
+        outcome === "ok" ? "info" : "warn",
+      )
     }
   }
 }

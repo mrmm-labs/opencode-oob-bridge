@@ -8,6 +8,7 @@ import { LinkClient } from "./client.ts"
 import { startLink } from "./start.ts"
 import { seal, Verifier, type Down, type Up } from "./frame.ts"
 import type { Handler } from "./serve.ts"
+import { withLog } from "../logger.test-util.ts"
 
 const SECRET = "c".repeat(48)
 
@@ -250,6 +251,25 @@ describe("the outbound link", () => {
     await again.waitFor(() => c.up(), 5000)
     await c.stop()
     await again.close()
+  })
+
+  it("logs a lost link as warn, a relay that goes away on purpose as info, and its own stop not at all", async () => {
+    const r = await relay()
+    const c = client(r.url)
+    const lines = await withLog(async () => {
+      c.start()
+      await r.waitFor(() => c.up())
+      r.conns[0].close(1001, "going away")
+      await r.waitFor(() => r.conns.length === 2 && c.up())
+      r.conns[1].terminate()
+      await r.waitFor(() => r.conns.length === 3 && c.up())
+      await c.stop()
+      await r.close()
+    })
+    assert.deepEqual(
+      lines.filter((l) => l.event === "link_down").map((l) => l.level),
+      ["info", "warn"],
+    )
   })
 
   it("does not reconnect after the relay closes it with 4000, and says why", async () => {

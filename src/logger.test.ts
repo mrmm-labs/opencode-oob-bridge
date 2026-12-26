@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { flushLog, log, logTarget } from "./logger.ts"
+import { withLog } from "./logger.test-util.ts"
 
 describe("logger in a test run", () => {
   it("refuses the default log path, and writes to one the test chose", async () => {
@@ -76,6 +77,25 @@ describe("logger in a test run", () => {
       },
       { level: "debug", svc, event: "trace_step" },
     ])
+  })
+
+  it("never throws for fields that cannot be written, and says so in the line", async () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const bad = [null, { n: 1n }, circular] as never[]
+    const lines = await withLog(() => {
+      for (const fields of bad) log("probe_failed", fields)
+    })
+    assert.equal(lines.length, bad.length)
+    for (const { ts, ...line } of lines) {
+      assert.equal(new Date(ts as string).toISOString(), ts)
+      assert.deepEqual(line, {
+        level: "error",
+        svc: "opencode-oob-bridge",
+        event: "probe_failed",
+        fields: "unwritable",
+      })
+    }
   })
 
   it("outside a test run the default path is used", () => {

@@ -16,6 +16,7 @@ import {
 } from "./deadman.ts"
 import { Receiver } from "./deadman.test-util.ts"
 import { fakeServer, noService } from "./fake-server.test-util.ts"
+import { withLog } from "./logger.test-util.ts"
 import { startServer } from "./server.ts"
 
 const up = async () => ({ state: "up" as const, reasons: [], channels: {} })
@@ -107,6 +108,41 @@ describe("the heartbeat", () => {
     await dm.beat()
     assert.equal(beats[0].body.state, "degraded")
     assert.deepEqual(beats[0].body.reasons, ["check_failed"])
+  })
+
+  it("logs a beat that failed as warn, and one that arrived as info", async () => {
+    let answer = async () => new Response(null, { status: 503 })
+    let acked = true
+    const dm = new Deadman({
+      url: "https://x.example/beat",
+      token: "t",
+      link: { up: () => true, beat: async () => acked },
+      intervalMs: 1000,
+      version: "1",
+      check: up,
+      fetch: (() => answer()) as unknown as typeof fetch,
+    })
+    const lines = await withLog(async () => {
+      await dm.beat()
+      acked = false
+      answer = async () => {
+        throw new TypeError("fetch failed")
+      }
+      await dm.beat()
+      answer = async () => new Response(null, { status: 204 })
+      await dm.beat()
+    })
+    const levels = (event: string, field: string) =>
+      lines.filter((l) => l.event === event).map((l) => [l[field], l.level])
+    assert.deepEqual(levels("deadman", "outcome"), [
+      ["http_503", "warn"],
+      ["error_TypeError", "warn"],
+      ["ok", "info"],
+    ])
+    assert.deepEqual(levels("deadman_link", "acknowledged"), [
+      [true, "info"],
+      [false, "warn"],
+    ])
   })
 
   it("an unreachable or hanging receiver never rejects or queues beats", async () => {

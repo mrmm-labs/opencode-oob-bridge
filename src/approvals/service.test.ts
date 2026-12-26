@@ -226,6 +226,10 @@ describe("enrolling across plugin instances", () => {
       assert.equal(lines[0].kind, "biometric")
       assert.equal(lines[1].reason, "wrong-code")
       assert.equal(lines[2].outcome, "ok")
+      assert.deepEqual(
+        lines.map((l) => l.level),
+        ["info", "warn", "info"],
+      )
       assert.notEqual(lines[2].instance, lines[2].opened_by)
       assert.ok(!text.includes(code))
     } finally {

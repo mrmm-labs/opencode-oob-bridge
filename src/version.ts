@@ -54,8 +54,15 @@ const noGit = failureLog("git")
 
 const git = (dir: string, args: string[]) =>
   new Promise<string | undefined>((resolve) => {
-    execFile("git", ["-C", dir, ...args], { timeout: 2000 }, (err, stdout) =>
-      resolve(err ? noGit(err) : stdout.trim() || noGit()),
+    // These two name another repository, and win over -C.
+    const env = { ...process.env }
+    delete env.GIT_DIR
+    delete env.GIT_WORK_TREE
+    execFile(
+      "git",
+      ["-C", dir, ...args],
+      { env, timeout: 2000 },
+      (err, stdout) => resolve(err ? noGit(err) : stdout.trim() || noGit()),
     )
   })
 

@@ -332,18 +332,22 @@ export class ApprovalService implements AppApprovals {
   private async enrolNow(b: Record<string, unknown>): Promise<Res> {
     const res = await this.enrolStep(b)
     const body = res.body as { ok?: boolean }
-    log("enrol_result", {
-      kind: typeof b.kind === "string" ? b.kind : "",
-      outcome: res.status === 200 ? "ok" : "refused",
-      status: res.status,
-      reason: this.enrolReason,
-      instance: this.id,
-      opened_by: this.enrolOpenedBy,
-      step:
-        body.ok && b.kind === "passkey" && b.credential === undefined
-          ? "begin"
-          : "done",
-    })
+    log(
+      "enrol_result",
+      {
+        kind: typeof b.kind === "string" ? b.kind : "",
+        outcome: res.status === 200 ? "ok" : "refused",
+        status: res.status,
+        reason: this.enrolReason,
+        instance: this.id,
+        opened_by: this.enrolOpenedBy,
+        step:
+          body.ok && b.kind === "passkey" && b.credential === undefined
+            ? "begin"
+            : "done",
+      },
+      res.status === 200 ? "info" : "warn",
+    )
     return res
   }
 

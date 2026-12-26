@@ -251,7 +251,8 @@ export class LinkClient {
           ? "connection lost"
           : "connection closed (" + code + ")",
       )
-      log("link_down", { code })
+      // 1001: the relay stopped on purpose. If it stays away, the next dial fails and warns.
+      log("link_down", { code }, code === 1001 ? "info" : "warn")
       this.later()
     }
     ws.onclose = (e) => gone(e.code)

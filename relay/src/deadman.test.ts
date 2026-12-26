@@ -129,6 +129,26 @@ describe("dead-man receiver", () => {
     assert.match(r.sent[1], /any more/)
   })
 
+  it("logs an alert as warn, and the recovery as info", async (t) => {
+    const lines: Array<Record<string, unknown>> = []
+    setSink((l) => lines.push(JSON.parse(l)))
+    t.after(() => setSink((l) => void process.stdout.write(l + "\n")))
+    const r = rig()
+    r.d.beat({ state: "degraded", reasons: ["a"] })
+    r.d.beat({ state: "degraded", reasons: ["a"] })
+    r.at(2 * MIN)
+    await r.d.tick()
+    r.d.beat(r.up)
+    assert.deepEqual(
+      lines.map((l) => [l.event, l.kind, l.level]),
+      [
+        ["alert", "degraded", "warn"],
+        ["alert", "silent", "warn"],
+        ["alert", "recovered", "info"],
+      ],
+    )
+  })
+
   it("tries a message again every 30 seconds until Telegram takes it", async () => {
     let ok = false
     const r = rig({ sendOk: () => ok })

@@ -26,4 +26,24 @@ describe("the relay's log line", () => {
       },
     ])
   })
+
+  it("never throws for fields that cannot be written, and says so in the line", (t) => {
+    const lines: Array<Record<string, unknown>> = []
+    setSink((l) => lines.push(JSON.parse(l)))
+    t.after(() => setSink((l) => void process.stdout.write(l + "\n")))
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const bad = [null, { n: 1n }, circular] as never[]
+    for (const fields of bad) log("listen_error", fields)
+    assert.equal(lines.length, bad.length)
+    for (const { ts, ...line } of lines) {
+      assert.equal(new Date(ts as string).toISOString(), ts)
+      assert.deepEqual(line, {
+        level: "error",
+        svc: "oob-relay",
+        event: "listen_error",
+        fields: "unwritable",
+      })
+    }
+  })
 })

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
+import { withLog } from "./logger.test-util.ts"
 import { StationPanel, type StationRun, type StationView } from "./station.ts"
 
 const me = { channel: "fake:1", person: "7" }
@@ -87,6 +88,29 @@ describe("station panel", () => {
     assert.deepEqual(
       s.calls.filter((c) => c[1] === "tap"),
       [["/bin/b", "tap", "-channel", "fake:1", "-person", "7", CODE]],
+    )
+  })
+
+  it("logs a tap the station refused as warn, and one it did as info", async () => {
+    const s = stations(one)
+    let ok = false
+    const panel = new StationPanel(Object.keys(one), async (bin, args, ms) =>
+      args[0] === "tap"
+        ? JSON.stringify({ ok, message: "x" })
+        : s.run(bin, args, ms),
+    )
+    const lines = await withLog(async () => {
+      for (ok of [false, true]) {
+        const view = await panel.open(me)
+        await panel.press(me, view.buttons[1].data)
+      }
+    })
+    assert.deepEqual(
+      lines.map((l) => [l.event, l.ok, l.level]),
+      [
+        ["station_tap", false, "warn"],
+        ["station_tap", true, "info"],
+      ],
     )
   })
 
