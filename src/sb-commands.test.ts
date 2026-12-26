@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 
 import { Bridge, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
+import type { Connector } from "./connectors/types.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { startSb, type SbHost, type SbModule } from "./sb.ts"
@@ -19,7 +20,12 @@ type Reply = {
 }
 
 async function rig(
-  more: { agents?: number; label?: string; id?: string } = {},
+  more: {
+    agents?: number
+    label?: string
+    id?: string
+    channels?: Connector[]
+  } = {},
 ) {
   const cfg = parseConfig({
     chat: {
@@ -32,7 +38,7 @@ async function rig(
     transport: "sb",
     sb: { module: "/m.ts", socketDir: "/s" },
   }) as Config
-  const state = { busy: false, agent: "build", down: false }
+  const state = { busy: false, agent: "build", down: false, waiting: 1 }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
   const models = Array.from({ length: 2 }, (_, i) => ({
@@ -55,6 +61,7 @@ async function rig(
     },
     interrupt: async (id) => (note("interrupt", id), true),
     busy: () => state.busy,
+    resume: async () => {},
     undo: async (id) => (note("undo", id), true),
     compact: async (id) => note("compact", id),
     rename: async (id, t) => note("rename", id, t),
@@ -74,7 +81,16 @@ async function rig(
   const router = new Router(cfg, async () => true)
   router.setAfk("on", Infinity)
   router.set("root", true)
-  const bridge = new Bridge(cfg, host, [], new PendingStore(), router)
+  const bridge = new Bridge(
+    cfg,
+    host,
+    more.channels ?? [],
+    new PendingStore(),
+    router,
+  )
+  Object.assign(bridge, { resumeWatchMs: 300, resumePollMs: 5 })
+  bridge.onWaiting(() => state.waiting)
+  const logs: string[] = []
   const published: [string, Record<string, unknown>][] = []
   let chatHost!: SbHost
   const mod = {
@@ -102,7 +118,7 @@ async function rig(
     command: (m, ch) => bridge.sbCommand(m, ch),
     busy: (s) => host.busy(s),
     chats: () => bridge.chatSessions(),
-    log: () => {},
+    log: (event) => void logs.push(event),
     load: async () => mod,
     excluded: (s) => bridge.excluded(s),
     schedule: () => () => {},
@@ -110,6 +126,7 @@ async function rig(
   bridge.onChat((root) => void sb.chat(root, bridge.chatEnabled(root)))
   bridge.onTurn((t) => sb.turn(t))
   bridge.onStatus((s) => sb.status(s))
+  bridge.onFiles(sb.files)
   bridge.start()
   await bridge.setChat("root", true)
   await sleep(5)
@@ -132,8 +149,163 @@ async function rig(
     const res = await chatHost.answer({ session, id: r.id, choice, by })
     return { res, reply: replies().slice(before).at(-1) }
   }
-  return { bridge, state, did, published, send, tap, host: chatHost, by }
+  const notices = () =>
+    published
+      .filter(([t]) => t === "session.notice")
+      .map(([, d]) => String(d.text))
+  return {
+    bridge,
+    router,
+    state,
+    did,
+    logs,
+    published,
+    notices,
+    send,
+    tap,
+    host: chatHost,
+    by,
+  }
 }
+
+const until = async (ok: () => boolean) => {
+  const end = Date.now() + 5000
+  while (!ok() && Date.now() < end) await sleep(5)
+  assert.ok(ok(), "timed out")
+}
+
+describe("bridge: session notices under sb", () => {
+  type State = { busy: boolean; waiting: number }
+  const outcomes: [string, (s: State) => void, RegExp][] = [
+    ["working", (s) => void (s.busy = true), /working again/],
+    ["drained", (s) => void (s.waiting = 0), /took its waiting messages/],
+    ["no_effect", () => {}, /nothing changed/],
+  ]
+  for (const [name, change, said] of outcomes)
+    it(`says once what became of /resume: ${name}`, async () => {
+      const r = await rig()
+      assert.match((await r.send("resume"))!.text, /I will say whether/)
+      change(r.state)
+      await until(() => r.notices().length > 0)
+      await sleep(80)
+      assert.equal(r.notices().length, 1)
+      assert.match(r.notices()[0]!, said)
+    })
+
+  it("says a stuck session with the command that wakes it, then that it resumed, each once", async () => {
+    const r = await rig()
+    assert.equal(
+      await r.bridge.stalled("root", { pending: 2, minutes: 5 }),
+      true,
+    )
+    await r.bridge.alertGone("root")
+    await r.bridge.alertGone("root")
+    assert.equal(r.notices().length, 2)
+    assert.match(r.notices()[0]!, /2 messages .*\/resume/)
+    assert.match(r.notices()[1]!, /resumed on its own/)
+  })
+
+  it("says it while the operator is here too: the core decides away", async () => {
+    const r = await rig()
+    r.router.setAfk("off", Infinity)
+    assert.equal(
+      await r.bridge.stalled("root", { pending: 1, minutes: 5 }),
+      true,
+    )
+    assert.equal(r.notices().length, 1)
+  })
+
+  it("says nothing of a session with chat off or turned off, nor that an unsaid alert is over", async () => {
+    const r = await rig()
+    const stalled = () => r.bridge.stalled("root", { pending: 1, minutes: 5 })
+    await r.bridge.setChat("root", false)
+    assert.equal(await stalled(), false)
+    await r.bridge.setChat("root", true)
+    await r.bridge.alertGone("root")
+    await r.bridge.setChat("root", false)
+    assert.equal((await r.bridge.resume("root")).ok, true)
+    await sleep(400)
+    await r.bridge.setChat("root", true)
+    r.router.set("root", false)
+    assert.equal(await stalled(), false)
+    assert.deepEqual(r.notices(), [])
+  })
+
+  it("leaves a notice a channel took to that channel", async () => {
+    const sent: string[] = []
+    const ch = {
+      id: "ntfy",
+      type: "ntfy",
+      enabled: true,
+      capabilities: {},
+      start: () => {},
+      hint: () => "",
+      send: async (p: { message: string }) => (sent.push(p.message), "m1"),
+    } as unknown as Connector
+    const r = await rig({ channels: [ch] })
+    assert.equal(
+      await r.bridge.stalled("root", { pending: 1, minutes: 5 }),
+      true,
+    )
+    await r.bridge.alertGone("root")
+    assert.equal(sent.filter((t) => /has waited/.test(t)).length, 1)
+    assert.equal(sent.filter((t) => /on its own/.test(t)).length, 1)
+    assert.deepEqual(r.notices(), [])
+  })
+
+  it("logs a notice the core did not take, and goes on", async () => {
+    const r = await rig()
+    r.state.down = true
+    assert.equal(
+      await r.bridge.stalled("root", { pending: 1, minutes: 5 }),
+      false,
+    )
+    const failed = () => r.logs.filter((l) => l === "sb_notice_failed").length
+    assert.equal(failed(), 1)
+    await r.bridge.resume("root")
+    await until(() => failed() === 2)
+  })
+
+  it("masks a secret, also one the length limit would cut", async () => {
+    const r = await rig()
+    const secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    await r.bridge.nightNote("root", "note", "see " + secret, false)
+    const long = "x".repeat(984) + " " + secret
+    await r.bridge.nightNote("root", "note", long, false)
+    assert.equal(r.notices().length, 2)
+    assert.equal(r.notices()[0], "see [redacted]")
+    assert.doesNotMatch(r.notices()[1]!, /ghp_/)
+  })
+})
+
+describe("bridge: /trace under sb", () => {
+  it("lists what came from the link and what was published, with outcomes and no text", async () => {
+    const r = await rig()
+    const say = (id: string) =>
+      r.host.message({
+        id,
+        session: "root",
+        text: "private words",
+        by: r.by,
+        files: [],
+        mode: "queue",
+      })
+    await say("m1")
+    r.state.down = true
+    await say("m2")
+    r.state.down = false
+    await r.bridge.setChat("root", false)
+    await assert.rejects(say("m3"))
+    await r.bridge.setChat("root", true)
+    const { text } = (await r.send("trace", "20"))!
+    assert.match(text, /← text delivered/)
+    assert.match(text, /← text refused \(chat_off\)/)
+    assert.match(text, /← command in flight/)
+    assert.match(text, /→ message\.receipt s:root sent/)
+    assert.match(text, /→ message\.receipt s:root failed/)
+    assert.doesNotMatch(text, /private words|core is down/)
+  })
+})
 
 describe("bridge: sb commands go through the direct-mode guards", () => {
   it("interrupt asks before it stops, and refuses an idle session", async () => {

@@ -1137,6 +1137,10 @@ channels, and it runs what the core sends back.
   The core keeps no command list: the bridge answers each with a reply, with up to 12 buttons, a longer list
   is named in the text to be typed. `/interrupt` and `/undo` ask first. This needs a core whose OpenCode
   bridge module passes every command, the card-tap flag and the message id to the bridge.
+- What became of a `/resume`, a stuck session (it names `/resume`, there is no button), its waking on its own and the
+  night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
+  no session and are not sent.
+- `/trace` lists what the core handed over and what was published to it, without the reports of TUI input.
 - Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads
   from) is set: `oob_send_file` and the diff (images and `changes.patch`) are written there
   (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files

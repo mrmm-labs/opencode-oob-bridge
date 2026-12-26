@@ -22,6 +22,7 @@ import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
+import { traces } from "./trace.ts"
 
 type Remote = Config["permissions"]["remote"]
 type Choice = "once" | "always" | "reject"
@@ -282,6 +283,57 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   )
   if (!client) throw new Error("sb transport: no client")
 
+  /** One trace for each thing sent to the core. An error's text may hold the event's data, so it is not recorded. */
+  const traced = async (
+    kind: string,
+    session: string | undefined,
+    send: () => Promise<unknown>,
+  ) => {
+    const failed = await traces.out(
+      kind,
+      { session },
+      async () => {
+        try {
+          await send()
+        } catch (err) {
+          return { err }
+        }
+      },
+      (f) => (f ? "failed" : "sent"),
+    )
+    if (failed) throw failed.err
+  }
+  const publish = (type: string, data: unknown) =>
+    traced(
+      type.replace("local.opencode.", ""),
+      (data as { session?: string }).session,
+      () => client.publish(type, data),
+    )
+  /** One trace for each thing the core hands over; of an error only the reason of our own refusals is kept. */
+  const taken = async <T>(
+    kind: string,
+    session: string,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    const rec = traces.start("in", kind, { event: "sb_inbound", session })
+    try {
+      const v = await traces.run(rec, fn)
+      const gone = (v as unknown) === "gone"
+      traces.finish(rec, { outcome: gone ? "gone" : "delivered" })
+      return v
+    } catch (err) {
+      const e = err as { refused?: boolean; reason?: string }
+      traces.finish(
+        rec,
+        e.refused
+          ? { outcome: "refused", reason: e.reason }
+          : { outcome: "failed" },
+      )
+      throw err
+    }
+  }
+  const files = sbFiles({ dir: d.cfg.sb.filesDir, publish, log: d.log })
+
   const open = await openStore(
     d.dir ? join(d.dir, "sb-open.json") : undefined,
     now,
@@ -290,15 +342,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const plainHost = sbHost(d.actions, remote, open, {
     dir: d.cfg.sb.filesDir,
     async tell(session, text) {
-      try {
-        await client.publish("local.opencode.session.notice", {
-          session,
-          id: randomUUID(),
-          text,
-        })
-      } catch {
-        d.log("sb_notice_failed", { session })
-      }
+      await files.notice(session, text)
     },
   })
   const applied = d.dir
@@ -313,7 +357,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
 
   const closed = async (session: string, id: string, by?: string) => {
     await open.delete(id)
-    await client.answered(session, id, by)
+    await traced("answered", session, () => client.answered(session, id, by))
   }
   const ensure = (session: string) => {
     if (readers.has(session) || gone.has(session)) return
@@ -351,7 +395,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     // Off keeps the reader: a question already asked may still be answered in chat.
     if (on) ensure(session)
     try {
-      await client.publish(CHAT, { session, on })
+      await publish(CHAT, { session, on })
     } catch {
       d.log("sb_chat_failed", { session })
     }
@@ -365,14 +409,14 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }: TurnReport) => {
     try {
       if (text)
-        await client.publish("local.opencode.turn.text", {
+        await publish("local.opencode.turn.text", {
           session,
           turn,
           text: turnText(text),
           final,
         })
       if (card)
-        await client.publish("local.opencode.turn.card", {
+        await publish("local.opencode.turn.card", {
           session,
           turn,
           ...card,
@@ -436,7 +480,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (JSON.stringify(data) === JSON.stringify(last)) return
       shown.set(session, data)
       try {
-        await client.publish("local.opencode.session.status", {
+        await publish("local.opencode.session.status", {
           session,
           id: randomUUID(),
           ...data,
@@ -454,7 +498,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       const last = shown.get(session)
       if (!last || (await silent(session))) return
       try {
-        await client.publish("local.opencode.session.status", {
+        await publish("local.opencode.session.status", {
           session,
           id: randomUUID(),
           ...last,
@@ -484,7 +528,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (!last) return false
       const data = { ...last, busy: false, closed: true }
       try {
-        await client.publish("local.opencode.session.status", {
+        await publish("local.opencode.session.status", {
           session,
           id: randomUUID(),
           ...data,
@@ -500,10 +544,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const chats = sbChat({
     run: async (m, ch) => d.command?.(m, ch),
     ch: channel,
-    publish: (type, data) => client.publish(type, data),
+    publish,
     log: d.log,
   })
-  const host: SbHost = {
+  const handle: SbHost = {
     async message(m: Message) {
       const session = m.session
       if (m.reply_to && d.command) {
@@ -540,6 +584,14 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     },
     command: (c) => chats.command({ ...c, onCard: d.card }),
   }
+  const host: SbHost = {
+    message: (m) =>
+      taken(m.files.length ? "media" : "text", m.session, () =>
+        handle.message(m),
+      ),
+    answer: (a) => taken("answer", a.session, () => handle.answer(a)),
+    command: (c) => taken("command", c.session, () => handle.command(c)),
+  }
   // What was asked before a restart can be answered again, with chat off too.
   for (const root of open.roots()) ensure(root)
   // The commands that act on no session have a reader of their own.
@@ -557,9 +609,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     readers.delete(session)
     shown.delete(session)
     await reader.stop()
-    await client
-      .publish("local.opencode.session.deleted", { session })
-      .catch(() => d.log("sb_chat_failed", { session }))
+    await publish("local.opencode.session.deleted", { session }).catch(() =>
+      d.log("sb_chat_failed", { session }),
+    )
   }
 
   // A reply can arrive while its question is still being looked at.
@@ -570,7 +622,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     if (await silent(session)) return
     ensure(session)
     await open.set(m.data.id as string, session, m.open)
-    await client.publish(m.type, m.data)
+    await publish(m.type, m.data)
   }
 
   return {
@@ -581,6 +633,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     status,
     async input({ source, at, until }) {
       try {
+        // not traced: it repeats every few seconds and would push the messages out of `/trace`
         await client.publish("local.opencode.input.seen", {
           source,
           at: new Date(at).toISOString(),
@@ -591,11 +644,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         d.log("sb_input_failed", { source })
       }
     },
-    files: sbFiles({
-      dir: d.cfg.sb.filesDir,
-      publish: (type, data) => client.publish(type, data),
-      log: d.log,
-    }),
+    files,
     async onEvent(ev, root) {
       const m = mapEvent(ev, remote, root)
       if (m) {
