@@ -5,10 +5,14 @@ import {
   questionBody,
   toQuestions,
   type BridgeEvent,
+  type CardCommand,
   type Outlet,
+  type StatusReport,
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
+import { filterSecrets } from "./filter.ts"
+import { renderStatus } from "./connectors/telegram-render.ts"
 import type { Actions } from "./core/actions.ts"
 import { type Question } from "./inbound.ts"
 import { appliedLog } from "./sbapplied.ts"
@@ -151,12 +155,24 @@ export function turnText(text: string): string {
   )
 }
 
+/** The status card's markup as the plain text the core carries. */
+const plain = (html: string) =>
+  filterSecrets(
+    html
+      .replace(/<[^>]*>/g, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&"),
+  )
+
 /** The host the core commands run against: the bridge's actions, which check `chat.deny` and resolve models and agents. A refusal is a throw, which the executor reports as a host failure. */
 export function sbHost(
   actions: Actions,
   remote: Remote,
   open: Pick<Map<string, Open>, "get">,
   inbound: SbInbound = { tell: async () => {} },
+  card?: SbDeps["card"],
 ): SbHost {
   const run = async (
     name: string,
@@ -201,10 +217,17 @@ export function sbHost(
           const [model, variant] = (args[0] ?? "").split("#")
           return run(name, session, { model, variant })
         }
+        case "diff":
+        case "continue":
+          if (!card) throw bad("command")
+          return card(session, name)
         case "qa":
         case "update":
+          // without a topic it is the card's button, which says what came of it
+          if (card && !args.length) return card(session, name)
           return run(name, session, { topic: args.join(" ") })
         case "stop":
+          return card ? card(session, name) : run(name, session)
         case "compact":
         case "undo":
           return run(name, session)
@@ -219,6 +242,8 @@ export type Sb = {
   onEvent(ev: BridgeEvent, root?: string): Promise<void>
   /** Publishes a finished turn: its text, then its card. */
   turn(t: TurnReport): Promise<void>
+  /** Publishes a session's status card, topic name and state, when one of them changed. */
+  status(s: StatusReport): Promise<void>
   /** Where the bridge's files go. */
   files: Outlet
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
@@ -236,11 +261,15 @@ export type Sb = {
 export type SbDeps = {
   cfg: Config
   actions: Actions
+  /** Runs a card button and answers in the session's topic. */
+  card?: (session: string, what: CardCommand) => Promise<void>
   log: Log
   /** The state directory: where the applied chat events are remembered. */
   dir?: string
   load?: (module: string) => Promise<SbModule>
   now?: () => number
+  /** Whether the session is turned off or left out by the rules: its title and status are not published then. */
+  excluded?: (session: string) => Promise<boolean>
   /** The sessions chat is on for now. */
   chats?: () => string[]
   /** Runs `fn` every `REPUBLISH_MS`; returns what cancels it. */
@@ -280,20 +309,26 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     now,
     d.log,
   )
-  const host = sbHost(d.actions, remote, open, {
-    dir: d.cfg.sb.filesDir,
-    async tell(session, text) {
-      try {
-        await client.publish("local.opencode.session.notice", {
-          session,
-          id: randomUUID(),
-          text,
-        })
-      } catch {
-        d.log("sb_notice_failed", { session })
-      }
+  const host = sbHost(
+    d.actions,
+    remote,
+    open,
+    {
+      dir: d.cfg.sb.filesDir,
+      async tell(session, text) {
+        try {
+          await client.publish("local.opencode.session.notice", {
+            session,
+            id: randomUUID(),
+            text,
+          })
+        } catch {
+          d.log("sb_notice_failed", { session })
+        }
+      },
     },
-  })
+    d.card,
+  )
   const applied = d.dir
     ? await appliedLog(join(d.dir, "sb-applied"))
     : undefined
@@ -379,12 +414,53 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
   const tails = new Map<string, Promise<void>>()
-  const report = (t: TurnReport) => {
-    const p = (tails.get(t.session) ?? Promise.resolve()).then(() =>
-      publishTurn(t),
-    )
-    tails.set(t.session, p)
+  const inOrder = (session: string, fn: () => Promise<void>) => {
+    const p = (tails.get(session) ?? Promise.resolve()).then(fn)
+    tails.set(session, p)
     return p
+  }
+  const report = (t: TurnReport) => {
+    // its buttons are read on the session's own name
+    if (t.card) ensure(t.session)
+    return inOrder(t.session, () => publishTurn(t))
+  }
+  type Status = {
+    text: string
+    title: string
+    closed?: boolean
+    busy: boolean
+  }
+  const shown = new Map<string, Status>()
+  const status = ({ state, title, closed }: StatusReport) => {
+    const session = state.id
+    if (gone.has(session)) return Promise.resolve()
+    const next: Status = {
+      text: plain(renderStatus({ ...state, watch: undefined })).slice(0, 1000),
+      title,
+      ...(closed === undefined ? {} : { closed }),
+      busy: state.state === "working",
+    }
+    return inOrder(session, async () => {
+      let data = next
+      const last = shown.get(session)
+      if (await d.excluded?.(session)) {
+        // nothing new of it: a card already shown only stops being busy, or closes
+        if (!last || (!last.busy && !closed)) return
+        data = { ...last, busy: false, ...(closed ? { closed } : {}) }
+      }
+      if (JSON.stringify(data) === JSON.stringify(last)) return
+      shown.set(session, data)
+      try {
+        await client.publish("local.opencode.session.status", {
+          session,
+          id: randomUUID(),
+          ...data,
+        })
+      } catch {
+        shown.delete(session)
+        d.log("sb_status_failed", { session })
+      }
+    })
   }
   const republish = async () => {
     for (const s of d.chats?.() ?? []) await chat(s, true)
@@ -396,6 +472,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     if (!reader) return
     gone.add(session)
     readers.delete(session)
+    shown.delete(session)
     await reader.stop()
     await client
       .publish("local.opencode.session.deleted", { session })
@@ -407,6 +484,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     deleted,
     republish,
     turn: report,
+    status,
     files: sbFiles({
       dir: d.cfg.sb.filesDir,
       publish: (type, data) => client.publish(type, data),
