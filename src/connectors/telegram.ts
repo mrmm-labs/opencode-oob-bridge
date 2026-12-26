@@ -39,7 +39,7 @@ import {
   type TokenSource,
 } from "../token.ts"
 import { isObject, sleep, truncate, URL_RE } from "../util.ts"
-import { globToRegExp } from "../routing.ts"
+import { hash, iconsFor, seedOf, sharesTopics, topicOf } from "../topiclook.ts"
 import { Muted, SendBudget, VISIBLE, type Rate } from "./telegram-budget.ts"
 import { Inbox } from "./telegram-inbox.ts"
 import { StationPanel, type StationRun } from "../station.ts"
@@ -422,16 +422,6 @@ const tagHtml = (tag?: string) => (tag ? `🏷 <i>${esc(tag)}</i>\n` : "")
 /** The tag of a message in a shared topic ahead of a plain caption (at most 1024 characters). */
 const tagCaption = (tag: string | undefined, caption: string) =>
   tag ? truncate(`🏷 ${tag}\n${caption}`, 1024) : caption
-
-/** FNV-1a: the same text always picks the same icon and color. */
-export function hash(text: string): number {
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return h >>> 0
-}
 
 export class TelegramConnector implements Connector {
   readonly type = "telegram"
@@ -1195,10 +1185,9 @@ export class TelegramConnector implements Connector {
     if (this.now() < this.topicRetryAt) return undefined
     let job = this.topicJobs.get(key)
     if (!job) {
-      job = this.createTopic(
-        key,
-        home ? { id: key, name: home.name, project: session.project } : session,
-      ).finally(() => this.topicJobs.delete(key))
+      job = this.createTopic(key, topicOf(session, key, home)).finally(() =>
+        this.topicJobs.delete(key),
+      )
       this.topicJobs.set(key, job)
     }
     return job
@@ -1214,7 +1203,7 @@ export class TelegramConnector implements Connector {
 
   /** The shared topic a session belongs in, when it has none of its own and the setting allows it. */
   private async homeFor(sessionID: string): Promise<Home | undefined> {
-    if (!this.homeOf || this.opts.topics?.headless === "session") return
+    if (!this.homeOf || !sharesTopics(this.opts)) return
     let home: Home | undefined
     try {
       home = await this.homeOf(sessionID)
@@ -1244,8 +1233,7 @@ export class TelegramConnector implements Connector {
         {
           chat_id: this.chatId,
           name,
-          icon_color:
-            COLORS[hash(session.project ?? session.id) % COLORS.length],
+          icon_color: COLORS[seedOf(session) % COLORS.length],
           icon_custom_emoji_id: icon?.custom_emoji_id,
         },
       )
@@ -1521,18 +1509,11 @@ export class TelegramConnector implements Connector {
   ): Promise<Sticker | undefined> {
     const list = (await this.icons()).filter((i) => i.custom_emoji_id)
     if (list.length === 0) return undefined
-    for (const [pattern, emoji] of Object.entries(this.opts.icons ?? {})) {
-      let hit = false
-      try {
-        hit =
-          new RegExp(pattern).test(session.agent ?? "") ||
-          globToRegExp(pattern).test(session.project ?? "")
-      } catch {}
-      const sticker = hit && list.find((i) => i.emoji === emoji)
+    for (const emoji of iconsFor(this.opts.icons, session)) {
+      const sticker = list.find((i) => i.emoji === emoji)
       if (sticker) return sticker
     }
-    const base = hash(session.project ?? session.id)
-    return list[(base + (hash(session.id) % FAMILY)) % list.length]
+    return list[(seedOf(session) + (hash(session.id) % FAMILY)) % list.length]
   }
 
   /** Missing "Manage Topics": a standing warning, and one notice an hour in the chat. */

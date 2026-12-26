@@ -1,0 +1,260 @@
+/** The same sessions through the Telegram connector and through transport `sb`: what the core is told must match what direct mode does. */
+import assert from "node:assert/strict"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, it, type TestContext } from "node:test"
+
+import {
+  Bridge,
+  type BridgeEvent,
+  type Host,
+  type SessionInfo,
+} from "./bridge.ts"
+import { parseConfig, type Config } from "./config.ts"
+import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
+import {
+  TelegramConnector,
+  type TelegramOptions,
+} from "./connectors/telegram.ts"
+import type { Connector } from "./connectors/types.ts"
+import { PendingStore } from "./pending.ts"
+import { Router } from "./routing.ts"
+import { startSb, type SbModule } from "./sb.ts"
+import { sleep } from "./util.ts"
+
+const COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047]
+const NOON = Date.UTC(2026, 0, 15, 12)
+
+type Setup = {
+  session?: Partial<SessionInfo>
+  /** Of the Telegram channel, as written in the config file. */
+  telegram?: Record<string, unknown>
+  config?: Record<string, unknown>
+  chat?: boolean
+}
+
+async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
+  const cfg = parseConfig({
+    channels: {
+      telegram: { token: { env: "X" }, chatId: "4242", ...o.telegram },
+    },
+    ...o.config,
+    ...(transport === "sb"
+      ? { transport, sb: { module: "/m.ts", socketDir: "/s" } }
+      : {}),
+  }) as Config
+  assert.ok(!("error" in cfg), JSON.stringify(cfg))
+  const info: SessionInfo = {
+    id: "ses_root",
+    agent: "reviewer",
+    directory: "/w/shop",
+    title: "Fix",
+    viewed: false,
+    ...o.session,
+  }
+  const host: Host = {
+    session: async () => info,
+    root: (id) => id,
+    replyForm: async () => {},
+    prompt: async () => {},
+    busy: () => false,
+  }
+  const router = new Router(cfg, async () => true)
+  router.setAfk("on", Infinity)
+  router.set(info.id, true)
+  const tg = await fakeTelegram()
+  tg.forum = true
+  const dir = await mkdtemp(join(tmpdir(), "oobb-parity-"))
+  const channels: Connector[] =
+    transport === "sb"
+      ? []
+      : [
+          new TelegramConnector({
+            ...(cfg.channels.telegram!.options as TelegramOptions),
+            token: async () => tg.token,
+            chatId: "4242",
+            apiBase: tg.url,
+            topicsFile: join(dir, "topics.json"),
+            offsetFile: join(dir, "offset.json"),
+            pollSeconds: 1,
+            backoff: { min: 10, max: 40 },
+            rate: { gapMs: 0, perMinute: 600 },
+          }),
+        ]
+  const bridge = new Bridge(
+    cfg,
+    host,
+    channels,
+    new PendingStore(),
+    router,
+    () => NOON,
+  )
+  const published: [string, Record<string, unknown>][] = []
+  const mod = {
+    socketCore: () => ({}),
+    startBridgeClient: () => ({
+      publish: async (type: string, data: Record<string, unknown>) =>
+        void published.push([type.slice(15), data]),
+      answered: async () => {},
+      view: async () => [],
+      stop: async () => {},
+    }),
+    BridgeReader: class {
+      async stop() {}
+    },
+  } as unknown as SbModule
+  if (transport === "sb") {
+    const sb = (await startSb({
+      cfg,
+      actions: bridge.actions,
+      chats: () => bridge.chatSessions(),
+      log: () => {},
+      load: async () => mod,
+      excluded: (s, asked) => bridge.excluded(s, asked),
+      schedule: () => () => {},
+    }))!
+    bridge.onTurn((t) => sb.turn(t))
+    bridge.onStatus((s) => sb.status(s))
+    bridge.onFiles(sb.files)
+  }
+  bridge.start()
+  t.after(async () => {
+    await bridge.stop()
+    await tg.close()
+  })
+  if (o.chat) assert.ok((await bridge.setChat(info.id, true)).ok)
+  const ev = (type: string, data: Record<string, unknown>) =>
+    bridge.onEvent({ type, data } as unknown as BridgeEvent)
+  return {
+    tg,
+    bridge,
+    info,
+    statuses: () =>
+      published.filter(([t]) => t === "session.status").map(([, d]) => d),
+    notices: () =>
+      published.filter(([t]) => t === "session.notice").map(([, d]) => d),
+    /** A turn starts and asks: enough for a topic, and for a status. */
+    async ask() {
+      await ev("session.execution.started", { sessionID: info.id })
+      await ev("form.created", {
+        form: {
+          id: "frm_1",
+          sessionID: info.id,
+          title: "Questions",
+          metadata: { kind: "question" },
+          fields: [
+            {
+              key: "q0",
+              type: "string",
+              description: "Deploy?",
+              options: [{ label: "Yes" }, { label: "No" }],
+            },
+          ],
+        },
+      })
+    },
+    typed: () =>
+      ev("session.inbox.enqueued", {
+        sessionID: info.id,
+        inboxID: "i1",
+        item: { type: "user", payload: { text: "typed here" } },
+      }),
+  }
+}
+
+const until = async (ok: () => boolean, what: string) => {
+  const end = Date.now() + 2000
+  while (!ok() && Date.now() < end) await sleep(5)
+  assert.ok(ok(), "timed out: " + what)
+}
+
+describe("transport sb tells the core what direct mode does: the topic", () => {
+  const icons = { "^rev": "🔥", shop: "🚀" }
+  const rows: [
+    name: string,
+    setup: Setup,
+    want: { shared?: string; icon?: string },
+  ][] = [
+    ["a headless session", {}, { shared: "shop · agents" }],
+    ["one a TUI viewed", { session: { viewed: true } }, {}],
+    ["one with chat on", { chat: true }, {}],
+    ["a host that cannot tell", { session: { viewed: undefined } }, {}],
+    [
+      "headless sessions with a topic each",
+      { telegram: { topics: { headless: "session" } } },
+      {},
+    ],
+    [
+      "an icon for the agent",
+      { session: { viewed: true }, telegram: { icons } },
+      { icon: "🔥" },
+    ],
+    [
+      "a shared topic takes the project's icon, not an agent's",
+      { telegram: { icons } },
+      { shared: "shop · agents", icon: "🚀" },
+    ],
+    [
+      "a value that is no emoji is passed over",
+      {
+        session: { viewed: true },
+        telegram: { icons: { "^rev": "reviewer", shop: "🚀" } },
+      },
+      { icon: "🚀" },
+    ],
+    [
+      "a pattern that does not compile",
+      { session: { viewed: true }, telegram: { icons: { "(": "🔥" } } },
+      {},
+    ],
+    [
+      "another project",
+      { session: { directory: "/w/docs" }, telegram: { icons } },
+      { shared: "docs · agents" },
+    ],
+  ]
+  for (const [name, setup, want] of rows)
+    it(name, async (t) => {
+      const direct = await open(t, "direct", setup)
+      await direct.ask()
+      const topics = () => direct.tg.of("createForumTopic").map((c) => c.body)
+      await until(() => topics().length > 0, "a topic")
+      const topic = topics()[0]
+      const core = await open(t, "sb", setup)
+      await core.ask()
+      await until(() => core.statuses().length > 0, "a status")
+      const status = core.statuses().at(-1)!
+      const { shared, icon } = status
+      assert.deepEqual(
+        { shared, icon },
+        { shared: want.shared, icon: want.icon },
+      )
+      const project = setup.session?.directory?.slice(3) ?? "shop"
+      assert.equal(topic.name, shared ?? `${project} · Fix`)
+      assert.equal(topic.icon_color, COLORS[(status.seed as number) % 6])
+      if (icon) {
+        const sticker = { "🔥": "e2", "🚀": "e6" }[icon as string]
+        assert.equal(topic.icon_custom_emoji_id, sticker)
+      }
+    })
+
+  it("leaves the shared name out once chat is on, and sets it again after", async (t) => {
+    const r = await open(t, "sb", {})
+    await r.ask()
+    await until(() => r.statuses().length > 0, "a status")
+    await r.bridge.setChat(r.info.id, true)
+    await until(() => !r.statuses().at(-1)!.shared, "a topic of its own")
+    await r.bridge.setChat(r.info.id, false)
+    await until(() => !!r.statuses().at(-1)!.shared, "the shared topic")
+  })
+
+  it("leaves out a name the core would refuse, and never cuts it", async (t) => {
+    const r = await open(t, "sb", {
+      session: { directory: "/w/" + "x".repeat(125) },
+    })
+    await r.ask()
+    await until(() => r.statuses().length > 0, "a status")
+    assert.ok(!("shared" in r.statuses().at(-1)!))
+  })
+})

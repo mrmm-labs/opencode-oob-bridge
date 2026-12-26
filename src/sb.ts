@@ -22,6 +22,7 @@ import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
+import type { Look } from "./topiclook.ts"
 import { traces } from "./trace.ts"
 
 type Remote = Config["permissions"]["remote"]
@@ -469,9 +470,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     title: string
     closed?: boolean
     busy: boolean
-  }
+  } & Partial<Look>
   const shown = new Map<string, Status>()
-  const status = ({ state, title, closed }: StatusReport) => {
+  const status = ({ state, title, closed, look }: StatusReport) => {
     const session = state.id
     if (gone.has(session)) return Promise.resolve()
     const next: Status = {
@@ -481,7 +482,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       busy: state.state === "working",
     }
     return inOrder(session, async () => {
-      let data = next
+      let data: Status = { ...next, ...(await look) }
       const last = shown.get(session)
       if (await silent(session)) {
         // nothing new of it: a card already shown only stops being busy, or closes

@@ -11,7 +11,8 @@ import { PendingStore } from "../pending.ts"
 import { Router } from "../routing.ts"
 import { sleep } from "../util.ts"
 import { fakeTelegram } from "./fake-telegram.test-util.ts"
-import { hash, TelegramConnector, type TelegramOptions } from "./telegram.ts"
+import { hash } from "../topiclook.ts"
+import { TelegramConnector, type TelegramOptions } from "./telegram.ts"
 import type { Connector, Inbound, Outcome } from "./types.ts"
 
 const CHAT = 4242

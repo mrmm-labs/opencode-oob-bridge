@@ -54,6 +54,7 @@ import { noTelemetry, type Telemetry } from "./otel.ts"
 import type { Pending, PendingStore } from "./pending.ts"
 import { globToRegExp, type Router, type SessionFacts } from "./routing.ts"
 import { scrubClient } from "./scrub.ts"
+import { lookOf, sharesTopics, topicOptions, type Look } from "./topiclook.ts"
 import {
   delta,
   lastParagraph,
@@ -539,6 +540,8 @@ export type StatusReport = {
   state: SessionState
   title: string
   closed?: boolean
+  /** How its topic looks, and whether it is a shared one. Never rejects. */
+  look?: Promise<Look>
 }
 
 export class Bridge {
@@ -2741,9 +2744,25 @@ export class Bridge {
     // Not waited for, as a turn's report is not.
     void this.statusSink?.({
       state,
+      look: this.look(state),
       title: truncate(mark + name, 128),
       closed: closed ?? (state.state === "working" ? false : undefined),
     })
+  }
+
+  /** How a session's topic looks to a core that keeps it. */
+  private async look(state: SessionState): Promise<Look> {
+    const o = topicOptions(this.cfg.channels)
+    let home: Home | undefined
+    try {
+      if (sharesTopics(o)) home = await this.homeOf(state.id)
+    } catch (err) {
+      log("topic_home_error", {
+        session: state.id,
+        message: filterSecrets((err as Error).message),
+      })
+    }
+    return lookOf(state, o, home)
   }
 
   /** How a session is watched: forced on through a channel, by the away rule, or not at all. */

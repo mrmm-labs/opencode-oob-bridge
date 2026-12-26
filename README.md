@@ -1140,6 +1140,12 @@ channels, and it runs what the core sends back.
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
   closes.
+- The status also says how the topic looks, by the rules of `direct`: the name of the shared topic for a headless
+  session that would post in one, a number the color is taken from (a hash of the project), and the emoji `icons`
+  gives the session. `icons` and `topics.headless` are read from the first Telegram channel in the config, though no
+  channel runs. A value the core would refuse (a name over 128 characters, an icon that is not an emoji) is left out.
+  Update the core and its channel plugins before the bridge: an older core refuses a status, a reply or a notice with
+  a field it does not know, and that event is lost.
 - Chat commands run through the same checks as in direct mode (chat on, `chat.deny`, busy, confirmation).
   The core keeps no command list: the bridge answers each with a reply, with up to 12 buttons, a longer list
   is named in the text to be typed. `/interrupt` and `/undo` ask first. A command the core marks as typed in the
