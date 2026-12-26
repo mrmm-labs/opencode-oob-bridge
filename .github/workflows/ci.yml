@@ -134,3 +134,18 @@ jobs:
             echo "a fake registry value reached the log"
             exit 1
           fi
+
+  # Runs every check twelve-factor.yaml names, and reads how the jobs it names ended: a skipped one proves nothing.
+  twelve-factor:
+    needs: [build, relay, relay-image]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise run install
+      - run: pnpm --dir relay install --frozen-lockfile
+      - run: pnpm run test:factors
+        env:
+          NEEDS: ${{ toJSON(needs) }}

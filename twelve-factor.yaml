@@ -1,0 +1,195 @@
+# The twelve factors and the checks that prove them, run by `pnpm run test:factors`.
+# A check is "<test file> <group> > <test>", which has to run and pass, or "job <id>" of ci.yml, which has to succeed.
+# An exception with an issue and an end date is a gap. One with neither does not fit this repo.
+# Factor 1 proves the plugin only: the relay does not name its version.
+factors:
+  1:
+    {
+      name: Codebase,
+      checks:
+        [
+          "src/version.test.ts what is loaded and what is on disk > RUNNING is the version in package.json of the install directory",
+          "src/version.test.ts what is loaded and what is on disk > gives git describe for a checkout of its own",
+        ],
+    }
+  2:
+    {
+      name: Dependencies,
+      checks:
+        [
+          "src/ci/twelve-factor.test.ts scan > factor 2: every program is declared in the README, and its failure is reported",
+          "job build",
+          "job relay",
+        ],
+    }
+  3:
+    {
+      name: Config,
+      checks:
+        [
+          "src/ci/twelve-factor.test.ts scan > factor 3: no user path, host or token in code",
+          "relay/src/config.test.ts relay config > needs a link secret of 32 characters",
+        ],
+    }
+  4:
+    {
+      name: Backing services,
+      checks:
+        [
+          "src/ci/twelve-factor.test.ts scan > factor 4: every service address can be replaced",
+          "relay/src/deadman.test.ts telegramSender > calls sendMessage with the alert bot's token and nothing else, and never logs the URL",
+        ],
+    }
+  5: { name: "Build, release, run" }
+  6:
+    {
+      name: Processes,
+      checks:
+        [
+          "src/pending.test.ts PendingStore > persists, reloads the latest state and drops entries older than a day",
+          "src/approvals/store.test.ts approvals record store > keeps records across a restart, with the last write of each id winning",
+        ],
+    }
+  7: { name: Port binding, checks: ["job relay-image"] }
+  8:
+    {
+      name: Concurrency,
+      checks:
+        [
+          "src/lock.test.ts owner lock > the first loader owns it; a second in the same process does not, and says who does",
+          "src/server.test.ts the server half > two instances in one process: one poller, and both answer",
+        ],
+    }
+  9: { name: Disposability }
+  10: { name: Dev/prod parity, checks: ["job build", "job relay-image"] }
+  11:
+    {
+      name: Logs,
+      checks:
+        [
+          "src/ci/twelve-factor.test.ts scan > factor 11: every log line goes through the logger, to stdout, with the shared fields",
+        ],
+    }
+  12: { name: Admin processes }
+
+exceptions:
+  - {
+      factor: 2,
+      covers:
+        [
+          "src/control.ts: runs sqlite3",
+          "src/control.ts: drops the error of sqlite3",
+        ],
+      reason: "a missing sqlite3 reads as no suspended session, and the README does not name it",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/251",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 2,
+      covers:
+        [
+          "src/screenlock.ts: runs cmd",
+          "src/screenlock.ts: drops the error of cmd",
+        ],
+      reason: "a missing ioreg or loginctl reads as not locked, and the README does not name them",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/252",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 2,
+      covers:
+        ["src/version.ts: runs git", "src/version.ts: drops the error of git"],
+      reason: "a missing git reads as an install that is no checkout, and the README does not name it",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/253",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 2,
+      covers:
+        [
+          "src/routing.ts: runs cmd",
+          "src/station.ts: runs bin",
+          "src/token.ts: runs cmd",
+        ],
+      reason: "the config of the user names the program",
+    }
+  - {
+      factor: 3,
+      covers:
+        [
+          "relay/src/config.ts: https://api.telegram.org",
+          "src/connectors/telegram.ts: https://api.telegram.org",
+          "src/connectors/telegram.ts: https://api.telegram.org",
+          "src/connectors/telegram.ts: https://api.telegram.org",
+          "src/connectors/telegram.ts: https://api.telegram.org",
+        ],
+      reason: "the public default of a setting, the same in every deploy",
+    }
+  - {
+      factor: 4,
+      covers:
+        [
+          "miniapp/index.html: https://telegram.org/js/telegram-web-app.js",
+          "src/core/app.ts: https://telegram.org/js/telegram-web-app.js",
+          "src/core/app.ts: https://telegram.org",
+          "src/core/app.ts: https://web.telegram.org",
+          "src/core/app.ts: https://webk.telegram.org",
+          "src/core/app.ts: https://webz.telegram.org",
+          "relay/src/offline.ts: https://web.telegram.org",
+          "relay/src/offline.ts: https://webk.telegram.org",
+          "relay/src/offline.ts: https://webz.telegram.org",
+        ],
+      reason: "the script and the web clients a Mini App runs in: Telegram fixes them, and the browser is held to them",
+    }
+  - {
+      factor: 4,
+      covers:
+        [
+          "src/config.ts: https://t.me/",
+          "src/config.ts: https://t.me/",
+          "src/connectors/telegram.ts: https://t.me/",
+          "src/connectors/telegram.ts: https://t.me/",
+          "src/connectors/telegram.ts: https://t.me/c/",
+          "miniapp/views.js: https://github.com/mrmm-labs/opencode-oob-bridge#readme",
+        ],
+      reason: "a link a person opens, not a service the code calls",
+    }
+  - {
+      factor: 4,
+      covers: ["miniapp/views.js: http://www.w3.org/2000/svg"],
+      reason: "the name of the SVG namespace, never fetched",
+    }
+  - {
+      factor: 5,
+      reason: "nothing compares an installed copy with the sha256 of its release",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/254",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 9,
+      reason: "the relay handles SIGTERM, but no test starts it and stops it",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/255",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 11,
+      covers:
+        [
+          "src/logger.ts: log lines have no ts, level, svc",
+          "relay/src/log.ts: log lines have no ts, level, svc",
+        ],
+      reason: "the lines have t and event only",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/256",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 11,
+      covers: ["src/logger.ts: logs to a file with appendFile"],
+      reason: "the screen of the host owns stdout and stderr, so the plugin logs to a file",
+      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/257",
+      until: 2027-02-28,
+    }
+  - {
+      factor: 12,
+      reason: "there is no migration, repair or one-off command to ship",
+    }
