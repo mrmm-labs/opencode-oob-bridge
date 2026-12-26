@@ -60,7 +60,14 @@ factors:
           "src/server.test.ts the server half > two instances in one process: one poller, and both answer",
         ],
     }
-  9: { name: Disposability }
+  9:
+    {
+      name: Disposability,
+      checks:
+        [
+          "relay/src/stop.test.ts the built relay > exits 0 within 5 s of a SIGTERM, with a bridge and a request still open",
+        ],
+    }
   10: { name: Dev/prod parity, checks: ["job build", "job relay-image"] }
   11:
     {
@@ -133,12 +140,6 @@ exceptions:
       factor: 5,
       reason: "nothing compares an installed copy with the sha256 of its release",
       issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/254",
-      until: 2027-02-28,
-    }
-  - {
-      factor: 9,
-      reason: "the relay handles SIGTERM, but no test starts it and stops it",
-      issue: "https://github.com/mrmm-labs/opencode-oob-bridge/issues/255",
       until: 2027-02-28,
     }
   - {

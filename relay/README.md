@@ -215,6 +215,7 @@ CI runs `scripts/hygiene.sh` on every change. It fails when a file or commit mes
 
 ```sh
 pnpm --dir relay install
+pnpm --dir relay build   # first: a test starts and stops the built relay
 pnpm --dir relay test
 pnpm --dir relay typecheck
 ```
