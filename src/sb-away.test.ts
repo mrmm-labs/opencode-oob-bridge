@@ -17,7 +17,10 @@ async function rig(more: Record<string, unknown> = {}) {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
   }) as Config
-  const state = { now: 100_000, locked: false }
+  const state: { now: number; locked: boolean | undefined } = {
+    now: 100_000,
+    locked: false,
+  }
   const host: Host = {
     session: async (id) => ({ id, directory: "/w/shop", title: "Fix" }),
     root: (id) => id,
@@ -297,6 +300,31 @@ describe("bridge: sb publishes input and gates nothing", () => {
     ])
     r.bridge.setAfkFromChat("off")
     assert.equal(r.seen.splice(0)[0]?.source, "back")
+    await r.bridge.stop()
+  })
+
+  it("an unknown lock is never told as an unlock; input at the Mac after the lock is", async () => {
+    const r = await rig()
+    const told = () => r.seen.splice(0).map((i) => i.source)
+    r.state.locked = undefined
+    await r.tick(2000)
+    assert.deepEqual(told(), [], "nothing is known")
+    r.state.locked = true
+    await r.tick(2000)
+    assert.deepEqual(told(), ["lock"])
+    r.state.locked = undefined
+    await r.tick(2000)
+    assert.deepEqual(told(), [], "the lock may still be on")
+    r.state.locked = true
+    await r.tick(2000)
+    assert.deepEqual(told(), [], "the same lock is told once")
+    r.state.locked = undefined
+    await r.tick(2000)
+    r.router.input("tui")
+    await r.tick(0)
+    assert.deepEqual(told(), ["unlock", "tui"])
+    await r.tick(2000)
+    assert.deepEqual(told(), [])
     await r.bridge.stop()
   })
 

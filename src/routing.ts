@@ -191,7 +191,7 @@ export class Router {
   /** When a forced "on" or "off" ends and the mode returns to auto. */
   private afkUntil: number | undefined
   private present: () => boolean = () => true
-  private locked: () => boolean = () => false
+  private locked: () => boolean | undefined = () => false
   private readonly manual = new Map<
     string,
     { on?: boolean; channel?: string; awayMinutes?: number }
@@ -263,9 +263,9 @@ export class Router {
     return this.inputSource === "tui" ? this.lastInput : undefined
   }
 
-  /** The screen is locked, whatever a forced mode says. */
-  isLocked(): boolean {
-    return (this.cfg.away.lock && this.locked()) === true
+  /** The screen is locked, whatever a forced mode says; undefined when the OS could not tell. */
+  isLocked(): boolean | undefined {
+    return this.cfg.away.lock ? this.locked() : false
   }
 
   /**
@@ -301,8 +301,8 @@ export class Router {
     this.present = fn
   }
 
-  /** Whether the screen is locked, when `away.lock` is on. */
-  setLocked(fn: () => boolean): void {
+  /** Whether the screen is locked, when `away.lock` is on; undefined (unknown) leaves it to the other rules. */
+  setLocked(fn: () => boolean | undefined): void {
     this.locked = fn
   }
 

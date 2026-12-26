@@ -88,6 +88,11 @@ After an upgrade the files on disk change at once, but the server and each TUI k
 
 Needs OpenCode 2 and Node 24 to build.
 
+`away.lock` needs `ioreg` (macOS, part of the system) or `loginctl` (Linux, part of systemd) on the
+`PATH` of the OpenCode server. Without it, or on another OS, the lock is unknown: a locked screen does
+not count as away, the other away rules still decide, and a failure is logged once per cause as
+`probe_failed`.
+
 ```sh
 mise install && mise run build   # or: pnpm install && pnpm run build
 ```
