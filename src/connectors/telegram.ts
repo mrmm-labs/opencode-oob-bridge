@@ -85,6 +85,7 @@ import {
 } from "./telegram-reactions.ts"
 import type {
   Capabilities,
+  CloseResult,
   Connector,
   ConnectorStatus,
   ConnectorType,
@@ -92,6 +93,7 @@ import type {
   Inbound,
   InboundFile,
   Menu,
+  NotClosed,
   OnInbound,
   Outcome,
   Pairing,
@@ -167,7 +169,19 @@ const FAMILY = 4
 const MENU_PAGE = 6
 const MAX_MENUS = 50
 const COMMAND_RE = /^\/([A-Za-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/
+const NO_TOKEN = "no Telegram token"
 const RIGHTS = /not enough rights|admin/i
+/** Why Telegram did not close a topic, in fixed words: its own text stays out of the report and the log. */
+const notClosed = (err: Error): NotClosed => {
+  if (err instanceof Muted) return "the person is present"
+  if (err instanceof TokenUnavailable || err.message === NO_TOKEN)
+    return "no bot token"
+  const code = Number(/ failed: HTTP (\d+)/.exec(err.message)?.[1])
+  if (!code) return "Telegram could not be reached"
+  if (code === 429) return "rate limited"
+  if (code === 403 || RIGHTS.test(err.message)) return "no permission"
+  return code >= 500 ? "Telegram had an error" : "refused by Telegram"
+}
 const RIGHTS_NOTICE =
   "⚠️ I need the Manage Topics admin right to give each session its own topic. Posting in General until then."
 
@@ -308,7 +322,7 @@ const OPEN_MARK = "🟢 "
 const marked = (name: string, on: boolean): string =>
   on && !name.startsWith(OPEN_MARK) ? truncate(OPEN_MARK + name, 128) : name
 /** An idle close waits this long after the bridge reopened a topic. */
-const REOPEN_DWELL_MS = 10 * 60_000
+export const REOPEN_DWELL_MS = 10 * 60_000
 /** The most of a session title a tag shows. */
 const TAG_MAX = 60
 const SHARED_HINT =
@@ -1336,7 +1350,7 @@ export class TelegramConnector implements Connector {
   async closeTopic(
     sessionID: string,
     why: "start" | "ended" | "idle" | "tidy",
-  ): Promise<boolean> {
+  ): Promise<CloseResult> {
     // The switches are for the automatic close; asking for a tidy is its own say.
     const sw = this.opts.topics
     const off =
@@ -1346,22 +1360,22 @@ export class TelegramConnector implements Connector {
           ? sw?.closeIdle === false
           : sw?.closeHeadless === false
     /** A tidy was asked for, so what it leaves open is said; the automatic close skips quietly. */
-    const skip = (reason: string) => {
-      if (why === "tidy") closeFailed(reason)
-      return false
-    }
-    const closeFailed = (message: string, thread?: number) =>
+    const skip = (reason: NotClosed): CloseResult =>
+      why === "tidy" ? closeFailed(reason) : { ok: false, reason }
+    const closeFailed = (reason: NotClosed, thread?: number): CloseResult => {
       log("telegram_topic_close_failed", {
         session: sessionID,
         thread,
         why,
-        message,
+        reason,
       })
+      return { ok: false, reason }
+    }
     if (!this.chatId) return skip("no chat is paired")
-    if (off) return false
+    if (off) return skip("switched off")
     const since = this.now() - (this.reopenedAt.get(sessionID) ?? -Infinity)
     if (why === "idle" && since < (this.opts.reopenDwellMs ?? REOPEN_DWELL_MS))
-      return false
+      return skip("reopened a moment ago")
     this.topics ??= await this.loadTopics()
     const t = this.topics.get(this.topicKey(sessionID))
     if (!t || t.closed) return skip("no open topic is recorded")
@@ -1383,12 +1397,10 @@ export class TelegramConnector implements Connector {
           if (this.topics.get(key) === t) this.topics.delete(key)
           await this.saveTopics()
           log("telegram_topic_gone", { session: sessionID, thread: t.thread })
-          return true
+          return { ok: true }
         }
-        if (!/TOPIC_NOT_MODIFIED/.test(message)) {
-          closeFailed(filterSecrets(message), t.thread)
-          return false
-        }
+        if (!/TOPIC_NOT_MODIFIED/.test(message))
+          return closeFailed(notClosed(err as Error), t.thread)
       }
       t.closed = true
       await this.saveTopics()
@@ -1397,7 +1409,7 @@ export class TelegramConnector implements Connector {
         thread: t.thread,
         why,
       })
-      return true
+      return { ok: true }
     } finally {
       this.closing.delete(sessionID)
     }
@@ -2098,7 +2110,7 @@ export class TelegramConnector implements Connector {
     )
       body = { ...(body as object), disable_notification: true }
     const token = await this.opts.token()
-    if (!token) throw new Error("no Telegram token")
+    if (!token) throw new Error(NO_TOKEN)
     const base = this.opts.apiBase ?? "https://api.telegram.org"
     for (let attempt = 0; ; attempt++) {
       const timeout = AbortSignal.timeout(timeoutMs)
@@ -2883,7 +2895,7 @@ export class TelegramConnector implements Connector {
     if (info.file_size !== undefined && info.file_size > cfg.maxBytes)
       checkAnnounced({ ...ref, size: info.file_size }, cfg, inbox)
     const token = await this.opts.token()
-    if (!token) throw new Error("no Telegram token")
+    if (!token) throw new Error(NO_TOKEN)
     const bytes = await download({
       fetch: this.fetch,
       base: this.opts.apiBase ?? "https://api.telegram.org",
@@ -3556,7 +3568,7 @@ export class TelegramConnector implements Connector {
       throw Object.assign(new Muted(), { counted: true })
     }
     const token = await this.opts.token()
-    if (!token) throw new Error("no Telegram token")
+    if (!token) throw new Error(NO_TOKEN)
     const form = new FormData()
     for (const [k, v] of Object.entries({
       ...fields,

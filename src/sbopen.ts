@@ -1,5 +1,5 @@
 /**
- * The questions and permissions asked in chat and not answered yet, so an answer after a restart still finds them.
+ * What must outlive a restart: the questions and permissions asked in chat and not answered yet, and the topics shown.
  * Private to the user, bounded in number, size and age; a failure is logged by code, never with what it holds.
  */
 import { readFile, rename, writeFile } from "node:fs/promises"
@@ -10,14 +10,15 @@ const COUNT = 200
 const BYTES = 256 * 1024
 const AGE_MS = 24 * 3_600_000
 
-type Entry = { root: string; at: number; open: Open }
+type Entry<T> = { root: string; at: number; open: T }
 
-export async function openStore(
+export async function openStore<T = Open>(
   file: string | undefined,
   now: () => number,
   log: (event: string) => void,
+  age = AGE_MS,
 ) {
-  let kept = new Map<string, Entry>()
+  let kept = new Map<string, Entry<T>>()
   if (file) {
     try {
       kept = new Map(JSON.parse(await readFile(file, "utf8")))
@@ -25,8 +26,8 @@ export async function openStore(
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") log("sb_open_unread")
     }
   }
-  const fresh = (e: Entry | undefined) =>
-    e !== undefined && now() - e.at <= AGE_MS
+  const fresh = (e: Entry<T> | undefined) =>
+    e !== undefined && now() - e.at <= age
   const trim = () => {
     for (const [id, e] of kept) if (!fresh(e)) kept.delete(id)
     while (kept.size > COUNT) kept.delete(kept.keys().next().value as string)
@@ -54,14 +55,15 @@ export async function openStore(
   }
   trim()
   return {
-    get(id: string): Open | undefined {
+    get(id: string): T | undefined {
       const e = kept.get(id)
       return fresh(e) ? e!.open : undefined
     },
     has: (id: string) => fresh(kept.get(id)),
+    entries: () => [...kept].map(([id, e]) => [id, e.open] as const),
     /** The sessions whose readers an answer would come through. */
     roots: () => [...new Set([...kept.values()].map((e) => e.root))],
-    set(id: string, root: string, open: Open) {
+    set(id: string, root: string, open: T) {
       kept.delete(id)
       kept.set(id, { root, at: now(), open })
       return save()

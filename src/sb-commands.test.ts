@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
+import { mkdtemp } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
 import type { Connector } from "./connectors/types.ts"
-import { PendingStore } from "./pending.ts"
+import { PendingStore, type Pending } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { startSb, type SbHost, type SbModule } from "./sb.ts"
 import { sleep } from "./util.ts"
@@ -26,6 +29,10 @@ async function rig(
     id?: string
     channels?: Connector[]
     chat?: Record<string, unknown>
+    /** The `topics` settings of a Telegram channel. */
+    topics?: Record<string, unknown>
+    dir?: string
+    now?: () => number
   } = {},
 ) {
   const cfg = parseConfig({
@@ -36,6 +43,9 @@ async function rig(
     },
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+      ...(more.topics && {
+        telegram: { token: { env: "X" }, topics: more.topics },
+      }),
     },
     transport: "sb",
     sb: { module: "/m.ts", socketDir: "/s" },
@@ -45,7 +55,10 @@ async function rig(
     agent: "build" as string | undefined,
     /** Whether the host answers for a session. */
     known: true,
+    viewed: true,
     down: false,
+    /** The one event the core does not take. */
+    refuse: "",
     waiting: 1,
   }
   const did: unknown[][] = []
@@ -58,7 +71,13 @@ async function rig(
   const host: Host = {
     session: async (id) =>
       state.known
-        ? { id, agent: state.agent, directory: "/w/shop", title: "Fix" }
+        ? {
+            id,
+            agent: state.agent,
+            directory: "/w/shop",
+            title: "Fix",
+            viewed: state.viewed,
+          }
         : undefined,
     root: (id) => (id === "sub" ? "root" : id),
     replyForm: async () => {},
@@ -88,13 +107,17 @@ async function rig(
   const router = new Router(cfg, async () => true)
   router.setAfk("on", Infinity)
   router.set("root", true)
+  const store = new PendingStore()
   const bridge = new Bridge(
     cfg,
     host,
     more.channels ?? [],
-    new PendingStore(),
+    store,
     router,
+    more.now,
   )
+  const open = new Set<string>()
+  bridge.onOpenSessions(() => open)
   Object.assign(bridge, { resumeWatchMs: 300, resumePollMs: 5 })
   bridge.onWaiting(() => state.waiting)
   const logs: string[] = []
@@ -104,7 +127,8 @@ async function rig(
     socketCore: () => ({}),
     startBridgeClient: () => ({
       publish: async (type: string, data: Record<string, unknown>) => {
-        if (state.down) throw new Error("core is down")
+        if (state.down || state.refuse === type.slice(15))
+          throw new Error("core is down")
         published.push([type.slice(15), data])
       },
       answered: async () => {},
@@ -129,10 +153,12 @@ async function rig(
     load: async () => mod,
     excluded: (s, asked) => bridge.excluded(s, asked),
     schedule: () => () => {},
+    dir: more.dir,
+    now: more.now,
   }))!
   bridge.onChat((root) => void sb.chat(root, bridge.chatEnabled(root)))
   bridge.onTurn((t) => sb.turn(t))
-  bridge.onStatus((s) => sb.status(s))
+  bridge.onStatus((s) => sb.status(s), sb.topics)
   bridge.onFiles(sb.files)
   bridge.start()
   await bridge.setChat("root", true)
@@ -170,6 +196,9 @@ async function rig(
     sb,
     ev,
     router,
+    topics: sb.topics,
+    store,
+    open,
     state,
     did,
     logs,
@@ -856,5 +885,160 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
       (r.published.at(-1)![1] as unknown as Reply).text,
       /Dry run[\s\S]*chat is on/,
     )
+  })
+
+  it("says a tidy asked for the closes, not that they are done, and why one was not sent", async () => {
+    const r = await rig()
+    await r.ev("session.execution.started")
+    await sleep(10)
+    await r.bridge.setChat("root", false)
+    r.state.known = false
+    const tidy = async () => {
+      await r.host.command({
+        session: "",
+        name: "topics",
+        args: ["apply"],
+        by: r.by,
+      })
+      return r.published
+        .filter(([t]) => t === "command.reply")
+        .map(([, d]) => String(d.text))
+        .at(-1)
+    }
+    const closes = () =>
+      r.published.filter(([t, d]) => t === "session.status" && d.closed).length
+    // the reply is the last thing sent: only the close itself finds the core down
+    r.state.refuse = "session.status"
+    assert.match(
+      (await tidy())!,
+      /^Closed 0 topics, kept 0\. 1 could not be closed:\n• the message core did not take it \(1\): /,
+    )
+    assert.ok(r.logs.includes("sb_close_failed"))
+    assert.equal(closes(), 0)
+    r.state.refuse = ""
+    const text = (await tidy())!
+    assert.match(
+      text,
+      /^Asked the message core to close 1 topic, kept 0\. It does not say back whether they closed\.\n/,
+    )
+    assert.doesNotMatch(text, /Closed \d/)
+    assert.equal(closes(), 1)
+  })
+})
+
+describe("the topic of a quiet session under sb", () => {
+  const MIN = 60_000
+  /** A session with chat off whose turn has ended, and a clock. */
+  const quiet = async (
+    more: Parameters<typeof rig>[0] & { viewed?: boolean },
+  ) => {
+    const clock = { t: Date.now() }
+    const r = await rig({ ...more, now: () => clock.t })
+    r.state.viewed = more.viewed ?? true
+    await r.bridge.setChat("root", false)
+    const turn = async () => {
+      await r.ev("session.execution.started")
+      await r.ev("session.execution.succeeded")
+      await sleep(10)
+    }
+    return {
+      ...r,
+      turn,
+      closes: () =>
+        r.published.filter(([t, d]) => t === "session.status" && d.closed)
+          .length,
+      async tick(minutes: number) {
+        clock.t += minutes * MIN
+        await r.bridge.topicTick()
+      },
+    }
+  }
+
+  it("closes after the set quiet time, once, and again only when the session was active", async () => {
+    const r = await quiet({ topics: { closeIdleMinutes: 5 } })
+    await r.turn()
+    await r.tick(4)
+    assert.equal(r.closes(), 0, "before the 5 minutes")
+    await r.tick(2)
+    assert.equal(r.closes(), 1)
+    await r.tick(20)
+    await r.bridge.setChat("root", true)
+    await r.bridge.setChat("root", false)
+    await sleep(10)
+    await r.tick(20)
+    assert.equal(r.closes(), 1, "a card refresh does not count as open")
+    await r.turn()
+    await r.tick(6)
+    assert.equal(r.closes(), 1, "reopened less than 10 minutes ago")
+    await r.tick(5)
+    assert.equal(r.closes(), 2)
+  })
+
+  it("stays open while the session works, waits, is open in a TUI or has its chat on", async () => {
+    const r = await quiet({})
+    await r.turn()
+    r.state.busy = true
+    await r.tick(31)
+    r.state.busy = false
+    r.open.add("root")
+    await r.tick(31)
+    r.open.clear()
+    await r.bridge.setChat("root", true)
+    await r.tick(31)
+    await r.bridge.setChat("root", false)
+    r.store.put({
+      id: "p1",
+      kind: "question",
+      requestID: "r1",
+      sessionID: "root",
+      rootSessionID: "root",
+      title: "Q",
+      askedAt: Date.now(),
+      state: "pending",
+    } as Pending)
+    await r.tick(31)
+    assert.equal(r.closes(), 0)
+    for (const p of r.store.list()) r.store.update(p.id, { state: "answered" })
+    await r.tick(1)
+    assert.equal(r.closes(), 1, "nothing holds it any more")
+    await r.turn()
+    r.state.busy = true
+    assert.deepEqual(await r.topics.closeTopic!("root", "ended"), {
+      ok: false,
+      reason: "the session is working",
+    })
+    assert.equal(r.closes(), 1, "it started after the tick looked")
+    r.state.busy = false
+    const both = ["ended", "tidy"] as const
+    await Promise.all(both.map((why) => r.topics.closeTopic!("root", why)))
+    assert.equal(r.closes(), 2, "two closes at once are one")
+  })
+
+  it("follows closeIdle for a viewed session and closeHeadless for a headless one", async () => {
+    for (const [viewed, topics, closes] of [
+      [true, { closeIdle: false }, 0],
+      [true, { closeHeadless: false }, 1],
+      [false, { closeIdle: false }, 1],
+      [false, { closeHeadless: false }, 0],
+    ] as const) {
+      const r = await quiet({ viewed, topics })
+      await r.turn()
+      await r.tick(31)
+      assert.equal(r.closes(), closes, JSON.stringify({ viewed, topics }))
+    }
+  })
+
+  it("after a restart closes the topic left open, and not one already closed", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-sb-idle-"))
+    const first = await quiet({ dir })
+    await first.turn()
+    const second = await quiet({ dir })
+    await second.tick(29)
+    assert.equal(second.closes(), 0, "quiet since the start only")
+    await second.tick(2)
+    assert.equal(second.closes(), 1)
+    const third = await quiet({ dir })
+    await third.tick(31)
+    assert.equal(third.closes(), 0, "closed before the restart")
   })
 })

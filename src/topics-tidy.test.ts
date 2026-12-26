@@ -292,6 +292,33 @@ describe("apply", () => {
     await r.done()
   })
 
+  it("says why each topic stayed open, by reason, and closes them the next time", async () => {
+    const r = await rig()
+    for (const status of [429, 403, 429]) r.tg.fail("closeForumTopic", status)
+    const run = () =>
+      r.bridge.tidyTopics({
+        apply: true,
+        idleHours: 24,
+        current: "ses_cur",
+        source: "rpc",
+      })
+    const first = await run()
+    assert.equal(
+      first.text,
+      [
+        "Closed 0 topics, kept 6. 3 could not be closed:",
+        "• rate limited (2): shop · old, shop · agents",
+        "• no permission (1): shop · gone",
+        "Forgot 1 closed topic of deleted sessions (the map was backed up).",
+      ].join("\n"),
+    )
+    const saved = await r.saved()
+    for (const id of ["ses_old", "ses_gone", "agents/shop"])
+      assert.ok(!saved[key(id)].closed, id + " stays open")
+    assert.match((await run()).text, /^Closed 3 topics, kept 6\.\n/)
+    await r.done()
+  })
+
   it("a question or a working turn that appears is never closed, whatever its age", async () => {
     const r = await rig()
     const out = await r.bridge.tidyTopics({

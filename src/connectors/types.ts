@@ -15,6 +15,30 @@ import type { Question } from "../inbound.ts"
 import type { FileJob } from "../sendfile.ts"
 import type { Telemetry } from "../otel.ts"
 
+/** Why a topic was not closed. Fixed words, safe to show and to log: never text of a server. */
+export type NotClosed =
+  | "no chat is paired"
+  | "no open topic is recorded"
+  | "a close is already running"
+  | "the chat has no topics, or could not be read"
+  | "switched off"
+  | "the session is working"
+  | "reopened a moment ago"
+  | "the person is present"
+  | "rate limited"
+  | "no permission"
+  | "refused by Telegram"
+  | "Telegram had an error"
+  | "Telegram could not be reached"
+  | "no bot token"
+  | "the message core did not take it"
+  | "an error in the bridge"
+
+/** `sent`: the close was only handed over, and nothing says whether the topic is closed now. */
+export type CloseResult =
+  | { ok: true; sent?: true }
+  | { ok: false; reason: NotClosed }
+
 export type Capabilities = {
   /** Answer buttons on a question. Without them the question is numbered text. */
   buttons: boolean
@@ -369,11 +393,11 @@ export interface Connector {
   ): Promise<boolean>
   /** The sessions that have an open topic of their own. */
   topicSessions?(): Promise<string[]>
-  /** Closes (never deletes) a session's topic; true when it is closed now. Never throws. */
+  /** Closes (never deletes) a session's topic, or says why not. */
   closeTopic?(
     sessionID: string,
     why: "start" | "ended" | "idle" | "tidy",
-  ): Promise<boolean>
+  ): Promise<CloseResult>
   /** How long a session must be quiet before its topic is closed by itself, in ms. */
   settleMs?(): number
   /** The sessions some TUI shows right now: their topics are marked, and the rest are not. Paced by the connector; never throws. */

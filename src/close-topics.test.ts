@@ -456,10 +456,63 @@ describe("a close Telegram refuses", () => {
       const waiting = r.channel.closeTopic("ses_a", "tidy")
       await r.quiet()
       r.channel.hush()
-      assert.equal(await waiting, true)
+      assert.deepEqual(await waiting, { ok: true })
       assert.deepEqual(r.closes(), [12, 11])
       assert.equal((await r.saved())[key("ses_a")].closed, true)
       assert.deepEqual(failures(await lines()), [])
+      await r.done()
+    })
+  })
+
+  it("logs a refused close with a fixed reason, never the server's text", async () => {
+    await withLog(async (lines) => {
+      const r = await rig({ sessions: viewed(), topics })
+      const real = (r.channel as any).fetch
+      const broken = (err: Error) => (url: string, init: RequestInit) =>
+        url.endsWith("/closeForumTopic") ? Promise.reject(err) : real(url, init)
+      const cases: Array<[string, () => void]> = [
+        ["rate limited", () => r.tg.fail("closeForumTopic", 429)],
+        ["no permission", () => r.tg.fail("closeForumTopic", 403)],
+        [
+          "no permission",
+          () =>
+            r.tg.fail("closeForumTopic", 400, {
+              description: "Bad Request: CHAT_ADMIN_REQUIRED",
+            }),
+        ],
+        [
+          "refused by Telegram",
+          () =>
+            r.tg.fail("closeForumTopic", 400, {
+              description: "Bad Request: chat 4242 secret words",
+            }),
+        ],
+        ["Telegram had an error", () => r.tg.fail("closeForumTopic", 502)],
+        [
+          "Telegram could not be reached",
+          () => ((r.channel as any).fetch = broken(new Error("read RESET"))),
+        ],
+        [
+          "no bot token",
+          () => {
+            ;(r.channel as any).fetch = real
+            ;(r.channel as any).opts.token = async () => undefined
+          },
+        ],
+      ]
+      for (const [reason, refuse] of cases) {
+        refuse()
+        assert.deepEqual(await r.channel.closeTopic("ses_a", "tidy"), {
+          ok: false,
+          reason,
+        })
+      }
+      const logged = failures(await lines())
+      assert.deepEqual(
+        logged.map((l) => l.reason),
+        cases.map(([reason]) => reason),
+      )
+      assert.doesNotMatch(JSON.stringify(logged), /4242|secret|RESET|HTTP/)
       await r.done()
     })
   })
@@ -468,10 +521,10 @@ describe("a close Telegram refuses", () => {
     await withLog(async (lines) => {
       const r = await rig({ sessions: viewed(), topics })
       r.tg.forum = false
-      assert.equal(await r.channel.closeTopic("ses_a", "tidy"), false)
-      assert.equal(await r.channel.closeTopic("ses_none", "tidy"), false)
+      await r.channel.closeTopic("ses_a", "tidy")
+      await r.channel.closeTopic("ses_none", "tidy")
       assert.deepEqual(
-        failures(await lines()).map((l) => [l.session, l.message]),
+        failures(await lines()).map((l) => [l.session, l.reason]),
         [
           ["ses_a", "the chat has no topics, or could not be read"],
           ["ses_none", "no open topic is recorded"],
@@ -485,7 +538,7 @@ describe("a close Telegram refuses", () => {
     await withLog(async (lines) => {
       const r = await rig({ sessions: viewed(), topics })
       r.tg.fail("closeForumTopic", 500)
-      assert.equal(await r.channel.closeTopic("ses_a", "idle"), false)
+      assert.equal((await r.channel.closeTopic("ses_a", "idle")).ok, false)
       const real = (r.channel as any).fetch
       // Twice: a call on a dead connection is sent once more.
       let resets = 2
@@ -493,8 +546,8 @@ describe("a close Telegram refuses", () => {
         url.endsWith("/closeForumTopic") && resets-- > 0
           ? Promise.reject(new Error("read ECONNRESET"))
           : real(url, init)
-      assert.equal(await r.channel.closeTopic("ses_a", "idle"), false)
-      assert.equal(await r.channel.closeTopic("ses_a", "idle"), true)
+      assert.equal((await r.channel.closeTopic("ses_a", "idle")).ok, false)
+      assert.equal((await r.channel.closeTopic("ses_a", "idle")).ok, true)
       assert.equal(failures(await lines()).length, 2)
       assert.equal((await r.saved())[key("ses_a")].closed, true)
       await r.done()
