@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.58.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.57.0...v0.58.0) (2026-12-26)
+
+
+### Features
+
+* give the session the files the operator sends under sb ([#230](https://github.com/mrmm-labs/opencode-oob-bridge/issues/230)) ([6cfda6c](https://github.com/mrmm-labs/opencode-oob-bridge/commit/6cfda6cd159e93aead084e8af05d15a8379fad99))
+* **sb:** show a reply while it grows ([#234](https://github.com/mrmm-labs/opencode-oob-bridge/issues/234)) ([153e80a](https://github.com/mrmm-labs/opencode-oob-bridge/commit/153e80ac79153244ab6c044e4e6b75ed590290aa))
+* **sb:** status card, turn card fields and card buttons ([#236](https://github.com/mrmm-labs/opencode-oob-bridge/issues/236)) ([b63fd6c](https://github.com/mrmm-labs/opencode-oob-bridge/commit/b63fd6c56f5f00ed40aecd2b574643e97b3442ea))
+* **sb:** the core decides away; publish input and gate nothing ([#243](https://github.com/mrmm-labs/opencode-oob-bridge/issues/243)) ([72681c5](https://github.com/mrmm-labs/opencode-oob-bridge/commit/72681c5c12a75a07120426cde2bd96c16354c371))
+* **telegram:** /station shows a machine and runs its fixed controls ([#233](https://github.com/mrmm-labs/opencode-oob-bridge/issues/233)) ([f74525b](https://github.com/mrmm-labs/opencode-oob-bridge/commit/f74525bb8cc74f8abcff1ffa2b3b53191994267f))
+
+
+### Bug Fixes
+
+* a session turned off during a turn publishes no more of it ([#244](https://github.com/mrmm-labs/opencode-oob-bridge/issues/244)) ([bbbd2eb](https://github.com/mrmm-labs/opencode-oob-bridge/commit/bbbd2eb8fbb91cbb769fb2d73d8a25b0b6f2f17a))
+* leave .pgpass, .git-credentials and tfstate files out of diffs and file sends ([#237](https://github.com/mrmm-labs/opencode-oob-bridge/issues/237)) ([5d3f56d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/5d3f56d54e49e0751f2a75d7161dcb891337a38c))
+* **telegram:** keep topic closes queued while present, log every close not done ([#235](https://github.com/mrmm-labs/opencode-oob-bridge/issues/235)) ([cb9202d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/cb9202d1ddcf5d93d365407149a4562d072f76ef))
+* **turncard:** mask secrets before cutting the summary ([#238](https://github.com/mrmm-labs/opencode-oob-bridge/issues/238)) ([e15a288](https://github.com/mrmm-labs/opencode-oob-bridge/commit/e15a28823cbb1e39eb56393f2db069675ef2fd35))
+
 ## [0.57.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.56.0...v0.57.0) (2026-12-25)
 
 
