@@ -81,14 +81,17 @@ const screen = (o = {}, ctl = {}) => {
 }
 
 describe("a permission on the session screen", () => {
-  const labels = (p) => {
-    const { view } = screen({
+  const show = (p) =>
+    screen({
       meta: {
         permissions: "all",
         actions: [{ name: "permission", available: true }],
       },
       detail: { permissions: [{ id: "p1", title: "Fix", askedAt: 1, ...p }] },
-    })
+    }).view
+  const permissionText = (p) => show(p).text()
+  const labels = (p) => {
+    const view = show(p)
     return ["Allow once", "Always", "Deny"].filter(
       (l) => view.buttons(l).length,
     )
@@ -103,6 +106,18 @@ describe("a permission on the session screen", () => {
     ])
     assert.deepEqual(labels({ detail, always: false }), ["Allow once", "Deny"])
     assert.deepEqual(labels({ always: true }), ["Deny"])
+  })
+
+  it("says why it can only be denied", () => {
+    const why = "folder, timeout and background are not sent by OpenCode"
+    assert.match(
+      permissionText({ why, always: false }),
+      new RegExp(why + "\\. Deny, or answer at the Mac\\."),
+    )
+    assert.match(
+      permissionText({ always: false }),
+      /Deny, or answer at the Mac/,
+    )
   })
 })
 

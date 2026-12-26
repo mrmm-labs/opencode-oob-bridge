@@ -2269,11 +2269,10 @@ export class Bridge {
     if (p?.kind === "permission" && !p.allow?.includes(decision ?? "once"))
       return no(
         `#${id}: ${
-          p.action === "edit"
-            ? "the change is not shown"
-            : p.allow?.length
-              ? "what Always would allow is not known"
-              : "not all of it is shown, or it was asked before this version"
+          p.why ??
+          (p.allow?.length
+            ? "what Always would allow is not known"
+            : "not all of it is shown, or it was asked before this version")
         }. Answer at the Mac.`,
       )
     // With a scrubber, the app may answer only what a chat has passed through it.
@@ -2572,13 +2571,14 @@ export class Bridge {
     ]
       .filter(Boolean)
       .join("\n")
-    const { full, unshown = why } = this.whole(detail, [
+    const { full, unshown: hidden } = this.whole(detail, [
       action,
       ...resources,
       ...always,
       message ?? "",
       ...input,
     ])
+    const unshown = why ?? hidden
     const allow: Pending["allow"] = unshown
       ? []
       : always.length
@@ -2603,6 +2603,7 @@ export class Bridge {
       kind: "permission",
       request: full,
       allow,
+      why: unshown,
       requestID: d.id,
       sessionID: d.sessionID,
       rootSessionID: r.rootID,

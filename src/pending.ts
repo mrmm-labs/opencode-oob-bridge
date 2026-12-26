@@ -31,6 +31,8 @@ export type Pending = {
   request?: string
   /** What may be allowed away from the Mac. Absent on an entry of an earlier version, which can only be denied. */
   allow?: Array<"once" | "always">
+  /** Why it can only be denied there. */
+  why?: string
   /** The channels that showed all of `request`. */
   shown?: string[]
   /** Message reference per channel id, to update the message later. */

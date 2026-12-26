@@ -7,7 +7,8 @@ const WEB = {
 }
 const CHANGE = "the change is not shown"
 const UNKNOWN = "it has a part the bridge does not know"
-const NO_INPUT = "its input is not known"
+const NO_INPUT = "the bridge cannot tell if all of its input was sent"
+const SHELL = "folder, timeout and background are not sent by OpenCode"
 const MASKED = "a value was masked"
 const SECRET = "sk-" + "a".repeat(30)
 
@@ -89,23 +90,40 @@ export const WHOLE: Array<[string, Record<string, unknown>, string[]]> = [
 export const HIDDEN: Array<[string, Record<string, unknown>, string]> = [
   ["no input", MCP, NO_INPUT],
   ["empty metadata", { ...MCP, metadata: {} }, NO_INPUT],
-  ["no resources", { action: "bash", resources: undefined }, NO_INPUT],
+  ["no resources", { action: "bash", resources: undefined }, SHELL],
   ["webfetch without its metadata", WEB, NO_INPUT],
   [
     "webfetch without its format",
     { ...WEB, metadata: { url: WEB.resources[0] } },
     NO_INPUT,
   ],
-  ["bash", { action: "bash", resources: ["ls"], save: ["ls *"] }, NO_INPUT],
-  ["shell", { action: "shell", resources: ["ls"], save: ["ls *"] }, NO_INPUT],
+  ["bash", { action: "bash", resources: ["ls"], save: ["ls *"] }, SHELL],
+  ["shell", { action: "shell", resources: ["ls"], save: ["ls *"] }, SHELL],
   [
     "bash with a workdir",
     { action: "bash", resources: ["ls"], metadata: { workdir: "/srv" } },
     UNKNOWN,
   ],
-  ["subagent", { action: "subagent", resources: ["build"] }, NO_INPUT],
-  ["read", { action: "read", resources: ["a.ts"], save: ["*"] }, NO_INPUT],
-  ["skill", { action: "skill", resources: ["deploy"] }, NO_INPUT],
+  [
+    "subagent",
+    { action: "subagent", resources: ["build"] },
+    "the prompt is not sent by OpenCode",
+  ],
+  [
+    "read",
+    { action: "read", resources: ["a.ts"], save: ["*"] },
+    "offset and limit are not sent by OpenCode",
+  ],
+  [
+    "skill",
+    { action: "skill", resources: ["deploy"] },
+    "OpenCode does not say if one of the skill's files is read",
+  ],
+  [
+    "the list of MCP resources",
+    { action: "opencode_list_mcp_resources", resources: ["*"], metadata: {} },
+    NO_INPUT,
+  ],
   ["an unknown tool", { action: "deploy", resources: ["prod"] }, NO_INPUT],
   [
     "an unknown tool that names a path",
@@ -124,7 +142,7 @@ export const HIDDEN: Array<[string, Record<string, unknown>, string]> = [
       resources: ["/srv/x/*"],
       metadata: { filepath: "/srv/x/a.ts", parentDir: "/srv/x" },
     },
-    NO_INPUT,
+    "what is done in the folder is not sent by OpenCode",
   ],
   [
     "glob without its pattern",

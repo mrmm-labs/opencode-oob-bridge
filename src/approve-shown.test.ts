@@ -534,9 +534,13 @@ describe("a tool's input", () => {
       assert.ok(published[i].message!.includes(why), name)
       assert.equal(published[i].actions, undefined, name)
       assert.equal(app.detail, undefined, name)
+      assert.equal(app.why, why, name)
+      for (const t of [card.text, published[i].message!])
+        assert.match(t, /Answer at the Mac/, name)
       for (const c of ["once", "always"] as const) {
         const out = await r.bridge.answerPermissionFromClient(id, c)
         assert.equal(out.ok, false, name)
+        assert.equal(out.text, `#${id}: ${why}. Answer at the Mac.`, name)
         r.tg.callback(CHAT, r.tg.lastMessageId, `p:${id}:${c[0]}`, THREAD)
       }
       r.tg.message(CHAT, `#${id} once`, undefined, THREAD)

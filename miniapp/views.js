@@ -880,7 +880,12 @@ function permission(state, ctl, p, can) {
     p.title,
     p.detail
       ? h("pre", { class: "cmd" }, p.detail)
-      : h("p", { class: "hint" }, HIDDEN + " Deny, or answer at the Mac."),
+      : h(
+          "p",
+          { class: "hint" },
+          (p.why ? `Not approvable here: ${p.why}.` : HIDDEN) +
+            " Deny, or answer at the Mac.",
+        ),
     h(
       "div",
       { class: "row wrap" },

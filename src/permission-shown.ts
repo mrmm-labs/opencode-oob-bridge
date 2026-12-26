@@ -72,7 +72,18 @@ const IN_RESOURCES = ["url", "query", "model"]
 
 const CHANGE = "the change is not shown"
 const UNKNOWN = "it has a part the bridge does not know"
-const NO_INPUT = "its input is not known"
+const NO_INPUT = "the bridge cannot tell if all of its input was sent"
+const SHELL = "folder, timeout and background are not sent by OpenCode"
+/** What OpenCode leaves out of the request of a tool. */
+const NOT_SENT = new Map<unknown, string>([
+  ["bash", SHELL],
+  ["shell", SHELL],
+  ["read", "offset and limit are not sent by OpenCode"],
+  // reading a file of a skill asks the same as loading the skill
+  ["skill", "OpenCode does not say if one of the skill's files is read"],
+  ["subagent", "the prompt is not sent by OpenCode"],
+  ["external_directory", "what is done in the folder is not sent by OpenCode"],
+])
 export const MASKED = "a value was masked"
 
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Zl}\p{Zp}\p{DI}]/gu
@@ -153,7 +164,7 @@ export function permissionShown(request: object): PermissionShown {
       : unknown
         ? UNKNOWN
         : !all
-          ? NO_INPUT
+          ? (NOT_SENT.get(d.action) ?? NO_INPUT)
           : secret
             ? MASKED
             : undefined
