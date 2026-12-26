@@ -247,8 +247,11 @@ export type SbDeps = {
   dir?: string
   load?: (module: string) => Promise<SbModule>
   now?: () => number
-  /** Whether the session is turned off or left out by the rules: nothing it asks, nor its title and status, is published then. */
-  excluded?: (session: string) => Promise<boolean>
+  /**
+   * Whether the session is turned off or left out by the rules: nothing it asks, nor its title and status, is
+   * published then. `asked` is for a question or permission, which `chat.deny` does not hold back.
+   */
+  excluded?: (session: string, asked?: boolean) => Promise<boolean>
   /** The sessions chat is on for now. */
   chats?: () => string[]
   /** Runs `fn` every `REPUBLISH_MS`; returns what cancels it. */
@@ -303,12 +306,18 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     )
     if (failed) throw failed.err
   }
-  const publish = (type: string, data: unknown) =>
-    traced(
-      type.replace("local.opencode.", ""),
-      (data as { session?: string }).session,
-      () => client.publish(type, data),
-    )
+  const publish = async (type: string, data: unknown) => {
+    const { session, final } = data as { session?: string; final?: boolean }
+    let send = (): Promise<unknown> => client.publish(type, data)
+    // a partial text that went out is not traced: a turn has many, and they would push the messages out of `/trace`
+    if (final === false)
+      try {
+        return void (await send())
+      } catch (err) {
+        send = () => Promise.reject(err)
+      }
+    await traced(type.replace("local.opencode.", ""), session, send)
+  }
   /** One trace for each thing the core hands over; of an error only the reason of our own refusals is kept. */
   const taken = async <T>(
     kind: string,
@@ -427,9 +436,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
   const tails = new Map<string, Promise<void>>()
-  const silent = async (session: string) => {
+  const silent = async (session: string, asked = false) => {
     try {
-      return (await d.excluded?.(session)) ?? false
+      return (await d.excluded?.(session, asked)) ?? false
     } catch {
       // not known to be allowed, so nothing of it leaves
       d.log("sb_excluded_failed", { session })
@@ -619,7 +628,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const ask = async (m: NonNullable<ReturnType<typeof mapEvent>>) => {
     const session = m.data.session as string
     // as direct mode, which sends neither for such a session
-    if (await silent(session)) return
+    if (await silent(session, true)) return
     ensure(session)
     await open.set(m.data.id as string, session, m.open)
     await publish(m.type, m.data)

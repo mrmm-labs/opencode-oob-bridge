@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { Bridge, type Host } from "./bridge.ts"
+import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
 import type { Connector } from "./connectors/types.ts"
 import { PendingStore } from "./pending.ts"
@@ -25,12 +25,14 @@ async function rig(
     label?: string
     id?: string
     channels?: Connector[]
+    chat?: Record<string, unknown>
   } = {},
 ) {
   const cfg = parseConfig({
     chat: {
       deny: [{ agent: "^ops$" }],
       projects: { shop: { directory: "/w/shop" } },
+      ...more.chat,
     },
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
@@ -53,7 +55,7 @@ async function rig(
       directory: "/w/shop",
       title: "Fix",
     }),
-    root: (id) => id,
+    root: (id) => (id === "sub" ? "root" : id),
     replyForm: async () => {},
     prompt: async (id, text, delivery) => {
       if (text === "boom") throw new Error("no")
@@ -120,7 +122,7 @@ async function rig(
     chats: () => bridge.chatSessions(),
     log: (event) => void logs.push(event),
     load: async () => mod,
-    excluded: (s) => bridge.excluded(s),
+    excluded: (s, asked) => bridge.excluded(s, asked),
     schedule: () => () => {},
   }))!
   bridge.onChat((root) => void sb.chat(root, bridge.chatEnabled(root)))
@@ -153,8 +155,15 @@ async function rig(
     published
       .filter(([t]) => t === "session.notice")
       .map(([, d]) => String(d.text))
+  const ev = (type: string, data: Record<string, unknown> = {}) =>
+    bridge.onEvent({
+      type,
+      data: { sessionID: "root", ...data },
+    } as unknown as BridgeEvent)
   return {
     bridge,
+    sb,
+    ev,
     router,
     state,
     did,
@@ -278,6 +287,152 @@ describe("bridge: session notices under sb", () => {
   })
 })
 
+describe("bridge: a prompt typed at the Mac under sb", () => {
+  type Rig = Awaited<ReturnType<typeof rig>>
+  const typed = (r: Rig, text: string, sessionID = "root") =>
+    r.ev("session.inbox.enqueued", {
+      sessionID,
+      inboxID: "i" + Math.random(),
+      item: { type: "user", payload: { text } },
+    })
+  const lines = (r: Rig) =>
+    r.notices().filter((t) => t.startsWith("🖥 You at the Mac: "))
+
+  it("shows it in the session's topic, away or here", async () => {
+    const r = await rig()
+    await typed(r, "run the tests")
+    r.router.setAfk("off", Infinity)
+    await typed(r, "and the linter")
+    assert.deepEqual(lines(r), [
+      "🖥 You at the Mac: run the tests",
+      "🖥 You at the Mac: and the linter",
+    ])
+  })
+
+  it("does not echo a message from the link: sent, queued or with files", async () => {
+    const r = await rig()
+    const say = (text: string, mode: "queue" | "steer", files: unknown[]) =>
+      r.host.message({
+        session: "root",
+        text,
+        by: r.by,
+        files: files as never,
+        mode,
+      })
+    await say("idle", "steer", [])
+    r.state.busy = true
+    await say("waits", "queue", [])
+    await say("look", "queue", [
+      { ref: "file/in/a.png", name: "a.png", mime: "image/png", size: 1 },
+    ])
+    const sent = r.did.filter(([what]) => what === "prompt")
+    assert.equal(sent.length, 3)
+    for (const [, , text] of sent) await typed(r, String(text))
+    assert.deepEqual(lines(r), [])
+    // the same words typed later are the operator's own
+    await typed(r, "idle")
+    assert.equal(lines(r).length, 1)
+  })
+
+  it("redacts it, and masks a secret before a visible cut", async () => {
+    const r = await rig()
+    const secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    await typed(r, "x".repeat(484) + " " + secret + " " + "y".repeat(2000))
+    const [long] = lines(r)
+    assert.doesNotMatch(long!, /ghp_/)
+    assert.match(long!, /…$/)
+    assert.ok(long!.length <= 1000)
+    const title = await rig({ chat: { redact: "title" } })
+    await typed(title, "private words")
+    assert.equal(lines(title).length, 1)
+    assert.doesNotMatch(lines(title)[0]!, /private words/)
+  })
+
+  it("says nothing with chat off, turned off, remote-only, or of a sub-session", async () => {
+    const r = await rig()
+    await typed(r, "of a child", "sub")
+    await r.bridge.setChat("root", false)
+    await typed(r, "chat off")
+    await r.bridge.setChat("root", true)
+    r.router.set("root", false)
+    await typed(r, "turned off")
+    const remote = await rig({ chat: { mirror: "remote-only" } })
+    await typed(remote, "not mirrored")
+    assert.deepEqual([...lines(r), ...lines(remote)], [])
+  })
+})
+
+describe("bridge: chat.deny on a session whose chat is on already", () => {
+  type Rig = Awaited<ReturnType<typeof rig>>
+  const turn = async (r: Rig) => {
+    await r.ev("session.execution.started")
+    await r.ev("session.text.ended", {
+      assistantMessageID: "m1",
+      ordinal: 0,
+      text: "the answer",
+    })
+    await r.ev("session.inbox.enqueued", {
+      item: { type: "user", payload: { text: "typed here" } },
+    })
+    await r.bridge.stalled("root", { pending: 1, minutes: 5 })
+    await r.ev("session.execution.succeeded")
+    await sleep(50)
+  }
+  const types = (r: Rig, from: number) =>
+    new Set(r.published.slice(from).map(([t]) => t))
+
+  it("publishes nothing of it, still asks, and works again without the rule", async () => {
+    const r = await rig()
+    r.state.agent = "ops"
+    r.bridge.restoreChat("root")
+    const from = r.published.length
+    await turn(r)
+    const file = await r.bridge.sendFile("root", { path: "none.txt" })
+    assert.match(file.ok ? "" : file.error, /chat\.deny/)
+    assert.deepEqual([...types(r, from)], [])
+    // the stored choice is not lost, and a typed command is refused as before
+    assert.equal(r.bridge.chatEnabled("root"), true)
+    assert.match((await r.send("compact"))!.text, /chat\.deny/)
+    await r.sb.onEvent(
+      {
+        type: "form.created",
+        data: {
+          form: {
+            id: "frm_1",
+            sessionID: "root",
+            metadata: { kind: "question" },
+            fields: [{ key: "q", type: "string", title: "Pick" }],
+          },
+        },
+      } as never,
+      "root",
+    )
+    assert.ok(types(r, from).has("question.asked"))
+
+    const free = await rig({ chat: { deny: [] } })
+    free.state.agent = "ops"
+    free.bridge.restoreChat("root")
+    const start = free.published.length
+    await turn(free)
+    for (const t of ["turn.text", "session.notice"])
+      assert.ok(types(free, start).has(t), t)
+  })
+
+  it("follows the session's agent: silent on a denied one, back on another", async () => {
+    const r = await rig()
+    const texts = () => r.published.filter(([t]) => t === "turn.text").length
+    await turn(r)
+    const shown = texts()
+    assert.ok(shown > 0)
+    r.state.agent = "ops"
+    await turn(r)
+    assert.equal(texts(), shown)
+    r.state.agent = "build"
+    await turn(r)
+    assert.ok(texts() > shown)
+  })
+})
+
 describe("bridge: /trace under sb", () => {
   it("lists what came from the link and what was published, with outcomes and no text", async () => {
     const r = await rig()
@@ -304,6 +459,30 @@ describe("bridge: /trace under sb", () => {
     assert.match(text, /→ message\.receipt s:root sent/)
     assert.match(text, /→ message\.receipt s:root failed/)
     assert.doesNotMatch(text, /private words|core is down/)
+  })
+
+  it("leaves out the partial texts that went out, not the final or a failed one", async () => {
+    const r = await rig()
+    await r.host.message({
+      session: "root",
+      text: "hi",
+      by: r.by,
+      files: [],
+      mode: "queue",
+    })
+    const part = (text: string, final: boolean) =>
+      r.sb.turn({ session: "solo", turn: "t1", text, final })
+    for (let i = 0; i < 30; i++) await part("part " + i, false)
+    const trace = async () => (await r.send("trace", "20"))!.text
+    const before = await trace()
+    assert.match(before, /← text delivered/)
+    assert.doesNotMatch(before, /s:solo/)
+    await part("all of it", true)
+    assert.match(await trace(), /→ turn\.text s:solo sent/)
+    r.state.down = true
+    await part("lost", false)
+    r.state.down = false
+    assert.match(await trace(), /→ turn\.text s:solo failed/)
   })
 })
 

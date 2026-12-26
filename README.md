@@ -469,7 +469,8 @@ How it behaves:
 - **The topic says where each thing came from.** A prompt typed at the Mac is posted as its own
   short message, `🖥 You at the Mac: …` (silent, cut at 500 characters, redacted like replies), when
   the session is mirrored and `chat.mirror` is not `remote-only`. A prompt that came from Telegram
-  is never echoed back. A question or permission answered at the Mac is edited to
+  is never echoed back. With `transport: "sb"` it goes out as a line in the session's topic, only with chat on.
+  A question or permission answered at the Mac is edited to
   `✅ Answered at the Mac: <choice>`, one answered in Telegram to `✅ Answered in Telegram: <choice>`,
   buttons removed. The turn card ends with `🖥 Mac` or `📱 Telegram`, the origin of the turn's prompt.
 - **`redact` applies** to what is posted, and known secret shapes are masked.
@@ -494,7 +495,9 @@ How it behaves:
   as a reply to one of that session's bot messages. Everything else is ignored. A message in the
   topic of a session whose chat is off gets one hint an hour ("Chat is off for this session").
 - **`chat.deny`** blocks sessions by agent or directory glob even after `/oob chat on`, and the
-  toggle says why.
+  toggle says why. It is checked at each send too: chat kept from before a restart, or a session that
+  switches to a denied agent, posts no reply, prompt, notice or file. The stored choice is kept, so chat
+  works again once the rule no longer matches. Questions, permissions and finish notices still follow the routing.
 - **Permissions are answered remotely only when you set `permissions.remote`** (default off).
 - **ntfy never chats.** Only a channel with the `inboundPrompt` capability can, and ntfy does not
   have it.
@@ -1131,7 +1134,7 @@ channels, and it runs what the core sends back.
   saying what came of it; after chat is turned off, a card sent before still takes Diff and Stop.
 - A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
-  turned off, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
+  turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
   closes.
 - Chat commands run through the same checks as in direct mode (chat on, `chat.deny`, busy, confirmation).
   The core keeps no command list: the bridge answers each with a reply, with up to 12 buttons, a longer list
@@ -1140,7 +1143,8 @@ channels, and it runs what the core sends back.
 - What became of a `/resume`, a stuck session (it names `/resume`, there is no button), its waking on its own and the
   night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
   no session and are not sent.
-- `/trace` lists what the core handed over and what was published to it, without the reports of TUI input.
+- `/trace` lists what the core handed over and what was published to it, without the reports of TUI input and the partial texts of a
+  reply that went out (a failed one is listed).
 - Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads
   from) is set: `oob_send_file` and the diff (images and `changes.patch`) are written there
   (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files
