@@ -233,13 +233,20 @@ describe("what is loaded and what is on disk", () => {
     git(other, "init", "-q")
     git(other, "commit", "-q", "--allow-empty", "-m", "y")
     git(other, "tag", "v9.9.9")
-    process.env.GIT_DIR = join(other, ".git")
-    process.env.GIT_WORK_TREE = dir
-    try {
-      assert.equal((await readInstalled(dir)).describe, "v1.0.0")
-    } finally {
-      delete process.env.GIT_DIR
-      delete process.env.GIT_WORK_TREE
+    const theirs = join(other, ".git")
+    for (const env of [
+      { GIT_DIR: theirs, GIT_WORK_TREE: dir },
+      { GIT_COMMON_DIR: theirs },
+      { GIT_INDEX_FILE: join(theirs, "index") },
+      { GIT_OBJECT_DIRECTORY: join(theirs, "objects") },
+    ]) {
+      Object.assign(process.env, env)
+      try {
+        const { describe } = await readInstalled(dir)
+        assert.equal(describe, "v1.0.0", Object.keys(env)[0])
+      } finally {
+        for (const name of Object.keys(env)) delete process.env[name]
+      }
     }
     await writeFile(join(dir, "dirty.txt"), "x")
     git(dir, "add", "dirty.txt")

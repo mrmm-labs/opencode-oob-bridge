@@ -54,10 +54,13 @@ const noGit = failureLog("git")
 
 const git = (dir: string, args: string[]) =>
   new Promise<string | undefined>((resolve) => {
-    // These two name another repository, and win over -C.
+    // These name another repository or parts of one, and win over -C.
     const env = { ...process.env }
     delete env.GIT_DIR
     delete env.GIT_WORK_TREE
+    delete env.GIT_COMMON_DIR
+    delete env.GIT_INDEX_FILE
+    delete env.GIT_OBJECT_DIRECTORY
     execFile(
       "git",
       ["-C", dir, ...args],
