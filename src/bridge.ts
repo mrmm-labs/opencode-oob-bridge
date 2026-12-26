@@ -4369,6 +4369,12 @@ export class Bridge {
     if (source === "button" && alert?.used)
       return no("That alert was already used. Send /resume to try again.")
     const before = this.waitingSource?.(root)
+    // The wake is a turn of its own: without a message known to wait, a finished session would work again.
+    if (!before && this.stuckUnknown())
+      return no(
+        STUCK_UNKNOWN +
+          " Nothing was sent. A message to this session wakes it.",
+      )
     if (before === 0 && !this.host.busy(root))
       return no(
         "Nothing is waiting on this session, so there is nothing to wake.",

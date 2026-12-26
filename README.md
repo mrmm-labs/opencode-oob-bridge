@@ -92,8 +92,9 @@ Needs `sqlite3` (the command-line program, with `-json`) on the `PATH` of the Op
 bridge asks it, read-only, which sessions are suspended with messages waiting. Without it a
 suspended session is found only from the events the bridge saw itself, so one suspended before the
 bridge started gets no notice. `/resume`, `/oob status`, the sidebar and the digest then say that
-suspended sessions could not be checked, and the log has one `probe_failed` line for each cause.
-Everything else works.
+suspended sessions could not be checked, and the log has one `probe_failed` line for each cause. A
+resume (command, button or API) then only wakes a session the bridge saw a message wait on; for any
+other it sends nothing and says so, and a message to that session wakes it. Everything else works.
 
 ```sh
 mise install && mise run build   # or: pnpm install && pnpm run build

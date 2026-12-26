@@ -336,14 +336,62 @@ describe("a session with messages it is not working on", () => {
     await r.done()
   })
 
-  it("while the probe fails, /resume still tries the session it is asked for", async () => {
-    const r = await rig({ probe: async () => undefined })
-    await r.control.refreshProbe()
-    const out = await r.bridge.resume("root")
-    assert.equal(out.ok, true, out.text)
-    assert.deepEqual(r.resumed, ["root"])
-    await r.done()
-  })
+  type Rig = Awaited<ReturnType<typeof rig>>
+  const entries: Array<[string, (r: Rig) => Promise<string | undefined>]> = [
+    [
+      "/resume in its topic",
+      async (r) => {
+        await r.bridge.setChat("root", true)
+        r.tg.message(CHAT, "/resume", undefined, 9001)
+        const answer = () =>
+          r.sends().find((b) => /Waking it|not be checked/.test(b.text))
+        return (await r.tg.waitFor(answer)).text
+      },
+    ],
+    [
+      "the alert's button",
+      async (r) => {
+        r.tg.callback(CHAT, 701, "ctl:resume", 9001)
+        const ans = () => r.tg.of("answerCallbackQuery")[0]
+        return (await r.tg.waitFor(ans)).body.text
+      },
+    ],
+    [
+      "/oob resume",
+      async (r) => (await r.control.op("resume", { root: "root" })).text,
+    ],
+    [
+      "the core API",
+      async (r) => (await r.bridge.actions.run("resume", "root", {})).text,
+    ],
+  ]
+  for (const [name, resume] of entries)
+    it(`while the probe fails, ${name} resumes only a session the events say has messages waiting`, async () => {
+      let rows: Awaited<ReturnType<Probe>> = [
+        { id: "root", pending: 1, since: 1_000_000 - 5 * 60_000 },
+      ]
+      for (const waits of [false, true]) {
+        const r = await rig({ probe: async () => rows })
+        await r.control.refreshProbe()
+        await r.tg.waitFor(() =>
+          r.sends().find((b) => /Resume wakes it/.test(b.text)),
+        )
+        rows = undefined
+        await r.control.refreshProbe()
+        if (waits) r.enqueue("i1")
+        const text = await resume(r)
+        if (waits) assert.match(text!, /Waking it/)
+        else
+          assert.equal(
+            text,
+            "Suspended sessions could not be checked: sqlite3 is missing or failed. " +
+              "Nothing was sent. A message to this session wakes it.",
+          )
+        assert.deepEqual(r.resumed, waits ? ["root"] : [])
+        await r.done()
+        rows = [{ id: "root", pending: 1, since: 1_000_000 - 5 * 60_000 }]
+      }
+    })
 
   it("a session that is not mirrored is listed but nothing is sent", async () => {
     const r = await rig({ route: false })
