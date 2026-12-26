@@ -2786,6 +2786,7 @@ export class Bridge {
       channel,
       awayMinutes ?? this.router.awayMinutesOf(root),
     )
+    if (mode === "off") this.unstream(root)
     this.watchListener?.(root)
     void this.retrack(root)
     this.notify()
@@ -2980,6 +2981,7 @@ export class Bridge {
   async setChat(root: string, on: boolean): Promise<Outcome> {
     if (!on) {
       this.chat.delete(root)
+      this.unstream(root)
       await this.onState(root)
       this.changed(root)
       return { ok: true, text: "Chat is off for this session." }
@@ -3053,13 +3055,23 @@ export class Bridge {
     ;(feed.timer as { unref?: () => void }).unref?.()
   }
 
+  private unstream(root: string): void {
+    for (const c of this.connectors()) c.unstream?.(root)
+  }
+
+  /** Asked again at each send, as a turn keeps the route of its start. With chat on, only "off" leaves a session out. */
+  private chatting(root: string): boolean {
+    return this.chat.has(root) && this.router.mode(root) !== "off"
+  }
+
   private async feed(root: string) {
     try {
       const feed = this.feeds.get(root)
       if (!feed || !this.chat.has(root)) return
       const r = (feed.r ??= await this.routed(root))
+      if (!r || !this.chatting(root)) return
       const text = this.joined(root).trim()
-      if (!r || !text) return
+      if (!text) return
       feed.streamed = true
       const clean = redact(text, this.cfg.chat.redact)
       for (const c of r.to)
@@ -3301,7 +3313,7 @@ export class Bridge {
     if (!final && !feed?.streamed) return
     if (this.cfg.chat.mirror === "remote-only" && !remote) return
     r ??= feed?.r ?? (await this.routed(sessionID))
-    if (r) await this.postReply(r, text)
+    if (r && this.chatting(sessionID)) await this.postReply(r, text)
   }
 
   /**

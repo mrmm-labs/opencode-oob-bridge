@@ -259,6 +259,7 @@ class FakeConnector {
   stream(s: { name: string }, text: string) {
     this.streamed.push([s.name, text])
   }
+  unstream() {}
   async reply(s: { name: string }, text: string) {
     this.replied.push([s.name, text])
     return { parts: 1, documents: 0 }
@@ -406,6 +407,21 @@ describe("withScrub", () => {
       ["n " + POINTER, "three " + POINTER],
     ])
     assert.deepEqual(fc.replied, [["n", "done " + POINTER]])
+  })
+
+  it("drops an update that was cut off while it was being masked", async () => {
+    const fc = new FakeConnector()
+    const ch = wrap(fc, async (t) => t)
+    ch.stream!({ id: "s", name: "n" }, "before")
+    ch.stream!({ id: "other", name: "n" }, "other")
+    ch.unstream!("s")
+    ch.stream!({ id: "s", name: "n" }, "after")
+    for (let i = 0; i < 50 && fc.streamed.length < 2; i++)
+      await new Promise((r) => setTimeout(r, 20))
+    assert.deepEqual(
+      fc.streamed.map((x) => x[1]),
+      ["other", "after"],
+    )
   })
 
   it("leaves the rest of the connector alone", async () => {

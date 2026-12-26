@@ -33,7 +33,9 @@ const brief = (v: unknown): unknown => {
   return v
 }
 
-async function rig(o: { stream?: boolean; draft?: boolean } = {}) {
+async function rig(
+  o: { stream?: boolean; draft?: boolean; rules?: unknown[] } = {},
+) {
   const tg = await fakeTelegram()
   tg.forum = !o.draft
   const clock = { t: 1_000_000 }
@@ -54,6 +56,7 @@ async function rig(o: { stream?: boolean; draft?: boolean } = {}) {
   const cfg = parseConfig({
     channels: { telegram: { token: { env: "X" } } },
     chat: { queueSteerSeconds: 0, stream: o.stream ?? true },
+    rules: o.rules ?? [],
   }) as Config
   const host: Host = {
     session: async (id) => ({ id, directory: "/w/shop", title: "Fix" }),
@@ -120,7 +123,7 @@ async function rig(o: { stream?: boolean; draft?: boolean } = {}) {
   }
   await ev("session.execution.started")
   await quiet()
-  return { text, end, calls }
+  return { text, end, calls, bridge, clock, ev, quiet }
 }
 
 const long = Array.from(
@@ -684,4 +687,69 @@ describe("direct mode streams the same Telegram calls", () => {
     it(name, async () => {
       assert.deepEqual(await run(), EXPECTED[name])
     })
+})
+
+describe("direct mode publishes nothing of a turn after its session is left out", () => {
+  const leftOut = {
+    "turned off": async (r: Awaited<ReturnType<typeof rig>>) =>
+      r.bridge.setWatch("root", "off"),
+    "excluded by the rules once chat is off": async (
+      r: Awaited<ReturnType<typeof rig>>,
+    ) => void (await r.bridge.setChat("root", false)),
+  }
+  const said = async (r: Awaited<ReturnType<typeof rig>>) =>
+    JSON.stringify(await r.calls())
+  const rules = [{ directory: "/w/other" }]
+
+  for (const [how, leave] of Object.entries(leftOut)) {
+    for (const outcome of ["interrupted", "failed", "succeeded"])
+      it(`${how}, then ${outcome}`, async () => {
+        const r = await rig({ rules })
+        await r.text("delta", "m1", "Shown")
+        await leave(r)
+        await r.text("delta", "m1", " PRIVATE")
+        await r.text("ended", "m1", "Shown PRIVATE")
+        await r.text("delta", "m2", "PRIVATE step")
+        await r.end(outcome)
+        const all = await said(r)
+        assert.match(all, /Shown/)
+        assert.doesNotMatch(all, /PRIVATE/)
+      })
+
+    for (const step of ["m1", "m2"])
+      it(`${how} while text waits for the next edit (${step})`, async () => {
+        const r = await rig({ rules })
+        await r.text("delta", "m1", "Shown")
+        // the clock stands still, so the edit waits for its gap
+        const say = (id: string, delta: string) =>
+          r.ev("session.text.delta", {
+            assistantMessageID: id,
+            ordinal: 0,
+            delta,
+          })
+        await say("m1", " PRIVATE")
+        await sleep(150)
+        if (step === "m2") await say("m2", "PRIVATE step")
+        await leave(r)
+        r.clock.t += 5000
+        await sleep(1200)
+        await r.end("interrupted")
+        assert.doesNotMatch(await said(r), /PRIVATE/)
+      })
+  }
+
+  it("a turn after the session is back shows only its own text", async () => {
+    const r = await rig()
+    await r.text("delta", "m1", "Shown")
+    r.bridge.setWatch("root", "off")
+    await r.text("delta", "m1", " PRIVATE")
+    await r.end("interrupted")
+    r.bridge.setWatch("root", "on")
+    await r.ev("session.execution.started")
+    await r.text("delta", "m2", "Next")
+    await r.end("succeeded")
+    const all = await said(r)
+    assert.match(all, /Next/)
+    assert.doesNotMatch(all, /PRIVATE/)
+  })
 })
