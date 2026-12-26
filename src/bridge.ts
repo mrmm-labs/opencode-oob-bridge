@@ -53,6 +53,7 @@ import { log } from "./logger.ts"
 import { format, isCustomized, type Kind, type Vars } from "./messages.ts"
 import { noTelemetry, type Telemetry } from "./otel.ts"
 import type { Pending, PendingStore } from "./pending.ts"
+import { permissionShown, visible } from "./permission-shown.ts"
 import { globToRegExp, type Router, type SessionFacts } from "./routing.ts"
 import { scrubClient } from "./scrub.ts"
 import {
@@ -2259,8 +2260,21 @@ export class Bridge {
   }
 
   /** The refusal of an answer from `via` when the request was not shown whole there. The API's own views show all of a stored request. */
-  private notShown(id: string, via: string): Outcome | undefined {
+  private notShown(
+    id: string,
+    via: string,
+    decision?: "once" | "always",
+  ): Outcome | undefined {
     const p = this.store.get(id)
+    if (p?.kind === "permission" && !p.allow?.includes(decision ?? "once"))
+      return no(
+        `#${id}: ${
+          p.why ??
+          (p.allow?.length
+            ? "what Always would allow is not known"
+            : "not all of it is shown, or it was asked before this version")
+        }. Answer at the Mac.`,
+      )
     // With a scrubber, the app may answer only what a chat has passed through it.
     const app = via === "api" && (!this.cfg.scrub || p?.shown?.length)
     if (p?.request !== undefined && (app || p.shown?.includes(via))) return
@@ -2546,27 +2560,44 @@ export class Bridge {
     })
     if (!r) return
     const id = this.store.newId()
+    const { action, resources, message, input, always, why } =
+      permissionShown(d)
+    // names stand next to the request, so nothing in them may pass as a part of it
+    const vars = Object.fromEntries(
+      Object.entries(r.vars).map(([k, v]) => [k, v && visible(v)]),
+    ) as Vars
     const detail = [
-      `${d.action}: ${(d.resources ?? []).join(", ")}`,
-      d.action === "edit" && "Diff not shown, only the file path.",
-      d.message,
-      d.save?.length && `Always also allows: ${d.save.join(", ")}`,
+      `${action}: ${resources.join(", ")}`,
+      action === "edit" && "Diff not shown, only the file path.",
+      message,
+      ...input,
+      always.length && `Always also allows: ${always.join(", ")}`,
     ]
       .filter(Boolean)
       .join("\n")
-    const whole = this.whole(detail, [
-      d.action,
-      ...(d.resources ?? []),
-      ...(d.save ?? []),
-      d.message ?? "",
+    const { full, unshown: hidden } = this.whole(detail, [
+      action,
+      ...resources,
+      ...always,
+      message ?? "",
+      ...input,
     ])
+    const unshown = why ?? hidden
+    const allow: Pending["allow"] = unshown
+      ? []
+      : always.length
+        ? ["once", "always"]
+        : ["once"]
+    const choices = this.permissionChoices().filter(
+      (c) => c === "reject" || allow.includes(c),
+    )
     const f = this.fmt(
       "permission",
       {
-        ...r.vars,
+        ...vars,
         id,
-        action: d.action,
-        resources: (d.resources ?? []).join(", "),
+        action,
+        resources: resources.join(", "),
         detail: redact(detail, this.cfg.redact),
       },
       r.facts,
@@ -2574,21 +2605,21 @@ export class Bridge {
     const p = this.store.put({
       id,
       kind: "permission",
-      request: whole.full,
+      request: full,
+      allow,
+      why: unshown,
       requestID: d.id,
       sessionID: d.sessionID,
       rootSessionID: r.rootID,
       title: f.title,
-      action: d.action,
-      agent: r.vars.agent,
+      action,
+      agent: vars.agent,
       askedAt: this.now(),
       state: "pending",
     })
     this.pendingGauge()
     // A permission a chat can answer is always posted with its buttons; the rest follow `permissions.notify`.
-    const mode = this.permissionChoices().length
-      ? "all"
-      : this.cfg.permissions.notify
+    const mode = choices.length ? "all" : this.cfg.permissions.notify
     const to =
       mode === "all" ? r.to : r.to.filter((c) => !c.capabilities.inboundPrompt)
     const card = to.length ? await this.subCard(d.sessionID) : {}
@@ -2600,20 +2631,20 @@ export class Bridge {
             to,
             (ch) => ({
               ...f,
-              ...whole,
+              ...(unshown ? { unshown } : { full }),
               ...(card[ch.id] && ch.capabilities.threads
                 ? { replyTo: card[ch.id] }
                 : {}),
               ...this.shape(ch, r.session),
               permission:
-                ch.capabilities.buttons && this.permissionChoices().length
-                  ? { id, choices: this.permissionChoices() }
+                ch.capabilities.buttons && choices.length
+                  ? { id, choices }
                   : undefined,
               ...this.card(ch, "permission", r.facts, () => ({
                 kind: "permission",
-                agent: r.vars.agent ?? "agent",
-                project: r.project,
-                session: r.title,
+                agent: vars.agent ?? "agent",
+                project: visible(r.project),
+                session: r.title && visible(r.title),
                 detail: redact(detail, this.cfg.redact),
               })),
             }),
@@ -4763,9 +4794,10 @@ export class Bridge {
           `#${p.id}: ${decision === "always" ? "Always needs permissions.remote: all" : "permissions can only be answered in the OpenCode TUI"}.`,
         ),
       }
-    const refusal =
-      decision === "reject" ? undefined : this.notShown(p.id, via.id)
-    if (refusal) return { outcome: "refused", out: refusal }
+    if (decision !== "reject") {
+      const refusal = this.notShown(p.id, via.id, decision)
+      if (refusal) return { outcome: "refused", out: refusal }
+    }
     const gate =
       gated || !this.permissionGate
         ? ({ kind: "allow" } as const)

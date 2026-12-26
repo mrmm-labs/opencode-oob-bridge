@@ -880,16 +880,25 @@ function permission(state, ctl, p, can) {
     p.title,
     p.detail
       ? h("pre", { class: "cmd" }, p.detail)
-      : h("p", { class: "hint" }, HIDDEN + " Deny, or answer at the Mac."),
+      : h(
+          "p",
+          { class: "hint" },
+          (p.why ? `Not approvable here: ${p.why}.` : HIDDEN) +
+            " Deny, or answer at the Mac.",
+        ),
     h(
       "div",
       { class: "row wrap" },
-      (p.detail ? choices : choices.filter((c) => c === "reject")).map((c) =>
-        button(label[c], () => void ctl.permission(p.id, c), {
-          kind: c === "once" ? "primary" : c === "reject" ? "danger" : "",
-          disabled: !can,
-        }),
-      ),
+      choices
+        .filter(
+          (c) => c === "reject" || (p.detail && (c === "once" || p.always)),
+        )
+        .map((c) =>
+          button(label[c], () => void ctl.permission(p.id, c), {
+            kind: c === "once" ? "primary" : c === "reject" ? "danger" : "",
+            disabled: !can,
+          }),
+        ),
     ),
   )
 }

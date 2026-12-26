@@ -80,6 +80,47 @@ const screen = (o = {}, ctl = {}) => {
   return { view, acts }
 }
 
+describe("a permission on the session screen", () => {
+  const show = (p) =>
+    screen({
+      meta: {
+        permissions: "all",
+        actions: [{ name: "permission", available: true }],
+      },
+      detail: { permissions: [{ id: "p1", title: "Fix", askedAt: 1, ...p }] },
+    }).view
+  const permissionText = (p) => show(p).text()
+  const labels = (p) => {
+    const view = show(p)
+    return ["Allow once", "Always", "Deny"].filter(
+      (l) => view.buttons(l).length,
+    )
+  }
+
+  it("offers only what the server would take", () => {
+    const detail = "bash: ls"
+    assert.deepEqual(labels({ detail, always: true }), [
+      "Allow once",
+      "Always",
+      "Deny",
+    ])
+    assert.deepEqual(labels({ detail, always: false }), ["Allow once", "Deny"])
+    assert.deepEqual(labels({ always: true }), ["Deny"])
+  })
+
+  it("says why it can only be denied", () => {
+    const why = "folder, timeout and background are not sent by OpenCode"
+    assert.match(
+      permissionText({ why, always: false }),
+      new RegExp(why + "\\. Deny, or answer at the Mac\\."),
+    )
+    assert.match(
+      permissionText({ always: false }),
+      /Deny, or answer at the Mac/,
+    )
+  })
+})
+
 describe("the QA and Update actions of the session screen", () => {
   it("are shown with chat on, and a tap runs the action on the action endpoint", () => {
     const { view, acts } = screen()

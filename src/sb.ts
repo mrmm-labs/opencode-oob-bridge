@@ -16,7 +16,7 @@ import { filterSecrets } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
 import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
 import type { Actions } from "./core/actions.ts"
-import { type Question } from "./inbound.ts"
+import { resolveAnswer, type Question } from "./inbound.ts"
 import type {
   CloseResult,
   Connector,
@@ -24,12 +24,20 @@ import type {
   NotClosed,
   Outcome,
 } from "./connectors/types.ts"
+import {
+  HIDES,
+  MASKED,
+  hides,
+  permissionShown,
+  visible,
+} from "./permission-shown.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
 import { traces } from "./trace.ts"
+import { truncate } from "./util.ts"
 
 /** How long a topic is remembered after its last card. */
 const TOPIC_AGE_MS = 30 * 24 * 3_600_000
@@ -39,9 +47,22 @@ type Choice = "once" | "always" | "reject"
 type Log = (event: string, fields?: Record<string, unknown>) => void
 
 /** What a prompt of this process is, kept until it is answered. `session` is the one OpenCode holds the form in. */
-export type Open =
+export type Open = (
   | { kind: "question"; session: string; questions: Question[] }
   | { kind: "permission"; session: string }
+) & { offered?: Offered }
+
+/** What the chat was offered to answer a prompt with, and the session whose chat got it. */
+type Offered = {
+  session: string
+  options?: string[]
+  free_text?: boolean
+  choices?: string[]
+  /** Of a permission: its approval level is looked up again when the answer comes. */
+  action?: string
+  /** Of a permission: it was offered by a version that looks at all of the request. */
+  checked?: true
+}
 
 export type Mapped = { type: string; data: Record<string, unknown>; open: Open }
 
@@ -81,9 +102,11 @@ export type SbHost = {
   }): Promise<void>
 }
 type Message = Parameters<SbHost["message"]>[0]
+/** `state` names the optional parts of the contract the core takes, in `features`. */
+type Core = { state?(): Promise<unknown> }
 type Endpoint = { dir: string; label: string; client: string }
 export type SbModule = {
-  socketCore(e: Endpoint): unknown
+  socketCore(e: Endpoint): Core
   startBridgeClient(
     s: { transport: "sb" },
     d: { core: () => unknown },
@@ -106,11 +129,157 @@ const CHOICES: Record<Remote, Choice[]> = {
   all: ["once", "always", "reject"],
 }
 
-/** The core event for something a session asks, or undefined for what this transport does not carry yet. */
+/** What decides, for this session now, whether the chat may answer or allow. */
+export type Rules = {
+  /** Why nothing of this session is answered from the chat. */
+  blocked?: string
+  /** Why no question is. */
+  noReply?: string
+  gate?: Gate
+}
+type Gate = (action: string, choice: "once" | "always") => boolean
+
+/** The bounds of the core's contract. The core's module cuts what is over them without a word. */
+const MAX = {
+  text: 4000,
+  title: 200,
+  options: 12,
+  option: 200,
+  action: 200,
+  list: 20,
+  item: 300,
+  answer: 200,
+}
+const over = (list: string[], max: number) => list.some((s) => s.length > max)
+const masked = (list: string[]) => list.some((s) => filterSecrets(s) !== s)
+const LEVEL = "its approval level asks for more than a tap"
+const atMac = (why: string) => `⚠ Answer at the Mac: ${why}`
+
+/** Text of more than one line: each further line is marked, so it is not read as an option or a line of the bridge. */
+const quoted = (s: string) =>
+  filterSecrets(s)
+    .split(/\r\n|\r|\n/)
+    .map(visible)
+    .join("\n> ")
+/** Two labels that look the same are the same here. */
+const look = (s: string) =>
+  s
+    .normalize("NFKC")
+    .replace(/\ufe0f/g, "")
+    .replace(/ +/g, " ")
+    .trim()
+
+/** The question for a core that carries `if_whole`: what answers it there, or in its text the reason why nothing does. */
+function questionFor(
+  title: string,
+  fields: number,
+  questions: Question[],
+  rules: Rules,
+) {
+  const [q] = questions
+  const { header, options } = q
+  const lead = questions.length === 1 && header && header !== q.text
+  const raw = `${lead ? `${header}\n` : ""}${questionBody(questions)}`
+  const body = `${lead ? `${visible(header)}\n` : ""}${questionBody(
+    questions.map((x) => ({
+      ...x,
+      header: visible(x.header),
+      text: quoted(x.text),
+      options: x.options.map(visible),
+      details: x.details?.map(quoted),
+    })),
+  )}`
+  const unseen =
+    [title, lead ? header : "", ...options].some(hides) ||
+    [q.text, ...(q.details ?? [])].some((s) =>
+      s.split(/\r\n|\r|\n/).some(hides),
+    )
+  const unfit =
+    (!options.length && !q.custom) ||
+    options.length > MAX.options ||
+    new Set(options.map(look)).size < options.length ||
+    options.some((o) => !o.trim()) ||
+    over(options, MAX.option)
+  let why = rules.blocked ?? rules.noReply
+  // a field the bridge cannot show is not among the questions
+  if (fields !== 1 || q.multiple) why = "it has several fields or choices"
+  else if (masked([title, raw, body, ...options])) why ??= MASKED
+  else if (unseen) why ??= HIDES
+  else if (body.length > MAX.text || title.length > MAX.title)
+    why ??= "the text was cut"
+  else if (unfit) why ??= "its options do not fit the chat"
+  const named = title
+    ? { title: truncate(filterSecrets(visible(title)), MAX.title) }
+    : {}
+  if (why) {
+    const note = `\n\n${atMac(why)}`
+    const text = truncate(filterSecrets(body), MAX.text - note.length)
+    return { ...named, text: text + note }
+  }
+  return {
+    ...named,
+    text: body,
+    if_whole: {
+      ...(options.length ? { options } : {}),
+      ...(q.custom ? { free_text: true } : {}),
+    },
+  }
+}
+
+/** The permission for a core that carries `if_whole`: what allows it there, or as a last resource the reason why nothing does. */
+function permissionFor(
+  d: Extract<BridgeEvent, { type: "permission.asked" }>["data"],
+  remote: Remote,
+  { blocked, gate = () => true }: Rules,
+) {
+  const {
+    action,
+    resources,
+    message,
+    input,
+    always,
+    why: hidden,
+  } = permissionShown(d)
+  const all = [...resources, ...(message ? [message] : []), ...input]
+  const may = (c: "once" | "always") =>
+    CHOICES[remote].includes(c) && gate(action, c)
+  const patterns = may("always") ? always : []
+  let why = hidden ?? blocked
+  if (remote === "off") why ??= "permissions.remote is off"
+  else if (!may("once")) why ??= LEVEL
+  else if (masked([action, ...all, ...patterns])) why ??= MASKED
+  else if (
+    action.length > MAX.action ||
+    Math.max(all.length, patterns.length) > MAX.list ||
+    over([...all, ...patterns], MAX.item)
+  )
+    why ??= "the text was cut"
+  if (why)
+    return {
+      action: truncate(filterSecrets(action), MAX.action),
+      resources: [
+        ...all
+          .slice(0, MAX.list - 1)
+          .map((r) => truncate(filterSecrets(r), MAX.item)),
+        atMac(why),
+      ],
+    }
+  return {
+    resources: all,
+    if_whole: patterns.length
+      ? { choices: ["once", "always"], patterns }
+      : { choices: ["once"] },
+  }
+}
+/**
+ * The core event for something a session asks, or undefined for what this transport does not carry yet. With `rules`,
+ * for a core that carries `if_whole`, it offers what may answer it.
+ */
 export function mapEvent(
   ev: BridgeEvent,
   remote: Remote,
   root?: string,
+  rules?: Rules,
 ): Mapped | undefined {
   if (ev.type === "form.created") {
     const f = ev.data.form
@@ -125,38 +294,60 @@ export function mapEvent(
       free_text: false,
     }
     if (f.title) data.title = f.title
+    if (rules)
+      Object.assign(
+        data,
+        questionFor(f.title ?? "", f.fields?.length ?? 0, questions, rules),
+      )
     return {
       type: "local.opencode.question.asked",
       data,
-      open: { kind: "question", session: f.sessionID, questions },
+      open: {
+        kind: "question",
+        session: f.sessionID,
+        questions,
+        ...offeredIn(data),
+      },
     }
   }
   if (ev.type === "permission.asked") {
     const d = ev.data
+    const { action, resources, message } = permissionShown(d)
     const data: Record<string, unknown> = {
       session: root ?? d.sessionID,
       id: d.id,
-      action: d.action,
-      resources: [
-        ...(d.resources ?? []),
-        ...(d.message ? [d.message] : []),
-        AT_MAC,
-      ],
+      action,
+      resources: [...resources, ...(message ? [message] : []), AT_MAC],
       // Never empty: the core would offer all three.
       choices: ["reject"],
     }
+    if (rules) Object.assign(data, permissionFor(d, remote, rules))
     return {
       type: "local.opencode.permission.asked",
       data,
-      open: { kind: "permission", session: d.sessionID },
+      open: { kind: "permission", session: d.sessionID, ...offeredIn(data) },
     }
   }
   return undefined
 }
 
-const bad = (what: string) => new Error(what)
+const offeredIn = ({ session, action, if_whole }: Record<string, unknown>) =>
+  if_whole
+    ? {
+        offered: {
+          ...if_whole,
+          session,
+          ...(action ? { action, checked: true } : {}),
+        } as Offered,
+      }
+    : {}
 
-/** The core masks and lays out what it is given and reports back neither, so nothing shown through it can be approved. */
+const bad = (what: string) => new Error(what)
+/** An answer that is never taken, and why, for the operator. */
+const refuse = (why: string) =>
+  Object.assign(bad("unshown"), { refused: true, why })
+
+/** What a core without `if_whole` gets: it masks and lays out what it is given and reports back neither, so nothing shown through it can be approved. */
 const AT_MAC =
   "⚠ Answer at the Mac: this chat cannot prove it shows all of the request."
 
@@ -207,14 +398,46 @@ export function sbHost(
       )
       await got.done()
     },
-    async answer({ id, choice }) {
+    async answer({ session, id, choice }) {
       const o = open.get(id)
       if (!o) return "gone"
-      if (o.kind === "question" || choice !== "reject")
-        throw Object.assign(bad("unshown"), { refused: true })
-      if (!(CHOICES[remote] as string[]).includes(choice)) throw bad("choice")
-      await actions.replyPermission(o.session, id, choice as Choice)
-      return "ok"
+      if (o.kind === "permission" && choice === "reject") {
+        if (!CHOICES[remote].includes(choice)) throw bad("choice")
+        await actions.replyPermission(o.session, id, choice)
+        return "ok"
+      }
+      if (choice.length > MAX.answer) throw refuse("it is over 200 characters")
+      // read from a file, so its shape is not trusted
+      const has = (list: unknown, c: string) =>
+        Array.isArray(list) && list.includes(c)
+      const { offered } = o
+      if (offered?.session === session) {
+        if (o.kind === "permission") {
+          if (
+            offered.checked === true &&
+            typeof offered.action === "string" &&
+            has(offered.choices, choice) &&
+            has(CHOICES[remote], choice)
+          ) {
+            await actions.replyPermission(o.session, id, choice as Choice)
+            return "ok"
+          }
+        } else {
+          const [q] = o.questions
+          // an option as it is named first: a typed number is the option's place in the list
+          const given = q.options.includes(choice)
+            ? choice
+            : resolveAnswer([q], { id, text: choice.trim() })?.[q.key]
+          if (
+            typeof given === "string" &&
+            (has(offered.options, given) || offered.free_text === true)
+          ) {
+            await actions.answerForm(o.session, id, { [q.key]: given })
+            return "ok"
+          }
+        }
+      }
+      throw refuse("this answer was not offered here")
     },
     // commands run through the bridge's guard path (`sbchat.ts`)
     async command() {
@@ -266,6 +489,10 @@ export type SbDeps = {
   excluded?: (session: string, asked?: boolean) => Promise<boolean>
   /** The sessions chat is on for now. */
   chats?: () => string[]
+  /** Whether the approval level of a permission lets a tap allow it. */
+  gate?: Gate
+  /** Whether OpenCode takes an answer to a question from here. */
+  canReply?: () => boolean | Promise<boolean>
   /** Runs `fn` every `REPUBLISH_MS`; returns what cancels it. */
   schedule?: (fn: () => Promise<void>) => () => void
 }
@@ -292,9 +519,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     label,
     client: "oob-bridge",
   })
+  const core = mod.socketCore(endpoint("oob-bridge"))
   const client = mod.startBridgeClient(
     { transport: "sb" },
-    { core: () => mod.socketCore(endpoint("oob-bridge")) },
+    { core: () => core },
   )
   if (!client) throw new Error("sb transport: no client")
 
@@ -413,7 +641,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   // The core keeps the flag with an expiry: this only refreshes it, and puts it back if the core lost it.
   const chat = async (session: string, on: boolean) => {
     if (gone.has(session)) return
-    // Off keeps the reader: a question already asked may still be answered in chat.
+    // Off keeps the reader: a permission already asked may still be denied in chat.
     if (on) ensure(session)
     try {
       await publish(CHAT, { session, on })
@@ -455,6 +683,31 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       // not known to be allowed, so nothing of it leaves
       d.log("sb_excluded_failed", { session })
       return true
+    }
+  }
+  /** Why nothing of the session is answered from the chat now. */
+  const blocked = async (session: string) =>
+    (await silent(session))
+      ? "chat is blocked for this session"
+      : // looked up last: it may go off during the wait
+        !d.chats?.().includes(session)
+        ? "chat is off for this session"
+        : undefined
+  const rules = async (session: string): Promise<Rules> => ({
+    blocked: await blocked(session),
+    noReply:
+      ((await d.canReply?.()) ?? true)
+        ? undefined
+        : "OpenCode takes no answer from here",
+    gate: d.gate,
+  })
+  // Asked for each prompt: the core may have been replaced by an older one since.
+  const carriesIfWhole = async () => {
+    try {
+      const s = (await core.state?.()) as { features?: unknown } | undefined
+      return Array.isArray(s?.features) && s.features.includes("if_whole")
+    } catch {
+      return false
     }
   }
   const inOrder = <T>(session: string, fn: () => Promise<T>): Promise<T> => {
@@ -597,8 +850,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         if (!last || last.closed) return failed("no open topic is recorded")
         // it may have started while this waited its turn
         if (d.busy?.(session)) return failed("the session is working")
-        if (why !== "tidy" && d.chats?.().includes(session))
-          return failed("its chat is on")
+        if (d.chats?.().includes(session)) return failed("its chat is on")
         const data = { ...last, busy: false, closed: true }
         try {
           await publish("local.opencode.session.status", {
@@ -652,7 +904,25 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     },
     async answer(a) {
       if (await chats.pick(a.session, a.id, a.choice)) return "ok"
-      return plainHost.answer(a)
+      const o = open.get(a.id)
+      try {
+        if (o && !(o.kind === "permission" && a.choice === "reject")) {
+          const why = !a.by.startsWith("operator:")
+            ? "it is not the operator's"
+            : ((await blocked(a.session)) ??
+              (d.gate &&
+              o.offered?.action !== undefined &&
+              !d.gate(o.offered.action, a.choice as "once" | "always")
+                ? LEVEL
+                : undefined))
+          if (why) throw refuse(why)
+        }
+        return await plainHost.answer(a)
+      } catch (err) {
+        const { why } = err as { why?: string }
+        if (why) await files.notice(a.session, atMac(why))
+        throw err
+      }
     },
     command: (c) => chats.command({ ...c, onCard: d.card }),
   }
@@ -664,7 +934,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     answer: (a) => taken("answer", a.session, () => handle.answer(a)),
     command: (c) => taken("command", c.session, () => handle.command(c)),
   }
-  // What was asked before a restart can be answered again, with chat off too.
+  // What was asked before a restart can be answered again; with chat off, a permission can only be denied.
   for (const root of open.roots()) ensure(root)
   // The commands that act on no session have a reader of their own.
   if (d.command) ensure(SESSIONLESS)
@@ -689,11 +959,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
 
   // A reply can arrive while its question is still being looked at.
   const asking = new Map<string, Promise<void>>()
-  const ask = async (m: NonNullable<ReturnType<typeof mapEvent>>) => {
-    const session = m.data.session as string
+  const ask = async (session: string, map: (r?: Rules) => Mapped) => {
     // as direct mode, which sends neither for such a session
     if (await silent(session, true)) return
     ensure(session)
+    const m = map((await carriesIfWhole()) ? await rules(session) : undefined)
     await open.set(m.data.id as string, session, m.open)
     await publish(m.type, m.data)
   }
@@ -723,7 +993,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       const m = mapEvent(ev, remote, root)
       if (m) {
         const id = m.data.id as string
-        const p = ask(m).finally(() => asking.delete(id))
+        const p = ask(
+          m.data.session as string,
+          (r) => mapEvent(ev, remote, root, r)!,
+        ).finally(() => asking.delete(id))
         asking.set(id, p)
         return p
       }

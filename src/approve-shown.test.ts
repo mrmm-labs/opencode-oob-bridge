@@ -14,6 +14,7 @@ import type { Connector } from "./connectors/types.ts"
 import { PendingStore as OldPendingStore } from "./pending-v0540.test-util.ts"
 import { Views } from "./core/views.ts"
 import { type Pending, PendingStore } from "./pending.ts"
+import { HIDDEN, WHOLE } from "./permission-cases.test-util.ts"
 import { Router } from "./routing.ts"
 import { mapEvent, sbHost } from "./sb.ts"
 import { withScrub } from "./scrub.ts"
@@ -33,6 +34,7 @@ async function rig(
     /** A scrubber that replaces the connector's text. */
     scrub?: (text: string) => Promise<string>
     remote?: string
+    permissions?: object
   } = {},
 ) {
   const tg = await fakeTelegram()
@@ -49,7 +51,7 @@ async function rig(
   })
   const cfg = parseConfig({
     channels: { telegram: { token: { env: "X" } } },
-    permissions: {
+    permissions: o.permissions ?? {
       remote: o.remote ?? "all",
       notify: o.remote === "off" ? "digest" : "all",
     },
@@ -123,8 +125,9 @@ async function rig(
 const perm = (command: string) => ({
   id: "per_1",
   sessionID: "root",
-  action: "bash",
+  action: "websearch",
   resources: [command],
+  metadata: { query: command },
 })
 
 const form = (description: string, detail?: string) => ({
@@ -156,7 +159,7 @@ const files = (r: Awaited<ReturnType<typeof rig>>) =>
 describe("approve only what was shown in full", () => {
   it("sends a long permission whole, as a file, and then offers Allow", async () => {
     const r = await rig()
-    await r.ev("permission.asked", perm(LONG))
+    await r.ev("permission.asked", { ...perm(LONG), save: ["*"] })
     const card = await r.card()
     assert.ok(files(r).some((f) => f.includes(LONG)))
     assert.deepEqual(buttons(card), ["Allow once", "Always", "Deny"])
@@ -462,6 +465,147 @@ describe("an edit permission", () => {
   })
 })
 
+describe("a tool's input", () => {
+  const plainText = (m: { text: string }) =>
+    m.text.replace(/&quot;/g, '"').replace(/&amp;/g, "&")
+  const ask = async (
+    r: Awaited<ReturnType<typeof rig>>,
+    id: string,
+    data: object,
+  ) => {
+    const before = r.sends().length
+    await r.ev("permission.asked", {
+      ...perm("ls"),
+      ...("action" in data && { metadata: undefined }),
+      ...data,
+      id,
+    })
+    const card = await r.tg.waitFor(() =>
+      r
+        .sends()
+        .slice(before)
+        .find((m) => buttons(m).includes("Deny")),
+    )
+    await sleep(20)
+    const p = r.store.list().find((x) => x.requestID === id)!
+    const app = (await views(r).detail("root"))!.permissions.find(
+      (x) => x.id === p.id,
+    )!
+    return { id: p.id, card, app }
+  }
+
+  it("is shown in the chat, on ntfy and in the app, and then allowed", async () => {
+    const published: Publish[] = []
+    const r = await rig({ ntfy: published })
+    for (const [i, [name, data, lines]] of WHOLE.entries()) {
+      published.length = 0
+      const { id, card, app } = await ask(r, `per_w${i}`, data)
+      const always = data.save !== undefined
+      assert.deepEqual(
+        buttons(card),
+        ["Allow once", ...(always ? ["Always"] : []), "Deny"],
+        name,
+      )
+      assert.equal(app.always, always, name)
+      const texts = [plainText(card), published[0].message!, app.detail ?? ""]
+      for (const t of texts) {
+        for (const l of lines) assert.ok(t.includes(l), `${name}: ${t}`)
+        if (always) assert.ok(t.includes("Always also allows: *"), name)
+      }
+      if (!always)
+        assert.equal(
+          (await r.bridge.answerPermissionFromClient(id, "always")).ok,
+          false,
+          name,
+        )
+      const out = await r.bridge.answerPermissionFromClient(id, "once")
+      assert.equal(out.ok, true, name)
+    }
+    await r.done()
+  })
+
+  it("that is not known, cut or masked leaves Deny only", async () => {
+    const published: Publish[] = []
+    const r = await rig({ ntfy: published })
+    for (const [i, [name, data, why, seen]] of HIDDEN.entries()) {
+      const { id, card, app } = await ask(r, `per_h${i}`, data)
+      assert.deepEqual(buttons(card), ["Deny"], name)
+      assert.ok(card.text.includes(why), `${name}: ${card.text}`)
+      assert.ok(published[i].message!.includes(why), name)
+      assert.equal(published[i].actions, undefined, name)
+      assert.equal(app.detail, undefined, name)
+      assert.equal(app.why, why, name)
+      for (const t of [plainText(card), published[i].message!]) {
+        assert.match(t, /Answer at the Mac/, name)
+        assert.ok(!seen || t.includes(seen), `${name}: ${t}`)
+        assert.doesNotMatch(
+          t,
+          /[\u0301\u0307\u0335\u0338\u200b\u202e\u{e0061}]/u,
+          name,
+        )
+      }
+      for (const c of ["once", "always"] as const) {
+        const out = await r.bridge.answerPermissionFromClient(id, c)
+        assert.equal(out.ok, false, name)
+        assert.equal(out.text, `#${id}: ${why}. Answer at the Mac.`, name)
+        r.tg.callback(CHAT, r.tg.lastMessageId, `p:${id}:${c[0]}`, THREAD)
+      }
+      r.tg.message(CHAT, `#${id} once`, undefined, THREAD)
+    }
+    await sleep(500)
+    assert.deepEqual(r.seen.permissions, [])
+    assert.ok(
+      !/aaaaaaaa|hunter22/.test(JSON.stringify([r.tg.calls, published])),
+    )
+    await r.done()
+  })
+
+  it("shows what its agent and session names hide", async () => {
+    const r = await rig()
+    r.host.session = async (id) => ({
+      id,
+      agent: "co\u202eord",
+      directory: "/w/shop",
+      title: "Fix\nit",
+    })
+    const { card } = await ask(r, "per_1", {})
+    assert.match(card.text, /co\\u202eord/)
+    assert.doesNotMatch(card.text, /\u202e|Fix\nit/)
+    await r.done()
+  })
+
+  it("was not looked at when an older version stored the request", async () => {
+    const r = await rig()
+    const { id } = await ask(r, "per_1", { save: ["*"] })
+    r.store.update(id, { allow: undefined })
+    assert.ok(r.store.get(id)!.request && r.store.get(id)!.shown?.length)
+    for (const c of ["o", "a"]) await r.tap(`p:${id}:${c}`)
+    for (const c of ["once", "always"] as const)
+      assert.equal((await r.bridge.answerPermissionFromClient(id, c)).ok, false)
+    const [app] = (await views(r).detail("root"))!.permissions
+    assert.equal(app.detail, undefined)
+    assert.deepEqual(r.seen.permissions, [])
+    await r.tap(`p:${id}:r`)
+    assert.deepEqual(r.seen.permissions, ["reject"])
+    await r.done()
+  })
+
+  it("is answered at the Mac with tier 3 alone", async () => {
+    const published: Publish[] = []
+    const r = await rig({ ntfy: published, permissions: { tier: 3 } })
+    await r.ev("permission.asked", { ...perm("ls"), save: ["*"] })
+    await sleep(100)
+    const id = r.store.list()[0].id
+    for (const c of ["o", "a", "r"]) await r.tap(`p:${id}:${c}`)
+    for (const c of ["once", "always", "reject"] as const)
+      assert.equal((await r.bridge.answerPermissionFromClient(id, c)).ok, false)
+    assert.deepEqual(r.sends().flatMap(buttons), [])
+    assert.ok(published.every((p) => p.actions === undefined))
+    assert.deepEqual(r.seen.permissions, [])
+    await r.done()
+  })
+})
+
 describe("a rollback", () => {
   it("lets the v0.54.0 loader read what this version writes", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oobb-rollback-"))
@@ -480,7 +624,7 @@ describe("a rollback", () => {
     }
     const now = new PendingStore(file)
     now.put({ ...asked, request: "bash: ls" })
-    now.update("a1", { shown: ["telegram"] })
+    now.update("a1", { shown: ["telegram"], allow: ["once"] })
     await now.flush()
 
     const before = new OldPendingStore(file)
@@ -488,6 +632,7 @@ describe("a rollback", () => {
     const {
       request: _request,
       shown: _shown,
+      allow: _allow,
       ...read
     } = before.get("a1") as Pending
     assert.deepEqual(read, asked)

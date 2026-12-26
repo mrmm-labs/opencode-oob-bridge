@@ -112,6 +112,10 @@ export type Detail = Summary & {
     title: string
     askedAt: number
     detail?: string
+    /** Why it can only be denied. */
+    why?: string
+    /** `detail` names the patterns "always" would keep allowing. */
+    always: boolean
   }>
 }
 
@@ -336,7 +340,9 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
-          detail: this.whole(p) ? p.request : undefined,
+          detail: this.whole(p) && p.allow?.length ? p.request : undefined,
+          why: p.why,
+          always: !!p.allow?.includes("always"),
         })),
     }
   }

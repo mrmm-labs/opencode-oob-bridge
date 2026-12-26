@@ -582,6 +582,8 @@ It is part of the bridge's own Telegram connector: it is not there with `transpo
 
 With `permissions.remote` at `once` or `all`, the permission message carries buttons: **Allow once** and **Deny**, and with `all` also **Always** (which writes a saved rule, so it needs `all`). The reply is made through OpenCode's permission reply; the message then shows who answered, from which channel and when, and the log records the session, the action, the choice, the channel and the time. Leave it `off` unless you accept that whoever controls the paired chat can allow what the session asks for; the first answer wins, from the phone or the TUI.
 
+The message shows the tool's input next to what it asks for, and **Always** only with the patterns it would keep allowing. Only a request that carries all of the tool's input can be allowed from the phone: an MCP tool, `webfetch`, `websearch`, `glob`, `grep`, reading an MCP resource and generating an image. Shell commands, `read`, `skill`, `subagent`, `external_directory` and any other tool that does not send its whole input can only be denied there. The same goes, and the message says why, when a part is masked, cut or not known to the bridge, when it holds a line break or a character that cannot be seen (it is then written out, as `\u200b`; combining marks count, so decomposed accents, Hindi, Thai and vowelled Arabic can only be denied there), when it is an `edit` (its diff is not shown), and when it was asked before an update to this version.
+
 ### Diff images
 
 **Diff** on a turn card sends up to three images, as one album, and the patch as a `.patch` file. The bridge draws the images itself (no new dependency): 900 px wide, 56 columns of large glyphs, added lines on green, removed on red, a line-number gutter, blue file and hunk headers, and a long line wraps onto more rows marked `↪` and is never cut. Each image has at most 38 rows, so Telegram does not shrink it; more than three images' worth is only in the patch, and the caption says so. Files matching `diff.exclude` are named as hidden and are not in the patch, secret shapes in other lines are masked in both, a binary file shows as "binary, not shown", and a character outside Latin-1 is drawn as a box (the patch keeps it). File names follow `redact`, and with `redact: title` only the redacted patch is sent. If drawing fails the patch is sent with a list of the files. A session that `chat.deny` blocks gets no diff. The images are drawn with a bitmap font derived from Cascadia Code (SIL OFL 1.1, see `src/font.ts`).
@@ -967,7 +969,7 @@ A page that opens inside Telegram, for what a chat does badly: browsing sessions
 - **Screens:** the sessions with their state (working, idle, waiting on a question, suspended); a session with its conversation, todos, changed files and patch, questions and permissions; stop, undo, resume and compact (each asks first); model, agent and variant pickers; a message box with queue, steer and continue; a new session in a configured project; the overnight plan (end only) and the digest; version and channels.
 - **Who:** only the Telegram user stored at pairing. The page sends the init data Telegram gives it as `Authorization: tma <init data>`. The bridge checks the HMAC with the bot token, compares in constant time, and accepts only that user id and only init data younger than `miniApp.maxAgeSeconds`. With `transport: "sb"` there is no connector, no pairing and no bot token: the bridge checks Telegram's Ed25519 `signature` of the init data for `miniApp.botId` and accepts only `miniApp.operator`. No secret is in the page: a key in a script is readable by anyone.
 - **Through the relay link:** a request that arrives on the relay link is accepted with init data only: a bearer token sent that way is refused, and a direct client on the tailnet uses the bearer token only. After 10 failed authentications a minute from one client address it gets `429` for five minutes.
-- **Permissions:** the buttons follow `permissions.remote`; with it off the app shows the permission without buttons.
+- **Permissions:** the buttons follow `permissions.remote`; with it off the app shows the permission without buttons. The app shows the tool's input and offers Allow once and Always only as described in [Permissions](#permissions-from-a-channel).
 - **Offline:** the page follows the event stream and shows a banner with the time of the last update when it drops. Every action is disabled until it is back.
 - **One outside script:** Telegram's own `telegram-web-app.js`, which the app uses for Face ID (its biometric manager) and falls back from when it does not load. No other script, style or font from another origin; the policy allows framing by Telegram's web clients only.
 - **No stale copy:** the page is never cached, and every file URL carries a build stamp (`?v=<version>-<hash>`), so a phone, Telegram's WebView or a CDN that kept an older file asks for a new URL after an upgrade. The Info screen's footer shows the bridge version, its uptime and the page's build, and says when the page is an old copy.
@@ -1145,16 +1147,31 @@ channels, and it runs what the core sends back.
   there is no fallback to the other transport. `channels` may be empty.
 - No connector, topic, chat or approval service starts, so no second poller competes with the
   core's. The relay link, the dead-man switch and the core API are unchanged.
-- Carried: a question or a permission a session asks, and its answer, whether given from a chat or
-  in the TUI. A chat can send a message, `/steer`, `/qa`, `/update`, `/stop`, `/resume`,
-  `/compact`, `/rename`, `/agent`, `/model` and `/undo`. A permission answer follows
-  `permissions.remote`: `off` refuses it, `once` takes allow once and deny, `all` takes all three.
+- Carried: a question or a permission a session asks, its answer given in the TUI or the Mini App, and what the chat
+  answers. A chat can send a message, `/steer`, `/qa`, `/update`, `/stop`, `/resume`,
+  `/compact`, `/rename`, `/agent`, `/model` and `/undo`.
+- A chat can deny a permission (not with `permissions.remote` at `off`). Anything more needs a core that lists
+  `if_whole` among its `features`, and the session's chat on; the core then shows the buttons only when its message
+  holds the whole request:
+  - a question with one field and one choice: one of its options, or a typed answer of at most 200 characters when the
+    question takes one;
+  - a permission: allow once with `permissions.remote` at `once` or `all`; **Always** only with `all`, and only when
+    the patterns it would keep allowing are sent along.
+- These stay at the Mac, and the message says why: an `edit` (its diff is not shown, so the Mini App can only deny it
+  too), a question with several fields or multiple choices, a request with a masked value, with a character
+  that cannot be seen or over the size a message takes, a question with two options that look the same, a
+  permission whose input is not all in the request (a shell command, for one; see
+  [Permissions](#permissions-from-a-channel)) or has a part the bridge does not know, and a permission whose approval
+  level asks for more than a tap. A tool's input is shown as lines after the resources. A core without `if_whole` gets
+  every request to answer at the Mac, and a permission there has what cannot be seen written out too. The Mini App can still answer a request that was only too long for the chat.
+- A plain message never answers a request; it goes to the session as a prompt. An answer that was not offered is
+  refused with a line in the topic. The settings are checked again when the answer comes.
 - A message, answer or command from chat is acknowledged to the core after it was applied, so one the process was
   killed on comes again. The ids applied are kept in `sb-applied` in the state directory; a command's is written
   before it runs, so it never runs twice. A message can be applied twice if the process dies between applying it and
   writing its id. A core bridge module from before acknowledgements behaves as before.
 - Open questions and permissions are kept in `sb-open.json` in the state directory (private to the user, at most
-  200, 256 KB and 24 hours), so an answer after a restart is applied. What cannot be applied (a command cut short by a
+  200, 256 KB and 24 hours) with what the chat was offered, so an answer after a restart is applied. What cannot be applied (a command cut short by a
   restart, a message with files, an answer nothing waits for) is said in the session's topic by kind and time, with a
   core bridge module that sends that notice.
 - The topic of a quiet session closes as with `direct`: same exceptions, same `topics.closeHeadless`, `topics.closeIdle`
