@@ -16,7 +16,13 @@ import { filterSecrets } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
 import type { Actions } from "./core/actions.ts"
 import { type Question } from "./inbound.ts"
-import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
+import type {
+  CloseResult,
+  Connector,
+  Inbound,
+  NotClosed,
+  Outcome,
+} from "./connectors/types.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
@@ -487,15 +493,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         data = { ...last, busy: false, ...(closed ? { closed } : {}) }
       }
       if (JSON.stringify(data) === JSON.stringify(last)) return
-      shown.set(session, data)
       try {
         await publish("local.opencode.session.status", {
           session,
           id: randomUUID(),
           ...data,
         })
+        // only what went out: after a failure the topic is still the one shown before
+        shown.set(session, data)
       } catch {
-        shown.delete(session)
         d.log("sb_status_failed", { session })
       }
     })
@@ -532,9 +538,13 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         name: s.title,
         closed: !!s.closed,
       })),
-    closeTopic: async (session: string) => {
+    closeTopic: async (session: string): Promise<CloseResult> => {
+      const failed = (reason: NotClosed): CloseResult => {
+        d.log("sb_close_failed", { session, reason })
+        return { ok: false, reason }
+      }
       const last = shown.get(session)
-      if (!last) return false
+      if (!last) return failed("no open topic is recorded")
       const data = { ...last, busy: false, closed: true }
       try {
         await publish("local.opencode.session.status", {
@@ -542,12 +552,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           id: randomUUID(),
           ...data,
         })
-      } catch (err) {
-        d.log("sb_close_failed", { session, message: (err as Error).message })
-        return false
+      } catch {
+        return failed("the message core did not take it")
       }
       shown.set(session, data)
-      return true
+      return { ok: true, sent: true }
     },
   } as unknown as Connector
   const chats = sbChat({

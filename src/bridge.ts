@@ -17,6 +17,7 @@ import type {
   Home,
   Inbound,
   InboundFile,
+  NotClosed,
   Outcome,
   Pairing,
   Push,
@@ -2017,18 +2018,26 @@ export class Bridge {
           .join("\n"),
       )
     }
+    const topics = (n: number) => `${n} topic${n === 1 ? "" : "s"}`
     let closed = 0
-    let failed = 0
+    let sent = 0
     const done: Row[] = []
+    const left = new Map<NotClosed, string[]>()
     for (const r of closing) {
-      const ok = await this.safely(r.ch, async () =>
+      const res = await this.safely(r.ch, async () =>
         r.ch.closeTopic?.(r.id, "tidy"),
       )
-      if (ok) {
-        closed++
+      if (res?.ok) {
+        if (res.sent) sent++
+        else closed++
         done.push(r)
-      } else failed++
+        continue
+      }
+      const why = res?.reason ?? "an error in the bridge"
+      if (!res) log("topic_close_error", { session: r.id, reason: why })
+      left.set(why, [...(left.get(why) ?? []), truncate(r.name, 60)])
     }
+    const failed = closing.length - done.length
     let forgot = 0
     for (const ch of new Set(earlier.map((x) => x.ch)))
       forgot +=
@@ -2043,14 +2052,28 @@ export class Bridge {
       source: o.source,
       trace,
       closed,
+      sent,
       failed,
+      reasons: Object.fromEntries([...left].map(([why, l]) => [why, l.length])),
       kept: keeping.length,
       forgot,
     })
     return yes(
       [
-        `Closed ${closed} topic${closed === 1 ? "" : "s"}, kept ${keeping.length}.` +
-          (failed ? ` ${failed} could not be closed (see the log).` : ""),
+        [
+          closed || !sent ? `Closed ${topics(closed)}` : "",
+          sent ? `Asked the message core to close ${topics(sent)}` : "",
+          `kept ${keeping.length}.`,
+        ]
+          .filter(Boolean)
+          .join(", ") +
+          (sent ? " It does not say back whether they closed." : "") +
+          (failed ? ` ${failed} could not be closed:` : ""),
+        ...[...left].map(
+          ([why, names]) =>
+            `• ${why} (${names.length}): ${names.slice(0, 12).join(", ")}` +
+            (names.length > 12 ? ` and ${names.length - 12} more` : ""),
+        ),
         ...list(done),
         forgot
           ? `Forgot ${forgot} closed topic${forgot === 1 ? "" : "s"} of deleted sessions (the map was backed up).`

@@ -46,6 +46,8 @@ async function rig(
     /** Whether the host answers for a session. */
     known: true,
     down: false,
+    /** The one event the core does not take. */
+    refuse: "",
     waiting: 1,
   }
   const did: unknown[][] = []
@@ -104,7 +106,8 @@ async function rig(
     socketCore: () => ({}),
     startBridgeClient: () => ({
       publish: async (type: string, data: Record<string, unknown>) => {
-        if (state.down) throw new Error("core is down")
+        if (state.down || state.refuse === type.slice(15))
+          throw new Error("core is down")
         published.push([type.slice(15), data])
       },
       answered: async () => {},
@@ -856,5 +859,43 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
       (r.published.at(-1)![1] as unknown as Reply).text,
       /Dry run[\s\S]*chat is on/,
     )
+  })
+
+  it("says a tidy asked for the closes, not that they are done, and why one was not sent", async () => {
+    const r = await rig()
+    await r.ev("session.execution.started")
+    await sleep(10)
+    await r.bridge.setChat("root", false)
+    r.state.known = false
+    const tidy = async () => {
+      await r.host.command({
+        session: "",
+        name: "topics",
+        args: ["apply"],
+        by: r.by,
+      })
+      return r.published
+        .filter(([t]) => t === "command.reply")
+        .map(([, d]) => String(d.text))
+        .at(-1)
+    }
+    const closes = () =>
+      r.published.filter(([t, d]) => t === "session.status" && d.closed).length
+    // the reply is the last thing sent: only the close itself finds the core down
+    r.state.refuse = "session.status"
+    assert.match(
+      (await tidy())!,
+      /^Closed 0 topics, kept 0\. 1 could not be closed:\n• the message core did not take it \(1\): /,
+    )
+    assert.ok(r.logs.includes("sb_close_failed"))
+    assert.equal(closes(), 0)
+    r.state.refuse = ""
+    const text = (await tidy())!
+    assert.match(
+      text,
+      /^Asked the message core to close 1 topic, kept 0\. It does not say back whether they closed\.\n/,
+    )
+    assert.doesNotMatch(text, /Closed \d/)
+    assert.equal(closes(), 1)
   })
 })
