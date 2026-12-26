@@ -18,8 +18,13 @@ const MAX_TEXT = 4000
 const MAX_ARGS = 4000
 const MAX_MENUS = 100
 
+/** The one place outside a session's topic that a reply can name; any other value is ignored. */
+type Place = "general" | undefined
+
 type Menu = {
   session: string
+  /** Where the command was typed: its later steps are answered there too. */
+  place: Place
   command: string
   kind: "pick" | "reply"
   /** The offered label to the value the command knows. */
@@ -58,6 +63,7 @@ export function sbChat(d: ChatDeps) {
   const reply = async (
     session: string,
     command: string,
+    place: Place,
     out: Outcome | undefined,
   ) => {
     if (!out) return
@@ -86,10 +92,10 @@ export function sbChat(d: ChatDeps) {
         text += `\n\nReply with one of these, or send /${command} <value>:\n${choices.map((c) => c.value).join("\n")}`
         for (const c of choices) offered.set(c.value, c.value)
       }
-      keep(id, { session, command, kind: "pick", choices: offered })
+      keep(id, { session, place, command, kind: "pick", choices: offered })
     } else if (out.ask) {
       freeText = true
-      keep(id, { session, command, kind: "reply", choices: new Map() })
+      keep(id, { session, place, command, kind: "reply", choices: new Map() })
     }
     try {
       await d.publish("local.opencode.command.reply", {
@@ -103,6 +109,7 @@ export function sbChat(d: ChatDeps) {
         ),
         ...(options ? { options } : {}),
         ...(freeText ? { free_text: true } : {}),
+        ...(place ? { place } : {}),
       })
     } catch {
       d.log("sb_reply_failed", { session, command })
@@ -122,6 +129,7 @@ export function sbChat(d: ChatDeps) {
     await reply(
       menu.session,
       menu.command,
+      menu.place,
       await d.run(inbound(menu.session, menu.kind, value, id), d.ch),
     )
   }
@@ -133,6 +141,7 @@ export function sbChat(d: ChatDeps) {
       args: string[]
       /** A tap on a card's button, not a typed command. */
       card?: boolean
+      place?: string
       onCard?: (session: string, what: CardCommand) => Promise<void>
     }) {
       if (c.card && CARD.has(c.name) && c.onCard)
@@ -145,6 +154,7 @@ export function sbChat(d: ChatDeps) {
       await reply(
         c.session,
         name,
+        c.place === "general" ? c.place : undefined,
         args.length > MAX_ARGS
           ? { ok: false, text: `Too long: at most ${MAX_ARGS} characters.` }
           : await d.run(inbound(c.session, name, args), d.ch),

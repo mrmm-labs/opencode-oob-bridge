@@ -1140,9 +1140,19 @@ channels, and it runs what the core sends back.
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
   closes.
+- A line in a session's topic asks for no sound where `direct` sends it without one: a prompt typed at the Mac, a
+  file of yours that was not taken, a night note that is not loud, and a stuck session or its waking by
+  `messages.notice.priority` (1 and 2 are silent, 2 is the default) and quiet hours.
+- The status also says how the topic looks, by the rules of `direct`: the name of the shared topic for a headless
+  session that would post in one, a number the color is taken from (a hash of the project), and the emoji `icons`
+  gives the session. `icons` and `topics.headless` are read from the first Telegram channel in the config, though no
+  channel runs. A value the core would refuse (a name over 128 characters, an icon that is not an emoji) is left out.
+  Update the core and its channel plugins before the bridge: an older core refuses a status, a reply or a notice with
+  a field it does not know, and that event is lost.
 - Chat commands run through the same checks as in direct mode (chat on, `chat.deny`, busy, confirmation).
   The core keeps no command list: the bridge answers each with a reply, with up to 12 buttons, a longer list
-  is named in the text to be typed. `/interrupt` and `/undo` ask first. This needs a core whose OpenCode
+  is named in the text to be typed. `/interrupt` and `/undo` ask first. A command the core marks as typed in the
+  forum's General topic is answered there, each step of a menu too. This needs a core whose OpenCode
   bridge module passes every command, the card-tap flag and the message id to the bridge.
 - What became of a `/resume`, a stuck session (it names `/resume`, there is no button), its waking on its own and the
   night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
