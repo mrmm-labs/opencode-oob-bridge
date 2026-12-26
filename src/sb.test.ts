@@ -20,6 +20,7 @@ import { sniff } from "./connectors/telegram-media.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeServer, noService } from "./fake-server.test-util.ts"
 import { instanceLines } from "./menu.ts"
+import { HIDDEN, WHOLE } from "./permission-cases.test-util.ts"
 import { sidebarRows, type SidebarState } from "./sidebar.ts"
 import { startServer } from "./server.ts"
 import { mapEvent, sbHost, startSb, type Open, type SbModule } from "./sb.ts"
@@ -1320,6 +1321,108 @@ describe("answers of what the chat showed whole", () => {
     await r.permission("p1", { save })
     assert.equal(await r.answer("p1", "always"), "ok")
     assert.deepEqual(r.calls, [["replyPermission", "child", "p1", "always"]])
+  })
+
+  it("sb if_whole: a tool's input", async () => {
+    const r = await rig({ remote: "all" })
+    for (const [i, [name, data, lines]] of WHOLE.entries()) {
+      const p = await r.permission(`w${i}`, data)
+      assert.deepEqual(
+        p.resources,
+        [...(data.resources as string[]), ...lines],
+        name,
+      )
+      const patterns = data.save
+      assert.deepEqual(
+        p.if_whole,
+        patterns
+          ? { choices: ["once", "always"], patterns }
+          : { choices: ["once"] },
+        name,
+      )
+      assert.equal(await r.answer(`w${i}`, "once"), "ok", name)
+    }
+    r.calls.length = 0
+    const long = { input: { a: "x".repeat(300) } }
+    const many = Array.from({ length: 20 }, (_, i) => `f${i}`)
+    const cut: typeof HIDDEN = [
+      ["long", { resources: ["*"], metadata: long }, "the text was cut"],
+      [
+        "many",
+        { resources: many, metadata: { input: {} } },
+        "the text was cut",
+      ],
+    ]
+    for (const [i, [name, data, why]] of [...HIDDEN, ...cut].entries()) {
+      const p = await r.permission(`h${i}`, data)
+      assert.equal(p.if_whole, undefined, name)
+      assert.equal(p.resources.at(-1), NOTE + why, name)
+      assert.ok(!/aaaaaaaa|hunter22/.test(JSON.stringify(p)), name)
+      for (const c of ["once", "always"])
+        await assert.rejects(r.answer(`h${i}`, c), refused, name)
+    }
+    assert.deepEqual(r.calls, [])
+
+    const old = await rig({ state: async () => ({ features: [] }) })
+    const [, mcp] = WHOLE[0]
+    assert.deepEqual((await old.permission("p1", mcp)).resources.slice(0, -1), [
+      "*",
+    ])
+  })
+
+  it("sb if_whole: an empty pattern gives no always", async () => {
+    const r = await rig({ remote: "all" })
+    const p = await r.permission("p1", { save: ["", "ls *"] })
+    assert.deepEqual(p.if_whole, { choices: ["once"] })
+    await assert.rejects(r.answer("p1", "always"), refused)
+  })
+
+  it("sb if_whole: a stored offer without its action or its check", async () => {
+    for (const key of ["action", "checked"]) {
+      const dir = await mkdtemp(join(tmpdir(), "sb-whole-"))
+      dirs.push(dir)
+      const first = await rig({ dir })
+      await first.permission("p1")
+      await first.sb.stop()
+      const file = join(dir, "sb-open.json")
+      const kept = JSON.parse(await readFile(file, "utf8"))
+      delete kept[0][1].open.offered[key]
+      await writeFile(file, JSON.stringify(kept))
+      const second = await rig({ dir, gate: () => true })
+      await assert.rejects(second.answer("p1", "once"), refused, key)
+      assert.deepEqual(second.calls, [])
+      assert.equal(await second.answer("p1", "reject"), "ok")
+      await second.sb.stop()
+    }
+  })
+
+  it("sb if_whole: chat goes off while chat.deny is looked up", async () => {
+    let chats = ["root"]
+    let off = false
+    const r = await rig({
+      chats: () => chats,
+      excluded: async (_s, asked) => {
+        if (off && !asked) chats = []
+        return false
+      },
+    })
+    await r.permission("p1")
+    off = true
+    await assert.rejects(r.answer("p1", "once"), refused)
+    assert.deepEqual(r.calls, [])
+  })
+
+  it("sb if_whole: tier 3 alone allows nothing", async () => {
+    const { permissions } = parseConfig({
+      ...CH,
+      permissions: { tier: 3 },
+    }) as Config
+    const r = await rig({ remote: permissions.remote })
+    const p = await r.permission("p1", { save: ["*"] })
+    assert.equal(p.if_whole, undefined)
+    for (const c of ["once", "always", "reject"])
+      await assert.rejects(r.answer("p1", c))
+    assert.deepEqual(r.calls, [])
   })
 
   it("sb if_whole: several fields or a long answer", async () => {

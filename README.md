@@ -1157,8 +1157,9 @@ channels, and it runs what the core sends back.
     the patterns it would keep allowing are sent along.
 - These stay at the Mac, and the message says why: an `edit` (its diff is not shown, so the Mini App can only deny it
   too), a question with several fields or multiple choices, a request with a masked value or over the size a message
-  takes, and a permission whose approval level asks for more than a tap. A core without `if_whole` gets every request
-  this way. The Mini App can still answer a request that was only too long for the chat.
+  takes, a permission whose input is missing or has a part the bridge does not know, and a permission whose approval
+  level asks for more than a tap. A tool's input is shown as lines after the resources. A core without `if_whole` gets
+  every request this way. The Mini App can still answer a request that was only too long for the chat.
 - A plain message never answers a request; it goes to the session as a prompt. An answer that was not offered is
   refused with a line in the topic. The settings are checked again when the answer comes.
 - A message, answer or command from chat is acknowledged to the core after it was applied, so one the process was

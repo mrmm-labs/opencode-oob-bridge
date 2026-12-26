@@ -24,6 +24,7 @@ import type {
   NotClosed,
   Outcome,
 } from "./connectors/types.ts"
+import { MASKED, permissionShown } from "./permission-shown.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
@@ -53,6 +54,8 @@ type Offered = {
   choices?: string[]
   /** Of a permission: its approval level is looked up again when the answer comes. */
   action?: string
+  /** Of a permission: it was offered by a version that looks at all of the request. */
+  checked?: true
 }
 
 export type Mapped = { type: string; data: Record<string, unknown>; open: Open }
@@ -194,24 +197,31 @@ function permissionFor(
   remote: Remote,
   { blocked, gate = () => true }: Rules,
 ) {
-  const all = [...(d.resources ?? []), ...(d.message ? [d.message] : [])]
+  const {
+    action,
+    resources,
+    message,
+    input,
+    always,
+    why: hidden,
+  } = permissionShown(d)
+  const all = [...resources, ...(message ? [message] : []), ...input]
   const may = (c: "once" | "always") =>
-    CHOICES[remote].includes(c) && gate(d.action, c)
-  const patterns = may("always") ? (d.save ?? []) : []
-  let why = blocked
-  if (d.action === "edit") why = "the change is not shown"
-  else if (remote === "off") why ??= "permissions.remote is off"
+    CHOICES[remote].includes(c) && gate(action, c)
+  const patterns = may("always") ? always : []
+  let why = hidden ?? blocked
+  if (remote === "off") why ??= "permissions.remote is off"
   else if (!may("once")) why ??= LEVEL
-  else if (masked([d.action, ...all, ...patterns])) why ??= "a value was masked"
+  else if (masked([action, ...all, ...patterns])) why ??= MASKED
   else if (
-    d.action.length > MAX.action ||
+    action.length > MAX.action ||
     Math.max(all.length, patterns.length) > MAX.list ||
     over([...all, ...patterns], MAX.item)
   )
     why ??= "the text was cut"
   if (why)
     return {
-      action: truncate(filterSecrets(d.action), MAX.action),
+      action: truncate(filterSecrets(action), MAX.action),
       resources: [
         ...all
           .slice(0, MAX.list - 1)
@@ -267,15 +277,12 @@ export function mapEvent(
   }
   if (ev.type === "permission.asked") {
     const d = ev.data
+    const { action, resources, message } = permissionShown(d)
     const data: Record<string, unknown> = {
       session: root ?? d.sessionID,
       id: d.id,
-      action: d.action,
-      resources: [
-        ...(d.resources ?? []),
-        ...(d.message ? [d.message] : []),
-        AT_MAC,
-      ],
+      action,
+      resources: [...resources, ...(message ? [message] : []), AT_MAC],
       // Never empty: the core would offer all three.
       choices: ["reject"],
     }
@@ -290,7 +297,15 @@ export function mapEvent(
 }
 
 const offeredIn = ({ session, action, if_whole }: Record<string, unknown>) =>
-  if_whole ? { offered: { ...if_whole, session, action } as Offered } : {}
+  if_whole
+    ? {
+        offered: {
+          ...if_whole,
+          session,
+          ...(action ? { action, checked: true } : {}),
+        } as Offered,
+      }
+    : {}
 
 const bad = (what: string) => new Error(what)
 /** An answer that is never taken, and why, for the operator. */
@@ -363,7 +378,12 @@ export function sbHost(
       const { offered } = o
       if (offered?.session === session) {
         if (o.kind === "permission") {
-          if (has(offered.choices, choice) && has(CHOICES[remote], choice)) {
+          if (
+            offered.checked === true &&
+            typeof offered.action === "string" &&
+            has(offered.choices, choice) &&
+            has(CHOICES[remote], choice)
+          ) {
             await actions.replyPermission(o.session, id, choice as Choice)
             return "ok"
           }
@@ -586,7 +606,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   // The core keeps the flag with an expiry: this only refreshes it, and puts it back if the core lost it.
   const chat = async (session: string, on: boolean) => {
     if (gone.has(session)) return
-    // Off keeps the reader: a question already asked may still be answered in chat.
+    // Off keeps the reader: a permission already asked may still be denied in chat.
     if (on) ensure(session)
     try {
       await publish(CHAT, { session, on })
@@ -632,10 +652,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   /** Why nothing of the session is answered from the chat now. */
   const blocked = async (session: string) =>
-    !d.chats?.().includes(session)
-      ? "chat is off for this session"
-      : (await silent(session))
-        ? "chat is blocked for this session"
+    (await silent(session))
+      ? "chat is blocked for this session"
+      : // looked up last: it may go off during the wait
+        !d.chats?.().includes(session)
+        ? "chat is off for this session"
         : undefined
   const rules = async (session: string): Promise<Rules> => ({
     blocked: await blocked(session),
@@ -878,7 +899,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     answer: (a) => taken("answer", a.session, () => handle.answer(a)),
     command: (c) => taken("command", c.session, () => handle.command(c)),
   }
-  // What was asked before a restart can be answered again, with chat off too.
+  // What was asked before a restart can be answered again; with chat off, a permission can only be denied.
   for (const root of open.roots()) ensure(root)
   // The commands that act on no session have a reader of their own.
   if (d.command) ensure(SESSIONLESS)
