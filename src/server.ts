@@ -114,6 +114,7 @@ export class Sessions {
   readonly running = new Set<string>()
   private readonly get: (id: string) => Promise<Info | undefined>
   private readonly needAgent: boolean
+  private readonly pending = new Map<string, Promise<Info | undefined>>()
 
   /** `needAgent`: a `chat.deny` rule reads the agent, so `load` asks again for one not known. */
   constructor(
@@ -124,10 +125,20 @@ export class Sessions {
     this.needAgent = needAgent
   }
 
+  /** One lookup of a session at a time: an older answer never lands after a newer one. */
+  private lookup(id: string): Promise<Info | undefined> {
+    let p = this.pending.get(id)
+    if (!p) {
+      p = this.get(id).finally(() => this.pending.delete(id))
+      this.pending.set(id, p)
+    }
+    return p
+  }
+
   /** Loads a session and its parents, once. */
   async ensure(id: string | undefined): Promise<void> {
     for (let i = 0; id && i < 8 && !this.info.has(id); i++) {
-      const info = await this.get(id)
+      const info = await this.lookup(id)
       if (!info) return
       this.info.set(id, info)
       const { busy, idle } = info.time ?? {}
@@ -142,7 +153,7 @@ export class Sessions {
     await this.ensure(id)
     const info = this.info.get(id)
     if (this.needAgent && info && !info.agent) {
-      const agent = (await this.get(id))?.agent
+      const agent = (await this.lookup(id))?.agent
       // an event may have named it meanwhile
       if (agent && !info.agent) info.agent = agent
     }
@@ -547,6 +558,7 @@ async function boot(
   const screen = cfg.away.lock ? watchLock() : undefined
   if (screen) router.setLocked(screen.locked)
 
+  const needAgent = cfg.chat.deny.some((d) => d.agent)
   const sessions = new Sessions(async (id) => {
     try {
       return (await withTimeout(
@@ -559,7 +571,7 @@ async function boot(
         log("host_timeout", { call: "session.get", message: err.message })
       return undefined
     }
-  }, cfg.chat.deny.some((d) => d.agent))
+  }, needAgent)
   let control!: Control
   // The service answers a form with no window open; a TUI relays it only when the service cannot.
   const replyForm = async (r: Omit<FormRelay, "token">): Promise<void> => {

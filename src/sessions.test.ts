@@ -43,13 +43,10 @@ describe("the agent of a session that has none stored", () => {
   it("is asked for again, and a failed or empty answer keeps what is known", async () => {
     const answers = [{ id: "a", title: "Fix" }, undefined, { id: "a" }]
     let asked = 0
-    const s = new Sessions(
-      async () => (
-        asked++,
-        answers.length ? answers.shift() : { id: "a", agent: "ops" }
-      ),
-      true,
-    )
+    const s = new Sessions(async () => {
+      asked++
+      return answers.length ? answers.shift() : { id: "a", agent: "ops" }
+    }, true)
     assert.equal((await s.load("a"))?.title, "Fix")
     assert.equal((await s.load("a"))?.agent, undefined)
     assert.equal((await s.load("a"))?.agent, "ops")
@@ -68,6 +65,20 @@ describe("the agent of a session that has none stored", () => {
     assert.equal(s.info.get("a")!.agent, "build")
     s.apply(step("title"))
     assert.equal(s.info.get("a")!.agent, "build")
+  })
+
+  it("is looked up once at a time, so no older answer replaces a selected one", async () => {
+    const answer: ((i: { id: string }) => void)[] = []
+    const s = new Sessions(() => new Promise((r) => answer.push(r)), true)
+    const both = Promise.all([s.ensure("a"), s.ensure("a")])
+    assert.equal(answer.length, 1)
+    for (const done of answer) done({ id: "a" })
+    await both
+    s.apply({
+      type: "session.agent.selected",
+      data: { sessionID: "a", agent: "ops" },
+    })
+    assert.equal(s.info.get("a")!.agent, "ops")
   })
 
   it("changes nothing when no rule reads the agent", async () => {
