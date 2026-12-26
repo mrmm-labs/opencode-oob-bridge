@@ -1010,10 +1010,11 @@ describe("the topic of a quiet session under sb", () => {
     assert.equal(r.closes(), 1, "it started after the tick looked")
     r.state.busy = false
     await r.bridge.setChat("root", true)
-    assert.deepEqual(await r.topics.closeTopic!("root", "ended"), {
-      ok: false,
-      reason: "its chat is on",
-    })
+    for (const why of ["ended", "tidy"] as const)
+      assert.deepEqual(await r.topics.closeTopic!("root", why), {
+        ok: false,
+        reason: "its chat is on",
+      })
     await r.bridge.setChat("root", false)
     assert.equal(r.closes(), 1, "chat went on after the tick looked")
     const both = ["ended", "tidy"] as const
