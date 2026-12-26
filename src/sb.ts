@@ -68,6 +68,8 @@ export type SbHost = {
     args: string[]
     by: string
     card?: boolean
+    /** Where it was typed; every reply to it goes back there. */
+    place?: string
   }): Promise<void>
 }
 type Message = Parameters<SbHost["message"]>[0]
