@@ -174,6 +174,22 @@ describe("presence rules", () => {
     assert.equal(on.away(), false)
   })
 
+  it("an unknown lock decides nothing: the other rules do, as if there were no lock rule", () => {
+    const c = clock(1_000_000)
+    const r = new Router(
+      { away: { minutes: 10, lock: true }, rules: [] },
+      undefined,
+      c.now,
+    )
+    r.setLocked(() => undefined)
+    assert.equal(r.isLocked(), undefined)
+    assert.equal(r.state().reason, "input")
+    c.advance(10 * MIN)
+    assert.equal(r.state().reason, "idle")
+    r.setPresence(() => false)
+    assert.equal(r.state().reason, "no-tui")
+  })
+
   it("a schedule window forces away or present; the phone beats it, a forced mode beats both", () => {
     const at = Date.UTC(2026, 0, 5, 23, 30)
     const mk = (as: "away" | "present") => {
