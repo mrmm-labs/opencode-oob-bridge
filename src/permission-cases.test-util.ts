@@ -13,6 +13,7 @@ const MASKED = "a value was masked"
 const UNSEEN = "it has a line break or a character that cannot be seen"
 const TAGS = "https://example.com/a\u{e0061}\u{e0062}"
 const PILE = "https://example.com/a" + "\u0335\u0336".repeat(36)
+const DOTS = "https://example.com/a" + "\ufbb2".repeat(72)
 const SECRET = "sk-" + "a".repeat(30)
 
 /** Shown whole: the lines that must be there next to the resources. */
@@ -107,6 +108,12 @@ export const HIDDEN: Hidden[] = [
     { ...WEB, resources: [PILE], metadata: { url: PILE, format: "text" } },
     UNSEEN,
     "https://example.com/a\\u0335\\u0336\\u0335",
+  ],
+  [
+    "a pile of symbols without a width",
+    { ...WEB, resources: [DOTS], metadata: { url: DOTS, format: "text" } },
+    UNSEEN,
+    "https://example.com/a\\ufbb2\\ufbb2",
   ],
   [
     "a dot over an i",

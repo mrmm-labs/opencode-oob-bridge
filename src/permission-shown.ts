@@ -93,10 +93,12 @@ export const HIDES = "it has a line break or a character that cannot be seen"
  * its joiners and selectors (one spelled with tag characters is not). All else is unseen, a combining mark too: a pile
  * of them looks like one. So are the characters of the seen categories that are drawn blank: the four that are default
  * ignorable (the Hangul fillers), the empty Braille pattern, the object replacement character, the two blank
- * hieroglyphs and the null notehead. Built from text: the compiler's target has no `v` flag.
+ * hieroglyphs and the null notehead. And so are those that macOS draws without a width, over the one before: the high
+ * hamza, a Tibetan sign, a Mongolian vowel sign and most Arabic dots and marks. Built from text: the compiler's target
+ * has no `v` flag.
  */
 const UNSEEN = new RegExp(
-  String.raw`([\p{RGI_Emoji}--\p{RGI_Emoji_Tag_Sequence}])|[^\p{L}\p{N}\p{P}\p{S}\u0020]|[\p{DI}\u2800\ufffc\u{13441}\u{13442}\u{1d159}]`,
+  String.raw`([\p{RGI_Emoji}--\p{RGI_Emoji_Tag_Sequence}])|[^\p{L}\p{N}\p{P}\p{S}\u0020]|[\p{DI}\u2800\ufffc\u{13441}\u{13442}\u{1d159}\u0674\u0f88\u1843\ufbb2\ufbb4-\ufbbb\ufbbd-\ufbbf\ufbc1]`,
   "gv",
 )
 const swap = (s: string, to: (c: string) => string) =>
