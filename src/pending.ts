@@ -29,6 +29,8 @@ export type Pending = {
   questions?: Question[]
   /** All of what an approval covers, only when none of it is masked. On disk only once `shown`. Older bridges ignore this and `shown`. */
   request?: string
+  /** What may be allowed away from the Mac. Absent on an entry of an earlier version, which can only be denied. */
+  allow?: Array<"once" | "always">
   /** The channels that showed all of `request`. */
   shown?: string[]
   /** Message reference per channel id, to update the message later. */

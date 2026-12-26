@@ -80,6 +80,32 @@ const screen = (o = {}, ctl = {}) => {
   return { view, acts }
 }
 
+describe("a permission on the session screen", () => {
+  const labels = (p) => {
+    const { view } = screen({
+      meta: {
+        permissions: "all",
+        actions: [{ name: "permission", available: true }],
+      },
+      detail: { permissions: [{ id: "p1", title: "Fix", askedAt: 1, ...p }] },
+    })
+    return ["Allow once", "Always", "Deny"].filter(
+      (l) => view.buttons(l).length,
+    )
+  }
+
+  it("offers only what the server would take", () => {
+    const detail = "bash: ls"
+    assert.deepEqual(labels({ detail, always: true }), [
+      "Allow once",
+      "Always",
+      "Deny",
+    ])
+    assert.deepEqual(labels({ detail, always: false }), ["Allow once", "Deny"])
+    assert.deepEqual(labels({ always: true }), ["Deny"])
+  })
+})
+
 describe("the QA and Update actions of the session screen", () => {
   it("are shown with chat on, and a tap runs the action on the action endpoint", () => {
     const { view, acts } = screen()

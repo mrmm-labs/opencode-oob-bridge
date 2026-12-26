@@ -426,6 +426,7 @@ const permission = {
   sessionID: "root",
   action: "bash",
   resources: ["rm -rf build"],
+  save: ["rm *"],
 }
 const keys = (m: { reply_markup?: any }) =>
   (m.reply_markup?.inline_keyboard?.[0] ?? []).map(

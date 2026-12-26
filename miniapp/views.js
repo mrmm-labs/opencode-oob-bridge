@@ -884,12 +884,16 @@ function permission(state, ctl, p, can) {
     h(
       "div",
       { class: "row wrap" },
-      (p.detail ? choices : choices.filter((c) => c === "reject")).map((c) =>
-        button(label[c], () => void ctl.permission(p.id, c), {
-          kind: c === "once" ? "primary" : c === "reject" ? "danger" : "",
-          disabled: !can,
-        }),
-      ),
+      choices
+        .filter(
+          (c) => c === "reject" || (p.detail && (c === "once" || p.always)),
+        )
+        .map((c) =>
+          button(label[c], () => void ctl.permission(p.id, c), {
+            kind: c === "once" ? "primary" : c === "reject" ? "danger" : "",
+            disabled: !can,
+          }),
+        ),
     ),
   )
 }
