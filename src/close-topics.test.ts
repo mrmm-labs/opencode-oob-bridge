@@ -443,22 +443,40 @@ describe("a close Telegram refuses", () => {
     await r.done()
   })
 
-  it("a close dropped because the person is present is not a failure", async () => {
+  it("a queued close is still sent while the person is present", async () => {
     await withLog(async (lines) => {
       const r = await rig({
         sessions: [...viewed(), info("ses_b", { viewed: true })],
         topics: { ...topics, [key("ses_b")]: { thread: 12 } },
-        gapMs: 60_000,
+        gapMs: 200,
       })
       // The first call takes the free slot of the send budget; the second waits in its queue.
-      await r.channel.closeTopic("ses_b", "idle")
-      const waiting = r.channel.closeTopic("ses_a", "idle")
+      await r.channel.closeTopic("ses_b", "tidy")
+      r.channel.mute(() => true)
+      const waiting = r.channel.closeTopic("ses_a", "tidy")
       await r.quiet()
       r.channel.hush()
-      assert.equal(await waiting, false)
-      assert.deepEqual(r.closes(), [12])
-      assert.equal((await r.saved())[key("ses_a")].closed, undefined)
+      assert.equal(await waiting, true)
+      assert.deepEqual(r.closes(), [12, 11])
+      assert.equal((await r.saved())[key("ses_a")].closed, true)
       assert.deepEqual(failures(await lines()), [])
+      await r.done()
+    })
+  })
+
+  it("a tidy close that is not done is logged with why", async () => {
+    await withLog(async (lines) => {
+      const r = await rig({ sessions: viewed(), topics })
+      r.tg.forum = false
+      assert.equal(await r.channel.closeTopic("ses_a", "tidy"), false)
+      assert.equal(await r.channel.closeTopic("ses_none", "tidy"), false)
+      assert.deepEqual(
+        failures(await lines()).map((l) => [l.session, l.message]),
+        [
+          ["ses_a", "the chat has no topics, or could not be read"],
+          ["ses_none", "no open topic is recorded"],
+        ],
+      )
       await r.done()
     })
   })

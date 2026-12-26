@@ -156,4 +156,21 @@ describe("the send budget", () => {
     present = true
     assert.ok((await second) instanceof Muted)
   })
+
+  it("keeps what shows nothing in the chat while the person is present", async () => {
+    let present = false
+    const b = budget(50, 100, () => present)
+    const close = (id: number) =>
+      b.run(
+        "closeForumTopic",
+        { chat_id: 1, message_thread_id: id },
+        async () => id,
+      )
+    const first = close(1)
+    const second = close(2)
+    assert.equal(await first, 1)
+    present = true
+    b.drop()
+    assert.equal(await second, 2)
+  })
 })

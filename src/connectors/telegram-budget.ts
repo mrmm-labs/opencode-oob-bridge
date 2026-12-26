@@ -91,11 +91,14 @@ export class SendBudget {
     lane.blockedUntil = Math.max(lane.blockedUntil, this.now() + seconds * 1000)
   }
 
-  /** Drops every queued call: their callers get a `Muted` error. */
+  /** Drops every queued call that would show something: their callers get a `Muted` error. */
   drop(): void {
     for (const lane of this.lanes.values())
-      for (const item of lane.queue.splice(0))
+      lane.queue = lane.queue.filter((item) => {
+        if (!VISIBLE.test(item.method)) return true
         for (const w of item.waiters) w.reject(new Muted())
+        return false
+      })
   }
 
   private merge(
@@ -177,7 +180,7 @@ export class SendBudget {
             continue
           }
           const item = lane.queue.shift()!
-          if (this.muted()) {
+          if (this.muted() && VISIBLE.test(item.method)) {
             for (const w of item.waiters) w.reject(new Muted())
             continue
           }
