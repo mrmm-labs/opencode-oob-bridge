@@ -661,6 +661,14 @@ async function boot(
     },
   })
   control.core = core
+  const approvals = new ApprovalService({
+    cfg: () => cfg.approvals,
+    dir,
+    keys: new KeychainStore(),
+    connectors: () => bridge.connectors(),
+    away: () => router.away(),
+    app: () => cfg.miniApp.url,
+  })
   const sb = await startSb({
     cfg,
     actions: bridge.actions,
@@ -671,6 +679,9 @@ async function boot(
     dir,
     chats: () => bridge.chatSessions(),
     excluded: (s, asked) => bridge.excluded(s, asked),
+    gate: (action, decision) =>
+      approvals.gate({ action, decision }).kind === "allow",
+    canReply: () => host.canReplyForm?.() ?? true,
   })
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
@@ -681,14 +692,6 @@ async function boot(
   await core.start()
   const link = startLink({ cfg, core, edge })
   control.link = link
-  const approvals = new ApprovalService({
-    cfg: () => cfg.approvals,
-    dir,
-    keys: new KeychainStore(),
-    connectors: () => bridge.connectors(),
-    away: () => router.away(),
-    app: () => cfg.miniApp.url,
-  })
   core.approvals = approvals
   bridge.setPermissionGate((o) => approvals.gate(o))
   control.approvals = approvals

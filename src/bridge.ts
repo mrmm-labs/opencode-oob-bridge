@@ -4731,6 +4731,11 @@ export class Bridge {
     return { outcome: "applied", out: { ok: true, text: `Answered: ${given}` } }
   }
 
+  /** Under `sb` an edit is only denied away from the Mac: its diff is shown nowhere else. */
+  rejectOnly(p: Pending): boolean {
+    return this.cfg.transport === "sb" && p.action === "edit"
+  }
+
   /** What a channel may answer to a permission, by `permissions.remote`. */
   private permissionChoices(): Array<"once" | "always" | "reject"> {
     if (!this.host.replyPermission) return []
@@ -4762,6 +4767,11 @@ export class Bridge {
         out: no(
           `#${p.id}: ${decision === "always" ? "Always needs permissions.remote: all" : "permissions can only be answered in the OpenCode TUI"}.`,
         ),
+      }
+    if (decision !== "reject" && this.rejectOnly(p))
+      return {
+        outcome: "refused",
+        out: no(`#${p.id}: the change is not shown. Answer at the Mac.`),
       }
     const refusal =
       decision === "reject" ? undefined : this.notShown(p.id, via.id)

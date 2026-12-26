@@ -336,7 +336,8 @@ export class Views {
           id: p.id,
           title: this.text(p.title),
           askedAt: p.askedAt,
-          detail: this.whole(p) ? p.request : undefined,
+          detail:
+            this.whole(p) && !bridge.rejectOnly(p) ? p.request : undefined,
         })),
     }
   }
