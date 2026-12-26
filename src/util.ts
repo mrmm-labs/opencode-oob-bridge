@@ -1,3 +1,7 @@
+/** Said wherever suspended sessions are listed while the database could not be asked. */
+export const STUCK_UNKNOWN =
+  "Suspended sessions could not be checked: sqlite3 is missing or failed."
+
 export const truncate = (s: string, n: number) =>
   s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s
 

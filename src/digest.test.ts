@@ -23,6 +23,7 @@ async function rig(
     digest?: unknown
     start?: number
     stuck?: () => Array<{ id: string; label: string; pending: number }>
+    stuckUnknown?: boolean
   } = {},
 ) {
   const tg = await fakeTelegram()
@@ -70,7 +71,7 @@ async function rig(
     undefined,
     log,
   )
-  if (o.stuck) bridge.onStuck(o.stuck)
+  if (o.stuck) bridge.onStuck(o.stuck, () => o.stuckUnknown === true)
   bridge.start()
   const ev = (type: string, data: Record<string, unknown> = {}) =>
     bridge.onEvent({
@@ -198,6 +199,21 @@ describe("the digest", () => {
     await e.bridge.digestTick()
     const d = await e.tg.waitFor(() => digests(e)[0])
     assert.match(d.text, /Nothing to report/)
+    await e.done()
+  })
+
+  it("says when suspended sessions could not be checked, and is not sent for that alone", async () => {
+    const o = { quiet, start: day(1, 8), stuck: () => [], stuckUnknown: true }
+    const r = await rig({ ...o, digest: true })
+    assert.match(r.bridge.digestPreview().text, /could not be checked/)
+    await r.bridge.digestTick()
+    await sleep(100)
+    assert.equal(digests(r).length, 0)
+    await r.done()
+    const e = await rig({ ...o, digest: { empty: true } })
+    await e.bridge.digestTick()
+    const d = await e.tg.waitFor(() => digests(e)[0])
+    assert.match(d.text, /Nothing to report[^]*could not be checked/)
     await e.done()
   })
 

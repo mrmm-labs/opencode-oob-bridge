@@ -88,6 +88,14 @@ After an upgrade the files on disk change at once, but the server and each TUI k
 
 Needs OpenCode 2 and Node 24 to build.
 
+Needs `sqlite3` (the command-line program, with `-json`) on the `PATH` of the OpenCode server. The
+bridge asks it, read-only, which sessions are suspended with messages waiting. Without it a
+suspended session is found only from the events the bridge saw itself, so one suspended before the
+bridge started gets no notice. `/resume`, `/oob status`, the sidebar and the digest then say that
+suspended sessions could not be checked, and the log has one `probe_failed` line for each cause. A
+resume (command, button or API) then only wakes a session the bridge saw a message wait on; for any
+other it sends nothing and says so, and a message to that session wakes it. Everything else works.
+
 `away.lock` needs `ioreg` (macOS, part of the system) or `loginctl` (Linux, part of systemd) on the
 `PATH` of the OpenCode server. Without it, or on another OS, the lock is unknown: a locked screen does
 not count as away, the other away rules still decide, and a failure is logged once per cause as
@@ -733,7 +741,7 @@ Click a row to open a list of every choice, the current one marked. The sidebar 
 | Replies | How your messages arrive: `after turn` (queue) or `immediately` (steer).      | Immediately, After turn, Default (follow `chat.delivery`). A choice is kept per session in the settings file.                          |
 | Waiting | Open questions and requests; only when there are some.                        | The open prompts, oldest first; pick one to go to its session.                                                                         |
 | Away    | Whether you count as away, instance-wide: `here · auto`, `away · on`.         | Auto (after `away.minutes` without input in any window), Away, Here.                                                                   |
-| Stuck   | Sessions suspended with messages waiting; only when there are some.           | The sessions; pick one to resume it.                                                                                                   |
+| Stuck   | Sessions suspended with messages waiting, if any; or `not known`.             | The sessions; pick one to resume it.                                                                                                   |
 | Bridge  | The owner's pid and uptime, or `offline`, or the channel that is failing.     | Restart the bridge (not the server).                                                                                                   |
 
 `sidebar` sets the size: `"full"` (default), `"compact"` or `"off"`. Compact is one line, and a

@@ -354,6 +354,7 @@ export class Remote implements Pilot {
         busy: x.busy,
       })),
       stuck: s.stuck,
+      stuckUnknown: s.stuckUnknown,
     }
   }
 }

@@ -10,6 +10,7 @@ import type { Delivery, SidebarMode } from "./config.ts"
 import { applyRouting, runCommand, sidebarMode, type App } from "./menu.ts"
 import type { Pending } from "./pending.ts"
 import type { Afk } from "./settings.ts"
+import { STUCK_UNKNOWN } from "./util.ts"
 import type { InstanceView } from "./view.ts"
 
 type Context = Plugin.Context
@@ -86,6 +87,8 @@ export type BridgeState = {
   /** Where two versions differ (installed, server, TUI). */
   versionWarnings?: string[]
   stuck: Array<{ id: string; title?: string; pending: number; since: number }>
+  /** `stuck` may miss a session: the database could not be asked. */
+  stuckUnknown?: boolean
   /** The message-core transport's lines, when it is the transport. */
   sb?: string[]
 }
@@ -150,6 +153,7 @@ function bridgeState(
     away: i.afk?.away,
     windows: i.afk?.tuis,
     stuck: i.stuck,
+    stuckUnknown: i.stuckUnknown,
     sb: i.sb,
   }
 }
@@ -242,11 +246,13 @@ export function sidebarRows(s: SidebarState): Row[] {
     value: afkValue(s.bridge),
     tone: s.bridge.away ? "warn" : "normal",
   })
-  if (s.bridge.stuck.length > 0)
+  if (s.bridge.stuck.length > 0 || s.bridge.stuckUnknown)
     rows.push({
       id: "stuck",
       label: "Stuck",
-      value: `${s.bridge.stuck.length} suspended`,
+      value: s.bridge.stuck.length
+        ? `${s.bridge.stuck.length} suspended`
+        : "not known",
       tone: "warn",
     })
   if (s.bridge.sb?.length)
@@ -285,6 +291,8 @@ export function compactParts(s: SidebarState): Part[] {
     parts.push(dot, { text: "away", tone: "warn" })
   if (s.bridge.stuck.length > 0)
     parts.push(dot, { text: `${s.bridge.stuck.length} stuck`, tone: "warn" })
+  else if (s.bridge.stuckUnknown)
+    parts.push(dot, { text: "stuck not known", tone: "warn" })
   parts.push({ text: " ▾", tone: "muted" })
   return parts
 }
@@ -406,7 +414,9 @@ export function rowDialog(s: SidebarState, row: RowId): DialogSpec {
     }
   if (row === "stuck")
     return {
-      title: "Suspended with messages waiting: pick one to resume it",
+      title: s.bridge.stuckUnknown
+        ? STUCK_UNKNOWN
+        : "Suspended with messages waiting: pick one to resume it",
       options: s.bridge.stuck.map((x) => ({
         title: short(x.title ?? x.id, 60),
         value: x.id,

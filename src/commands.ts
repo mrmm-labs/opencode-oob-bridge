@@ -23,6 +23,7 @@ import type {
 } from "./connectors/types.ts"
 import { log } from "./logger.ts"
 import type { Telemetry } from "./otel.ts"
+import { STUCK_UNKNOWN } from "./util.ts"
 
 const SESSION_COMMANDS = [
   "model",
@@ -111,6 +112,8 @@ export type CommandDeps = {
   endNight(): Promise<Outcome>
   /** Sessions with messages they are not working on. */
   stuck(): Array<{ id: string; label: string; pending: number }>
+  /** `stuck` may miss a session: the database could not be asked. */
+  stuckUnknown(): boolean
   resume(root: string): Promise<Outcome>
   /** A prompt was sent from a chat, so its turn is a remote one. */
   remote(root: string): void
@@ -410,14 +413,19 @@ export class Commands {
       return this.done(info, "applied", await this.d.resume(m.sessionKey))
     }
     const stuck = this.d.stuck()
+    const unknown = this.d.stuckUnknown()
     if (stuck.length === 0)
-      return this.done(info, "applied", yes("Nothing is stuck."))
+      return this.done(
+        info,
+        "applied",
+        yes(unknown ? STUCK_UNKNOWN : "Nothing is stuck."),
+      )
     return this.done(
       info,
       "applied",
       this.menu(
         "resume",
-        "Wake which session?",
+        "Wake which session?" + (unknown ? "\n" + STUCK_UNKNOWN : ""),
         stuck.map((s) => ({
           label: `${s.label} (${s.pending} waiting)`,
           value: s.id,
