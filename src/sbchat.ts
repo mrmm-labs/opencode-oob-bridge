@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto"
 
 import type { CardCommand } from "./bridge.ts"
 import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
+import { filterSecrets } from "./filter.ts"
 
 /** The reader of the commands that act on no session. */
 export const SESSIONLESS = "link"
@@ -71,7 +72,10 @@ export function sbChat(d: ChatDeps) {
         choices.filter((c) => c.label === l).length > 1
       const offered = new Map(
         choices.map((c) => [
-          cut(twice(c.label) ? `${c.label} (${c.value})` : c.label, MAX_OPTION),
+          cut(
+            filterSecrets(twice(c.label) ? `${c.label} (${c.value})` : c.label),
+            MAX_OPTION,
+          ),
           c.value,
         ]),
       )
@@ -93,7 +97,10 @@ export function sbChat(d: ChatDeps) {
         id,
         command,
         ok: out.ok,
-        text: cut(text || (out.ok ? "Done." : "That did not work."), MAX_TEXT),
+        text: cut(
+          filterSecrets(text) || (out.ok ? "Done." : "That did not work."),
+          MAX_TEXT,
+        ),
         ...(options ? { options } : {}),
         ...(freeText ? { free_text: true } : {}),
       })

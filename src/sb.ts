@@ -394,7 +394,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   const inOrder = (session: string, fn: () => Promise<void>) => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
-    tails.set(session, p)
+    // one failure must not stop what comes after it
+    tails.set(
+      session,
+      p.catch(() => {}),
+    )
     return p
   }
   const report = (t: TurnReport) =>
@@ -448,13 +452,17 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     let sent = false
     await inOrder(session, async () => {
       const last = shown.get(session)
-      if (!last || (await d.excluded?.(session))) return
-      await client.publish("local.opencode.session.status", {
-        session,
-        id: randomUUID(),
-        ...last,
-      })
-      sent = true
+      if (!last || (await silent(session))) return
+      try {
+        await client.publish("local.opencode.session.status", {
+          session,
+          id: randomUUID(),
+          ...last,
+        })
+        sent = true
+      } catch {
+        d.log("sb_status_failed", { session })
+      }
     })
     return sent
   }

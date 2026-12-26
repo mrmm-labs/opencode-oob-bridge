@@ -18,7 +18,9 @@ type Reply = {
   free_text?: boolean
 }
 
-async function rig(more: { agents?: number } = {}) {
+async function rig(
+  more: { agents?: number; label?: string; id?: string } = {},
+) {
   const cfg = parseConfig({
     chat: {
       deny: [{ agent: "^ops$" }],
@@ -30,7 +32,7 @@ async function rig(more: { agents?: number } = {}) {
     transport: "sb",
     sb: { module: "/m.ts", socketDir: "/s" },
   }) as Config
-  const state = { busy: false, agent: "build" }
+  const state = { busy: false, agent: "build", down: false }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
   const models = Array.from({ length: 2 }, (_, i) => ({
@@ -59,8 +61,8 @@ async function rig(more: { agents?: number } = {}) {
     switchAgent: async (id, a) => note("agent", id, a),
     switchModel: async (id, m) => note("model", id, m.id),
     agents: async () => [
-      { id: "build", label: "Build" },
-      { id: "ops", label: "Ops" },
+      { id: "build", label: more.label ?? "Build" },
+      { id: more.id ?? "ops", label: "Ops" },
       ...Array.from({ length: more.agents ?? 0 }, (_, i) => ({
         id: `a${i}`,
         label: `Agent ${i}`,
@@ -78,8 +80,10 @@ async function rig(more: { agents?: number } = {}) {
   const mod = {
     socketCore: () => ({}),
     startBridgeClient: () => ({
-      publish: async (type: string, data: Record<string, unknown>) =>
-        void published.push([type.slice(15), data]),
+      publish: async (type: string, data: Record<string, unknown>) => {
+        if (state.down) throw new Error("core is down")
+        published.push([type.slice(15), data])
+      },
       answered: async () => {},
       view: async () => [],
       stop: async () => {},
@@ -358,6 +362,39 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     ])
     assert.match(last().text, /Started shop/)
     assert.doesNotMatch(last().text, /\{topic/)
+  })
+
+  it("keeps publishing a session after a /status the core did not take", async () => {
+    const r = await rig()
+    const on = (type: string) =>
+      r.bridge.onEvent({ type, data: { sessionID: "root" } } as never)
+    const cards = () =>
+      r.published.filter(([t]) => t === "session.status").length
+    await on("session.execution.started")
+    await sleep(10)
+    r.state.down = true
+    await r.send("status")
+    r.state.down = false
+    const before = cards()
+    assert.ok(before > 0)
+    assert.equal((await r.send("status"))!.ok, true)
+    assert.ok(cards() > before)
+  })
+
+  it("takes secrets out of a reply and its options", async () => {
+    const secret = "ghp_" + "a1B2".repeat(9)
+    const r = await rig({ label: `Build ${secret}` })
+    const menu = (await r.send("agent"))!
+    const label = menu.options!.find((o) => o.includes("Build"))!
+    assert.ok(!JSON.stringify(menu).includes(secret), "the menu holds it")
+    // the masked label still picks its agent
+    const { reply } = await r.tap(menu, label)
+    assert.equal(reply!.ok, true)
+    assert.ok(!reply!.text.includes(secret), "the reply holds it")
+    // a long list is named in the text
+    const long = (await (await rig({ agents: 20, id: secret })).send("agent"))!
+    assert.match(long.text, /a19/)
+    assert.ok(!long.text.includes(secret), "the text holds it")
   })
 
   it("shows the status card again and lists the topics it keeps", async () => {
