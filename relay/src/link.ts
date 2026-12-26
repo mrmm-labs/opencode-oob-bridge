@@ -241,15 +241,20 @@ export class Link {
       if (binary) return this.refuse("frame", "binary")
       this.frame(data.toString("utf8"), ch)
     })
-    const gone = () => {
+    const gone = (code?: number) => {
       clearInterval(ping)
       if (this.socks.get(ch) !== ws) return
       this.socks.delete(ch)
       if (bridge) this.failPending()
-      log("link_down", { channel: bridge ? undefined : ch })
+      // 1000: the other end stopped on purpose.
+      log(
+        "link_down",
+        { channel: bridge ? undefined : ch },
+        code === 1000 ? "info" : "warn",
+      )
     }
     ws.on("close", gone)
-    ws.on("error", gone)
+    ws.on("error", () => gone())
   }
 
   private frame(text: string, ch: string): void {

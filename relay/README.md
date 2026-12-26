@@ -220,4 +220,4 @@ pnpm --dir relay test
 pnpm --dir relay typecheck
 ```
 
-The relay holds copies of `frame.ts` and `initdata.ts` from the bridge (`src/link/`) in `src/shared/`, so that it builds from this folder alone. `pnpm --dir relay sync` refreshes them, and a bridge test fails when they differ.
+The relay holds copies of `frame.ts`, `initdata.ts` and `logline.ts` from the bridge (`src/link/`) in `src/shared/`, so that it builds from this folder alone. `pnpm --dir relay sync` refreshes them, and a bridge test fails when they differ.

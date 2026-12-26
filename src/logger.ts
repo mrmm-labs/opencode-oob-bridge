@@ -1,7 +1,7 @@
 import { appendFile, mkdir, rename, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 
-import { levelOf, ownFields, type Level } from "./link/logline.ts"
+import { levelOf, logLine, type Level } from "./link/logline.ts"
 import { legacy, logPath } from "./paths.ts"
 import { filterSecrets } from "./filter.ts"
 
@@ -32,7 +32,7 @@ export function log(
   const path = logTarget()
   if (!path) return
   const line = filterSecrets(
-    `${JSON.stringify({ ts: new Date().toISOString(), level, svc: "opencode-oob-bridge", event, ...ownFields(fields) })}\n`,
+    `${logLine("opencode-oob-bridge", event, fields, level)}\n`,
   )
   chain = chain
     .then(async () => {

@@ -1,5 +1,5 @@
 /** One JSON line per event on stdout. Only primitives go in: never a header, a body or a URL. */
-import { levelOf, ownFields } from "./shared/logline.ts"
+import { levelOf, logLine, type Level } from "./shared/logline.ts"
 
 type Field = string | number | boolean | undefined
 
@@ -9,14 +9,10 @@ export function setSink(fn: (line: string) => void): void {
   sink = fn
 }
 
-export function log(event: string, fields: Record<string, Field> = {}): void {
-  sink(
-    JSON.stringify({
-      ts: new Date().toISOString(),
-      level: levelOf(event),
-      svc: "oob-relay",
-      event,
-      ...ownFields(fields),
-    }),
-  )
+export function log(
+  event: string,
+  fields: Record<string, Field> = {},
+  level: Level = levelOf(event),
+): void {
+  sink(logLine("oob-relay", event, fields, level))
 }

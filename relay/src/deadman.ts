@@ -167,7 +167,11 @@ export class Deadman {
   }
 
   private say(text: string): void {
-    log("alert", { kind: this.outage?.kind ?? "recovered" })
+    log(
+      "alert",
+      { kind: this.outage?.kind ?? "recovered" },
+      this.outage ? "warn" : "info",
+    )
     this.queue.push({ text, tries: 0 })
     void this.flush()
   }

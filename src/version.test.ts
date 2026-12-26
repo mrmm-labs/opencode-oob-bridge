@@ -229,6 +229,18 @@ describe("what is loaded and what is on disk", () => {
     git(dir, "commit", "-q", "-m", "x")
     git(dir, "tag", "v1.0.0")
     assert.equal((await readInstalled(dir)).describe, "v1.0.0")
+    const other = await tmp()
+    git(other, "init", "-q")
+    git(other, "commit", "-q", "--allow-empty", "-m", "y")
+    git(other, "tag", "v9.9.9")
+    process.env.GIT_DIR = join(other, ".git")
+    process.env.GIT_WORK_TREE = dir
+    try {
+      assert.equal((await readInstalled(dir)).describe, "v1.0.0")
+    } finally {
+      delete process.env.GIT_DIR
+      delete process.env.GIT_WORK_TREE
+    }
     await writeFile(join(dir, "dirty.txt"), "x")
     git(dir, "add", "dirty.txt")
     assert.equal((await readInstalled(dir)).describe, "v1.0.0-dirty")

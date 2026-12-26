@@ -143,6 +143,27 @@ describe("the link face", () => {
     await r.done()
   })
 
+  it("logs a lost link as warn, and a bridge that stops on purpose as info", async () => {
+    const r = await rig()
+    for (const end of [
+      (b: FakeBridge) => b.ws.close(1000, "stopping"),
+      (b: FakeBridge) => b.ws.close(4001, "no ack"),
+      (b: FakeBridge) => b.ws.terminate(),
+    ]) {
+      const b = await r.bridge()
+      end(b)
+      await b.waitFor(() => !r.link.up())
+    }
+    assert.deepEqual(
+      r.lines
+        .map((l) => JSON.parse(l))
+        .filter((l) => l.event === "link_down")
+        .map((l) => l.level),
+      ["info", "warn", "warn"],
+    )
+    await r.done()
+  })
+
   it("drops a replayed frame, a tampered frame and a reflected frame, and counts them", async () => {
     const r = await rig()
     const b = await r.bridge()

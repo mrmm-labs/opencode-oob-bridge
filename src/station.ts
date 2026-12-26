@@ -153,7 +153,11 @@ export class StationPanel {
         ),
       ) as { ok?: unknown; message?: unknown }
       toast = String(out.message ?? "")
-      log("station_tap", { station: e.id, ok: out.ok === true })
+      log(
+        "station_tap",
+        { station: e.id, ok: out.ok === true },
+        out.ok === true ? "info" : "warn",
+      )
       if (out.ok !== true) toast = `⚠ ${toast}`
     } catch {
       log(
