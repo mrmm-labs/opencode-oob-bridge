@@ -460,6 +460,39 @@ describe("startSb", () => {
     assert.deepEqual((await openStore(file, () => at, noop)).roots(), [])
   })
 
+  it("skips the damaged entries of its file, says so, and keeps the good ones", async () => {
+    const file = join(await mkdtemp(join(tmpdir(), "sb-open-")), "f")
+    const good = { root: "root", at: 1_000, open: { title: "T" } }
+    for (const bad of [
+      null,
+      ["x", null],
+      ["x", { root: "root", at: 1_000 }],
+      ["x", { ...good, open: null }],
+      ["x", { ...good, at: "1000" }],
+      ["x", { ...good, root: 1 }],
+      [1, good],
+    ]) {
+      await writeFile(file, JSON.stringify([bad, ["ok", good]]))
+      const logs: string[] = []
+      const s = await openStore<object>(
+        file,
+        () => 2_000,
+        (event) => void logs.push(event),
+      )
+      assert.deepEqual(
+        [s.entries(), logs],
+        [[["ok", good.open]], ["sb_open_unread"]],
+        JSON.stringify(bad),
+      )
+    }
+    let at = 2_000
+    await writeFile(file, JSON.stringify([["ok", { ...good, at: 9e15 }]]))
+    const s = await openStore(file, () => at, noop)
+    assert.equal(s.has("ok"), true, "the clock went back")
+    at += 24 * 3_600_000 + 1
+    assert.equal(s.has("ok"), false, "a date in the future still expires")
+  })
+
   it("starts the reader of a session that has an open prompt and chat off", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sb-open-"))
     const start = async () => {

@@ -597,6 +597,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         if (!last || last.closed) return failed("no open topic is recorded")
         // it may have started while this waited its turn
         if (d.busy?.(session)) return failed("the session is working")
+        if (why !== "tidy" && d.chats?.().includes(session))
+          return failed("its chat is on")
         const data = { ...last, busy: false, closed: true }
         try {
           await publish("local.opencode.session.status", {

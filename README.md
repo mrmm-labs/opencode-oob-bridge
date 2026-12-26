@@ -110,8 +110,8 @@ Everything else works. An installed copy without a `.git` does not use it.
 mise install && mise run build   # or: pnpm install && pnpm run build
 ```
 
-Put the folder where OpenCode loads plugins from (OpenCode 2 loads a directory through its
-`index.js`, and its TUI through `tui.tsx`).
+Put the folder in `~/.config/opencode/plugins/`, where OpenCode loads plugins from (OpenCode 2 loads a
+directory through its `index.js`, and its TUI through `tui.tsx`).
 
 Then copy [`oob-bridge.example.jsonc`](oob-bridge.example.jsonc) to
 `~/.config/opencode/oob-bridge.jsonc` and restart OpenCode. **Without a config file the plugin does
