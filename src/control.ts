@@ -5,7 +5,7 @@
  * TUI sends. It holds no OpenCode API of its own: the bridge, the router and
  * the settings are handed in.
  */
-import { execFile, type ExecFileException } from "node:child_process"
+import { execFile } from "node:child_process"
 
 import { enrolLink } from "./approvals/link.ts"
 import type { ApprovalService } from "./approvals/service.ts"
@@ -25,6 +25,7 @@ import {
   parseDuration,
   parseUntil,
 } from "./overnight.ts"
+import { failureLog } from "./program.ts"
 import type { Afk, SettingsStore } from "./settings.ts"
 import { traces } from "./trace.ts"
 import { formatDuration, isObject } from "./util.ts"
@@ -53,14 +54,6 @@ export type Probe = () => Promise<
   Array<{ id: string; pending: number; since: number }> | undefined
 >
 
-/** Why sqlite3 gave no answer. Never the error's message: it holds the query and the path. */
-const failure = (err: ExecFileException): string =>
-  err.code === "ENOENT"
-    ? "not found"
-    : typeof err.code === "number"
-      ? `exit ${err.code}`
-      : (err.code ?? (err.killed ? "timed out" : (err.signal ?? "failed")))
-
 /**
  * Asks OpenCode's session database, read-only, which top-level sessions have
  * `time_suspended` set and messages in their inbox. The plugin API shows
@@ -74,12 +67,7 @@ export function sqliteProbe(db: string): Probe {
     "from session_v2 s where s.time_suspended is not null and s.parent_id is null " +
     // A turn running now is not stuck, whatever time_suspended still says.
     "and not (s.time_busy is not null and (s.time_idle is null or s.time_busy > s.time_idle))"
-  const logged = new Set<string>()
-  const unknown = (reason: string): undefined => {
-    if (logged.has(reason)) return
-    logged.add(reason)
-    log("probe_failed", { program: "sqlite3", reason })
-  }
+  const unknown = failureLog("sqlite3")
   return () =>
     new Promise((resolve) => {
       execFile(
@@ -87,7 +75,7 @@ export function sqliteProbe(db: string): Probe {
         ["-readonly", "-json", db, sql],
         { timeout: 5000, maxBuffer: 1 << 20 },
         (err, stdout) => {
-          if (err) return resolve(unknown(failure(err)))
+          if (err) return resolve(unknown(err))
           try {
             const rows = JSON.parse(stdout || "[]") as Array<
               Record<string, unknown>
@@ -104,7 +92,7 @@ export function sqliteProbe(db: string): Probe {
                 })),
             )
           } catch {
-            resolve(unknown("unreadable answer"))
+            resolve(unknown())
           }
         },
       )

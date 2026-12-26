@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { sqliteProbe } from "./control.ts"
-import { flushLog } from "./logger.ts"
+import { withProgram } from "./program.test-util.ts"
 
 const hasSqlite = (() => {
   try {
@@ -36,34 +36,6 @@ describe("the suspended-session probe", { skip: !hasSqlite }, () => {
 })
 
 describe("the probe when sqlite3 cannot answer", () => {
-  /** Runs `fn` with only `script` (or nothing) as sqlite3, and gives the log lines it left. */
-  const withProgram = async (
-    script: string | undefined,
-    fn: (use: (script: string) => Promise<void>) => Promise<void>,
-  ) => {
-    const dir = await mkdtemp(join(tmpdir(), "oobb-probe-"))
-    const file = join(dir, "log.jsonl")
-    const use = (s: string) =>
-      writeFile(join(dir, "sqlite3"), "#!/bin/sh\n" + s + "\n", { mode: 0o755 })
-    if (script !== undefined) await use(script)
-    const old = {
-      PATH: process.env.PATH,
-      OPENCODE_OOB_BRIDGE_LOG: process.env.OPENCODE_OOB_BRIDGE_LOG,
-    }
-    process.env.PATH = dir
-    process.env.OPENCODE_OOB_BRIDGE_LOG = file
-    try {
-      await fn(use)
-      await flushLog()
-      const text = await readFile(file, "utf8").catch(() => "")
-      return text.split("\n").filter((l) => l.includes("probe_failed"))
-    } finally {
-      for (const [k, v] of Object.entries(old))
-        if (v === undefined) delete process.env[k]
-        else process.env[k] = v
-    }
-  }
-
   for (const [name, script, reason] of [
     ["is missing", undefined, "not found"],
     [
@@ -74,7 +46,7 @@ describe("the probe when sqlite3 cannot answer", () => {
     ["prints no JSON", "echo SECRET", "unreadable answer"],
   ] as const)
     it(`is unknown, not empty, when sqlite3 ${name}, and says why once`, async () => {
-      const lines = await withProgram(script, async () => {
+      const lines = await withProgram("sqlite3", script, async () => {
         const probe = sqliteProbe("/private-dir/o.db")
         for (let i = 0; i < 3; i++) assert.equal(await probe(), undefined)
       })
@@ -86,7 +58,7 @@ describe("the probe when sqlite3 cannot answer", () => {
     })
 
   it("logs each new cause, and an empty answer is still nothing suspended", async () => {
-    const lines = await withProgram(undefined, async (use) => {
+    const lines = await withProgram("sqlite3", undefined, async (use) => {
       const probe = sqliteProbe("/private-dir/o.db")
       assert.equal(await probe(), undefined)
       await use("exit 1")

@@ -119,7 +119,8 @@ export class Remote implements Pilot {
   }
 
   async poll(): Promise<void> {
-    if (this.polls++ % 20 === 0) await this.refreshLocal()
+    // Not awaited before the call: git may take seconds.
+    const local = this.polls++ % 20 === 0 ? this.refreshLocal() : undefined
     try {
       this.take(
         (await this.call("status", {
@@ -137,6 +138,7 @@ export class Remote implements Pilot {
         this.emit()
       }
     }
+    await local
   }
 
   private take(s: Snapshot | undefined): void {

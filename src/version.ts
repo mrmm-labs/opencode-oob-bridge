@@ -9,6 +9,7 @@ import { access, readFile, realpath } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 
 import { configPath, legacy, legacyConfigPath } from "./paths.ts"
+import { failureLog } from "./program.ts"
 import type { Drain } from "./rpc.ts"
 
 /** The install directory: the package root, one level above src/ and dist/. */
@@ -44,28 +45,40 @@ const exists = (p: string) =>
 
 export type Installed = {
   version: string
-  /** `git describe` of the install directory, when it is a checkout of its own. */
+  /** `git describe` of the install directory, when it is a checkout of its own; "unknown" when git failed. */
   describe?: string
   dir: string
 }
 
+const noGit = failureLog("git")
+
 const git = (dir: string, args: string[]) =>
   new Promise<string | undefined>((resolve) => {
     execFile("git", ["-C", dir, ...args], { timeout: 2000 }, (err, stdout) =>
-      resolve(err ? undefined : stdout.trim() || undefined),
+      resolve(err ? noGit(err) : stdout.trim() || noGit()),
     )
   })
 
-/** A directory inside someone else's repository (dotfiles, say) is not a checkout of the plugin. */
+/**
+ * Undefined for a directory that is no checkout of its own: an installed copy, also one inside someone
+ * else's repository (dotfiles, say). "unknown" for a checkout that git could not describe.
+ */
 async function describeOf(dir: string): Promise<string | undefined> {
+  if (!(await exists(`${dir}/.git`))) return undefined
   const top = await git(dir, ["rev-parse", "--show-toplevel"])
-  if (!top) return undefined
+  if (!top) return "unknown"
   const [a, b] = await Promise.all([
     realpath(top).catch(() => top),
     realpath(dir).catch(() => dir),
   ])
-  if (a !== b) return undefined
-  return git(dir, ["describe", "--tags", "--always", "--dirty"])
+  if (a !== b) {
+    // Its own .git is broken, and git went on to a repository around it.
+    noGit()
+    return "unknown"
+  }
+  return (
+    (await git(dir, ["describe", "--tags", "--always", "--dirty"])) ?? "unknown"
+  )
 }
 
 /** The package.json on disk now, and the git state of its directory. Never throws. */
