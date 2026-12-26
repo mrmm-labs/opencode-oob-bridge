@@ -275,8 +275,14 @@ describe("what is loaded and what is on disk", () => {
       assert.deepEqual(await withProgram("git", script, read(copy)), [])
       const lines = await withProgram("git", script, read(outer))
       assert.equal(lines.length, 1, lines.join("\n"))
-      const { t: _, ...line } = JSON.parse(lines[0])
-      assert.deepEqual(line, { event: "probe_failed", program: "git", reason })
+      const { ts: _, ...line } = JSON.parse(lines[0])
+      assert.deepEqual(line, {
+        level: "error",
+        svc: "opencode-oob-bridge",
+        event: "probe_failed",
+        program: "git",
+        reason,
+      })
     })
 
   it("finds the config file in use: the named one, the default, or the legacy name", async () => {
