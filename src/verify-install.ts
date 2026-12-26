@@ -216,12 +216,12 @@ export async function verify(dir: string, get: Get = fetch): Promise<Verdict> {
   }
 }
 
-if (
-  process.argv[1] &&
-  (await realpath(process.argv[1])) === fileURLToPath(import.meta.url)
-) {
+// Only Node knows whether it started this file: process.argv[1] can be another spelling of its path.
+// A Node too old to say (before 24.2) runs it: silence would exit 0, which means "same".
+if (import.meta.main !== false) {
+  const self = fileURLToPath(import.meta.url)
   const { code, text } = await verify(
-    process.argv[2] ?? fileURLToPath(new URL("..", import.meta.url)),
+    process.argv[2] ?? join(await realpath(self).catch(() => self), "..", ".."),
   )
   process.stdout.write(text + "\n")
   process.exitCode = code

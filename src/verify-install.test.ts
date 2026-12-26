@@ -4,11 +4,13 @@ import { createHash } from "node:crypto"
 import {
   mkdir,
   mkdtemp,
+  readFile,
   rm,
   symlink,
   unlink,
   writeFile,
 } from "node:fs/promises"
+import { stripTypeScriptTypes } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { describe, it, type TestContext } from "node:test"
@@ -16,6 +18,14 @@ import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
 
 import { verify, type Get } from "./verify-install.ts"
+
+/** Runs node with a time limit, and kills it after that. */
+const start = (...args: string[]) =>
+  spawnSync(process.execPath, args, {
+    encoding: "utf8",
+    timeout: 20_000,
+    killSignal: "SIGKILL",
+  })
 
 const LONG = "dist/" + "d".repeat(80) + "/" + "f".repeat(60) + ".js"
 const FILES: Record<string, string> = {
@@ -214,12 +224,48 @@ describe("verify-install", () => {
     const dir = await install(t, { ...FILES, ".git": "gitdir: elsewhere" })
     const link = join(await install(t, {}), "src")
     await symlink(fileURLToPath(new URL(".", import.meta.url)), link)
-    const r = spawnSync(
-      process.execPath,
-      ["--experimental-strip-types", join(link, "verify-install.ts"), dir],
-      { encoding: "utf8" },
+    const r = start(
+      "--experimental-strip-types",
+      join(link, "verify-install.ts"),
+      dir,
     )
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stdout, /^cannot tell: .*git checkout/)
+  })
+
+  /** An install that holds the command as JavaScript. Its .git gives an answer without a network. */
+  async function built(t: TestContext) {
+    const source = await readFile(
+      new URL("./verify-install.ts", import.meta.url),
+      "utf8",
+    )
+    const dir = await install(t, {
+      "package.json": '{"type":"module"}',
+      ".git": "gitdir: elsewhere",
+      "dist/verify-install.js": stripTypeScriptTypes(source),
+    })
+    return join(dir, "dist/verify-install.js")
+  }
+
+  for (const [how, args] of [
+    [
+      "through a symlink whose name Node keeps",
+      async (file, t) => {
+        const link = join(await install(t, {}), "link.js")
+        await symlink(file, link)
+        return ["--preserve-symlinks-main", link]
+      },
+    ],
+    ["without the .js ending", async (file) => [file.replace(/\.js$/, "")]],
+  ] as Array<[string, (file: string, t: TestContext) => Promise<string[]>]>)
+    it(`answers for its own install when started ${how}`, async (t) => {
+      const r = start(...(await args(await built(t), t)))
+      assert.match(r.stdout, /^cannot tell: .*git checkout/, `exit ${r.status}`)
+      assert.equal(r.status, 2, r.stderr)
+    })
+
+  it("does not run when it is imported, also by a script that has its path as argument", async (t) => {
+    const r = start("-e", "import(process.argv[1])", await built(t))
+    assert.deepEqual([r.status, r.stdout], [0, ""], r.stderr)
   })
 })
