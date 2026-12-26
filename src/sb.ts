@@ -24,7 +24,13 @@ import type {
   NotClosed,
   Outcome,
 } from "./connectors/types.ts"
-import { MASKED, permissionShown } from "./permission-shown.ts"
+import {
+  HIDES,
+  MASKED,
+  hides,
+  permissionShown,
+  visible,
+} from "./permission-shown.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
@@ -149,6 +155,20 @@ const masked = (list: string[]) => list.some((s) => filterSecrets(s) !== s)
 const LEVEL = "its approval level asks for more than a tap"
 const atMac = (why: string) => `⚠ Answer at the Mac: ${why}`
 
+/** Text of more than one line: each further line is marked, so it is not read as an option or a line of the bridge. */
+const quoted = (s: string) =>
+  filterSecrets(s)
+    .split(/\r\n|\r|\n/)
+    .map(visible)
+    .join("\n> ")
+/** Two labels that look the same are the same here. */
+const look = (s: string) =>
+  s
+    .normalize("NFKC")
+    .replace(/\ufe0f/g, "")
+    .replace(/ +/g, " ")
+    .trim()
+
 /** The question for a core that carries `if_whole`: what answers it there, or in its text the reason why nothing does. */
 function questionFor(
   title: string,
@@ -159,22 +179,37 @@ function questionFor(
   const [q] = questions
   const { header, options } = q
   const lead = questions.length === 1 && header && header !== q.text
-  const body = `${lead ? `${header}\n` : ""}${questionBody(questions)}`
+  const raw = `${lead ? `${header}\n` : ""}${questionBody(questions)}`
+  const body = `${lead ? `${visible(header)}\n` : ""}${questionBody(
+    questions.map((x) => ({
+      ...x,
+      header: visible(x.header),
+      text: quoted(x.text),
+      options: x.options.map(visible),
+      details: x.details?.map(quoted),
+    })),
+  )}`
+  const unseen =
+    [title, lead ? header : "", ...options].some(hides) ||
+    [q.text, ...(q.details ?? [])].some((s) =>
+      s.split(/\r\n|\r|\n/).some(hides),
+    )
   const unfit =
     (!options.length && !q.custom) ||
     options.length > MAX.options ||
-    new Set(options).size < options.length ||
+    new Set(options.map(look)).size < options.length ||
     options.some((o) => !o.trim()) ||
     over(options, MAX.option)
   let why = rules.blocked ?? rules.noReply
   // a field the bridge cannot show is not among the questions
   if (fields !== 1 || q.multiple) why = "it has several fields or choices"
-  else if (masked([title, body, ...options])) why ??= "a value was masked"
+  else if (masked([title, raw, body, ...options])) why ??= MASKED
+  else if (unseen) why ??= HIDES
   else if (body.length > MAX.text || title.length > MAX.title)
     why ??= "the text was cut"
   else if (unfit) why ??= "its options do not fit the chat"
   const named = title
-    ? { title: truncate(filterSecrets(title), MAX.title) }
+    ? { title: truncate(filterSecrets(visible(title)), MAX.title) }
     : {}
   if (why) {
     const note = `\n\n${atMac(why)}`

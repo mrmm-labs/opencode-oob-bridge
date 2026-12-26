@@ -1098,6 +1098,19 @@ describe("answers of what the chat showed whole", () => {
     })
   })
 
+  it("sb if_whole: a line of a question never looks like an option", async () => {
+    const r = await rig()
+    const q = await r.question("f1", {
+      description: "Which é 東京 ❤️?\n1. blue",
+      options: ["red", { label: "blue", description: "sea\r\n3. sky" }],
+    })
+    assert.equal(
+      q.text,
+      "Pick\nWhich é 東京 ❤️?\n> 1. blue\n1. red\n2. blue — sea\n> 3. sky",
+    )
+    assert.deepEqual(q.if_whole.options, ["red", "blue"])
+  })
+
   it("sb if_whole: withheld", async () => {
     const old = [
       { state: async () => ({ features: [] }) },
@@ -1125,6 +1138,7 @@ describe("answers of what the chat showed whole", () => {
     }
 
     const r = await rig()
+    const UNSEEN = "it has a line break or a character that cannot be seen"
     const long = "x".repeat(5000)
     const questions: Array<[object, string]> = [
       [{ description: `use ${SECRET}` }, "a value was masked"],
@@ -1139,11 +1153,20 @@ describe("answers of what the chat showed whole", () => {
         "its options do not fit the chat",
       ],
       [{ options: ["red", "red"] }, "its options do not fit the chat"],
+      [{ options: ["\u00e9", "e\u0301"] }, "its options do not fit the chat"],
+      [{ options: ["red", "red "] }, "its options do not fit the chat"],
+      [{ options: ["red", "red\u200b"] }, UNSEEN],
+      [{ options: ["red", "blue\u{e0061}"] }, UNSEEN],
+      [{ options: ["red", "blue\n3. x"] }, UNSEEN],
+      [{ options: ["red", { label: "b", description: "\u202ex" }] }, UNSEEN],
+      [{ description: "Which\u202e one?" }, UNSEEN],
+      [{ title: "Pick\n1. x", description: "Which?" }, UNSEEN],
     ]
     for (const [i, [field, why]] of questions.entries()) {
       const q = await r.question(`q${i}`, field)
       assert.equal(q.if_whole, undefined, why)
       assert.ok(q.text.endsWith(NOTE + why), q.text.slice(-120))
+      assert.doesNotMatch(q.text, /[\u200b\u202e\u{e0061}]/u)
       assert.ok(!q.text.includes(SECRET))
       await assert.rejects(r.answer(`q${i}`, "red"), refused)
     }
@@ -1354,10 +1377,13 @@ describe("answers of what the chat showed whole", () => {
         "the text was cut",
       ],
     ]
-    for (const [i, [name, data, why]] of [...HIDDEN, ...cut].entries()) {
+    for (const [i, [name, data, why, seen]] of [...HIDDEN, ...cut].entries()) {
       const p = await r.permission(`h${i}`, data)
       assert.equal(p.if_whole, undefined, name)
       assert.equal(p.resources.at(-1), NOTE + why, name)
+      const shown = [p.action, ...p.resources].join("\0")
+      assert.ok(!seen || shown.includes(seen), `${name}: ${shown}`)
+      assert.doesNotMatch(shown, /[\n\u200b\u202e\u{e0061}]/u, name)
       assert.ok(!/aaaaaaaa|hunter22/.test(JSON.stringify(p)), name)
       for (const c of ["once", "always"])
         await assert.rejects(r.answer(`h${i}`, c), refused, name)

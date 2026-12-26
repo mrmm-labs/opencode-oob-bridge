@@ -53,7 +53,7 @@ import { log } from "./logger.ts"
 import { format, isCustomized, type Kind, type Vars } from "./messages.ts"
 import { noTelemetry, type Telemetry } from "./otel.ts"
 import type { Pending, PendingStore } from "./pending.ts"
-import { permissionShown } from "./permission-shown.ts"
+import { permissionShown, visible } from "./permission-shown.ts"
 import { globToRegExp, type Router, type SessionFacts } from "./routing.ts"
 import { scrubClient } from "./scrub.ts"
 import {
@@ -2562,6 +2562,10 @@ export class Bridge {
     const id = this.store.newId()
     const { action, resources, message, input, always, why } =
       permissionShown(d)
+    // names stand next to the request, so nothing in them may pass as a part of it
+    const vars = Object.fromEntries(
+      Object.entries(r.vars).map(([k, v]) => [k, v && visible(v)]),
+    ) as Vars
     const detail = [
       `${action}: ${resources.join(", ")}`,
       action === "edit" && "Diff not shown, only the file path.",
@@ -2590,7 +2594,7 @@ export class Bridge {
     const f = this.fmt(
       "permission",
       {
-        ...r.vars,
+        ...vars,
         id,
         action,
         resources: resources.join(", "),
@@ -2609,7 +2613,7 @@ export class Bridge {
       rootSessionID: r.rootID,
       title: f.title,
       action,
-      agent: r.vars.agent,
+      agent: vars.agent,
       askedAt: this.now(),
       state: "pending",
     })
@@ -2638,9 +2642,9 @@ export class Bridge {
                   : undefined,
               ...this.card(ch, "permission", r.facts, () => ({
                 kind: "permission",
-                agent: r.vars.agent ?? "agent",
-                project: r.project,
-                session: r.title,
+                agent: vars.agent ?? "agent",
+                project: visible(r.project),
+                session: r.title && visible(r.title),
                 detail: redact(detail, this.cfg.redact),
               })),
             }),

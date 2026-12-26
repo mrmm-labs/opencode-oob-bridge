@@ -527,7 +527,7 @@ describe("a tool's input", () => {
   it("that is not known, cut or masked leaves Deny only", async () => {
     const published: Publish[] = []
     const r = await rig({ ntfy: published })
-    for (const [i, [name, data, why]] of HIDDEN.entries()) {
+    for (const [i, [name, data, why, seen]] of HIDDEN.entries()) {
       const { id, card, app } = await ask(r, `per_h${i}`, data)
       assert.deepEqual(buttons(card), ["Deny"], name)
       assert.ok(card.text.includes(why), `${name}: ${card.text}`)
@@ -535,8 +535,11 @@ describe("a tool's input", () => {
       assert.equal(published[i].actions, undefined, name)
       assert.equal(app.detail, undefined, name)
       assert.equal(app.why, why, name)
-      for (const t of [card.text, published[i].message!])
+      for (const t of [plainText(card), published[i].message!]) {
         assert.match(t, /Answer at the Mac/, name)
+        assert.ok(!seen || t.includes(seen), `${name}: ${t}`)
+        assert.doesNotMatch(t, /[\u200b\u202e\u{e0061}]/u, name)
+      }
       for (const c of ["once", "always"] as const) {
         const out = await r.bridge.answerPermissionFromClient(id, c)
         assert.equal(out.ok, false, name)
@@ -550,6 +553,20 @@ describe("a tool's input", () => {
     assert.ok(
       !/aaaaaaaa|hunter22/.test(JSON.stringify([r.tg.calls, published])),
     )
+    await r.done()
+  })
+
+  it("shows what its agent and session names hide", async () => {
+    const r = await rig()
+    r.host.session = async (id) => ({
+      id,
+      agent: "co\u202eord",
+      directory: "/w/shop",
+      title: "Fix\nit",
+    })
+    const { card } = await ask(r, "per_1", {})
+    assert.match(card.text, /co\\u202eord/)
+    assert.doesNotMatch(card.text, /\u202e|Fix\nit/)
     await r.done()
   })
 

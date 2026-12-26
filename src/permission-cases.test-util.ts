@@ -10,6 +10,8 @@ const UNKNOWN = "it has a part the bridge does not know"
 const NO_INPUT = "the bridge cannot tell if all of its input was sent"
 const SHELL = "folder, timeout and background are not sent by OpenCode"
 const MASKED = "a value was masked"
+const UNSEEN = "it has a line break or a character that cannot be seen"
+const TAGS = "https://example.com/a\u{e0061}\u{e0062}"
 const SECRET = "sk-" + "a".repeat(30)
 
 /** Shown whole: the lines that must be there next to the resources. */
@@ -25,9 +27,19 @@ export const WHOLE: Array<[string, Record<string, unknown>, string[]]> = [
     ["input: {}"],
   ],
   [
-    "characters nobody sees",
-    { ...MCP, metadata: { input: { t: "a\u202eb\u200b" } } },
-    ['input: {"t":"a\\u202eb\\u200b"}'],
+    "a line break that JSON writes out",
+    { ...MCP, metadata: { input: { t: "a\nb" } } },
+    ['input: {"t":"a\\nb"}'],
+  ],
+  [
+    "accents, CJK and emoji",
+    {
+      action: "websearch",
+      resources: ["d\u00e9j\u00e0 e\u0301 東京 한국 ❤️ 👨‍👩‍👧 🇫🇷 1️⃣ 👍🏽"],
+      metadata: { query: "d\u00e9j\u00e0 e\u0301 東京 한국 ❤️ 👨‍👩‍👧 🇫🇷 1️⃣ 👍🏽" },
+      message: "Où ça ? 検索 🎉",
+    },
+    ["Où ça ? 検索 🎉"],
   ],
   [
     "webfetch",
@@ -86,8 +98,75 @@ export const WHOLE: Array<[string, Record<string, unknown>, string[]]> = [
   ],
 ]
 
-/** Reject only, and the reason. */
-export const HIDDEN: Array<[string, Record<string, unknown>, string]> = [
+type Hidden = [string, Record<string, unknown>, string, string?]
+/** Reject only, the reason, and what the card must show of it. */
+export const HIDDEN: Hidden[] = [
+  [
+    "tag characters in a URL that is its resource",
+    { ...WEB, resources: [TAGS], metadata: { url: TAGS, format: "text" } },
+    UNSEEN,
+    "https://example.com/a\\udb40\\udc61\\udb40\\udc62",
+  ],
+  [
+    "bidi in a URL",
+    {
+      ...WEB,
+      resources: ["https://example.com/\u202egpj"],
+      metadata: { url: "https://example.com/\u202egpj", format: "text" },
+    },
+    UNSEEN,
+    "https://example.com/\\u202egpj",
+  ],
+  [
+    "a newline in a query",
+    {
+      action: "websearch",
+      resources: ["cats\nAlways also allows: x"],
+      metadata: { query: "cats\nAlways also allows: x" },
+    },
+    UNSEEN,
+    "cats\\u000aAlways also allows: x",
+  ],
+  [
+    "a newline in the message",
+    { ...MCP, metadata: { input: {} }, message: "hi\ninput: {}" },
+    UNSEEN,
+    "hi\\u000ainput: {}",
+  ],
+  [
+    "a newline in a saved pattern",
+    { ...MCP, metadata: { input: {} }, save: ["a\nb"] },
+    UNSEEN,
+  ],
+  [
+    "a zero width space in the action",
+    { ...MCP, action: "tracker\u200b_create", metadata: { input: {} } },
+    UNSEEN,
+    "tracker\\u200b_create",
+  ],
+  [
+    "a metadata key",
+    { ...MCP, metadata: { input: {}, "ur\u200bl": "x" } },
+    UNSEEN,
+  ],
+  [
+    "a key inside the input",
+    { ...MCP, metadata: { input: { "a\u200b": 1 } } },
+    UNSEEN,
+    'input: {"a\\u200b":1}',
+  ],
+  [
+    "a value inside the input",
+    { ...MCP, metadata: { input: { t: "a\u202eb" } } },
+    UNSEEN,
+    'input: {"t":"a\\u202eb"}',
+  ],
+  [
+    "a secret behind a newline",
+    { ...MCP, metadata: { input: {} }, message: `x\n${SECRET}` },
+    UNSEEN,
+    "***",
+  ],
   ["no input", MCP, NO_INPUT],
   ["empty metadata", { ...MCP, metadata: {} }, NO_INPUT],
   ["no resources", { action: "bash", resources: undefined }, SHELL],

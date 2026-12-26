@@ -86,16 +86,38 @@ const NOT_SENT = new Map<unknown, string>([
 ])
 export const MASKED = "a value was masked"
 
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Zl}\p{Zp}\p{DI}]/gu
+export const HIDES = "it has a line break or a character that cannot be seen"
+
+/**
+ * What a person cannot see or that moves other text, by Unicode property: controls, formats, surrogates, private use and
+ * unassigned (C), line and paragraph separators, default ignorables, every space but U+0020, and the few symbols and
+ * letters that are drawn blank. An emoji of the standard set is matched first, with its joiners and selectors; one
+ * spelled with tag characters is not. Built from text: the compiler's target has no `v` flag.
+ */
+const UNSEEN = new RegExp(
+  String.raw`([\p{RGI_Emoji}--\p{RGI_Emoji_Tag_Sequence}])|[\p{C}\p{Zl}\p{Zp}\p{DI}[\p{Zs}--[\u0020]]\u2800\u{1d159}\u{16fe4}\u{13441}\u{13442}]`,
+  "gv",
+)
+const swap = (s: string, to: (c: string) => string) =>
+  s.replace(UNSEEN, (c, emoji?: string) => emoji ?? to(c))
 const escaped = (s: string) =>
-  s.replace(UNSEEN, (c) =>
+  swap(s, (c) =>
     c
       .split("")
       .map((u) => `\\u${u.charCodeAt(0).toString(16).padStart(4, "0")}`)
       .join(""),
   )
+export const hides = (s: string) => escaped(s) !== s
+/** An unseen character inside or next to a secret, or its escape, can hide the secret's shape. */
+const secretIn = (s: string) =>
+  [s, escaped(s), swap(s, () => ""), swap(s, () => " ")].some(
+    (f) => filterSecrets(f) !== f,
+  )
+/** The text with what cannot be seen written out. Text without any stays as it is. */
+export const visible = (s: string) =>
+  !hides(s) ? s : secretIn(s) ? "***" : escaped(s)
 
-/** The value as one line of JSON, and whether it holds a secret; undefined when JSON cannot say all of it. */
+/** The value as one line of JSON, and whether it holds a secret or what JSON leaves unseen; undefined when JSON cannot say all of it. */
 function line(key: string, value: unknown) {
   const forms: string[] = []
   let json: string
@@ -113,10 +135,12 @@ function line(key: string, value: unknown) {
   const bare = json.replace(/\\+(u[0-9a-f]{4}|[bfnrt])?/g, (_m, c) =>
     c ? " " : "",
   )
-  const secret = [...forms, `${key}: ${json}`, shown, bare].some(
-    (s) => filterSecrets(s) !== s,
-  )
-  return { shown: secret ? `${key}: ***` : shown, secret }
+  const secret = [...forms, `${key}: ${json}`, bare].some(secretIn)
+  return {
+    shown: secret ? `${key}: ***` : shown,
+    secret,
+    unseen: hides(json),
+  }
 }
 
 export type PermissionShown = {
@@ -143,7 +167,16 @@ export function permissionShown(request: object): PermissionShown {
   let unknown =
     !named(d.action) ||
     Object.entries(d).some(([k, v]) => v !== undefined && !FIELDS.get(k)?.(v))
+  const message =
+    typeof d.message === "string" && d.message ? d.message : undefined
   let secret = false
+  let unseen = [
+    named(d.action) ? (d.action as string) : "",
+    ...resources,
+    ...save,
+    message ?? "",
+    ...parts.map(([k]) => k),
+  ].some(hides)
   const input: string[] = []
   for (const [key, value] of parts) {
     if (IN_RESOURCES.includes(key) && resources.includes(value as string))
@@ -153,6 +186,7 @@ export function permissionShown(request: object): PermissionShown {
     else {
       input.push(l.shown)
       secret ||= l.secret
+      unseen ||= l.unseen
     }
   }
   const sent = (key: string) => parts.some(([k]) => k === key)
@@ -161,21 +195,21 @@ export function permissionShown(request: object): PermissionShown {
   const why =
     d.action === "edit" || parts.some(([k]) => CHANGES.includes(k))
       ? CHANGE
-      : unknown
-        ? UNKNOWN
-        : !all
-          ? (NOT_SENT.get(d.action) ?? NO_INPUT)
-          : secret
-            ? MASKED
-            : undefined
+      : unseen
+        ? HIDES
+        : unknown
+          ? UNKNOWN
+          : !all
+            ? (NOT_SENT.get(d.action) ?? NO_INPUT)
+            : secret
+              ? MASKED
+              : undefined
   return {
-    action: named(d.action) ? (d.action as string) : "unknown",
-    resources,
-    ...(typeof d.message === "string" && d.message
-      ? { message: d.message }
-      : {}),
+    action: named(d.action) ? visible(d.action as string) : "unknown",
+    resources: resources.map(visible),
+    ...(message ? { message: visible(message) } : {}),
     input,
-    always: save.every(named) ? save : [],
+    always: save.every(named) ? save.map(visible) : [],
     ...(why ? { why } : {}),
   }
 }
