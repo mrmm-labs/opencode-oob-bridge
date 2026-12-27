@@ -29,10 +29,10 @@ Finish line B: every bridge operation goes through the core. Each code task foll
 
 ## 4. Questions in the chat
 
-- [ ] 4.1 (trip) Write the failing tests for several fields, an answer at the terminal in between, a restart in between, a late answer and a field that cannot be shown. Verify: `src/sb-forms.test.ts`.
-- [ ] 4.2 (trip) Ask the fields one after the other and answer the host once. Verify: `src/sb-forms.test.ts`.
-- [ ] 4.3 (trip) Write the failing tests for several choices, with a property test over option lists and typed numbers: what reaches the host is always among the options shown. Verify: `src/sb-forms.test.ts`.
-- [ ] 4.4 (trip) Take numbers for several choices. Verify: `src/sb-forms.test.ts`.
+- [x] 4.1 (trip) Write the failing tests for several fields, an answer at the terminal in between, a restart in between, a late answer and a field that cannot be shown. Verify: `src/sb-forms.test.ts`.
+- [x] 4.2 (trip) Ask the fields one after the other and answer the host once. Verify: `src/sb-forms.test.ts`.
+- [x] 4.3 (trip) Write the failing tests for several choices, with a property test over option lists and typed numbers: what reaches the host is always among the options shown. Verify: `src/sb-forms.test.ts`.
+- [x] 4.4 (trip) Take numbers for several choices. Verify: `src/sb-forms.test.ts`.
 - [ ] 4.5 (trip) Write the failing tests for `sb.unattended`, then add it. Check first that the host lets a plugin close a form. Verify: `src/sb-forms.test.ts`.
 
 ## 5. Proof

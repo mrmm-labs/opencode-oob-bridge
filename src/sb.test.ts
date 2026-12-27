@@ -1455,13 +1455,10 @@ describe("answers of what the chat showed whole", () => {
     assert.deepEqual(r.calls, [])
   })
 
-  it("sb if_whole: several fields or a long answer", async () => {
+  it("sb if_whole: a field that cannot be shown or a long answer", async () => {
     const r = await rig()
-    const why = NOTE + "it has several fields or choices"
-    const more = { key: "r", type: "string", title: "Why", options: ["x"] }
+    const why = NOTE + "it has a field this chat cannot show"
     for (const [id, field, extra] of [
-      ["f1", {}, [more]],
-      ["f2", { type: "multiselect" }, []],
       // a field the bridge cannot show
       ["f3", {}, [{ key: "n", type: "number", title: "How many" }]],
     ] as const) {

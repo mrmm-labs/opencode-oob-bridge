@@ -233,7 +233,7 @@ type FormOption =
     }
 
 /** OpenCode 2.3 sends options as { value, label, description }; older or other shapes are read too. */
-type FormField = {
+export type FormField = {
   key?: string
   type?: string
   title?: string
@@ -243,6 +243,8 @@ type FormField = {
   enum?: FormOption[]
   multiple?: boolean
   custom?: boolean
+  hidden?: boolean
+  when?: unknown[]
 }
 
 /** The OpenCode 2 events the bridge reads; payloads per @opencode/client generated types. */
