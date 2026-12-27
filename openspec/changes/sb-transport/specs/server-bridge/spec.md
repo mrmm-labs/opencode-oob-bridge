@@ -160,3 +160,36 @@ Under `sb`, the bridge SHALL NOT call a chat service itself. A feature of direct
 
 - **WHEN** a command or event is added to direct mode and has no row
 - **THEN** the check in CI fails and names it (`src/sb-parity.test.ts`)
+
+### Requirement: One command runs a feature the way an operator uses it
+
+The parity table SHALL also be the feature list: each row SHALL name how an operator reaches the feature, its source files and its full-path run. `pnpm run verify <feature>`, or `changed` for every touched feature, SHALL run it through the real host program, this bridge, the core and the chat plugin. Only the model and the chat service MAY be stand-ins, and the output SHALL name them.
+
+#### Scenario: The output can be shown in public
+
+- **WHEN** a run ends
+- **THEN** the output names the commit of this repository, each feature and its result, and holds no path, address, token or name from another repository (`src/ci/verify.test.ts`)
+
+#### Scenario: The core is not there
+
+- **WHEN** the command runs without the core or the chat plugin, a run is skipped, or changed files are not committed
+- **THEN** it fails with the reason and prints no passed run (`src/ci/verify.test.ts`)
+
+### Requirement: A touched feature without a run fails CI
+
+A pull request SHALL show a passed run of every feature it touches, made on its head commit. CI SHALL fail otherwise.
+
+#### Scenario: A touched feature without a run
+
+- **WHEN** a pull request changes a file of a feature and its description has no passed run of that feature for the head commit
+- **THEN** CI fails and names the feature (`src/ci/verify.test.ts`)
+
+#### Scenario: A run of an older commit
+
+- **WHEN** the description holds a passed run and a commit is added afterwards
+- **THEN** CI fails until the run is repeated (`src/ci/verify.test.ts`)
+
+#### Scenario: A file without a feature
+
+- **WHEN** a source file is changed that no row names
+- **THEN** CI fails and names the file (`src/ci/verify.test.ts`)

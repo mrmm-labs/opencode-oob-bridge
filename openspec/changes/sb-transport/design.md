@@ -32,11 +32,15 @@ This change serves **finish line B: every bridge operation goes through the core
 - **An answer that does not fit is asked again under a new id.** The core closes a question at its first answer, so a second answer to the old id never arrives.
 - **All fields are checked before the first step.** Otherwise the operator answers two steps and learns at the third that the form cannot be finished.
 - **`sb.unattended` only ever closes or rejects.** It never answers for the operator.
+- **One list, one command, the rig that exists.** The parity table gets three columns instead of a second list. `verify` starts the end-to-end tests of the core's repository with this checkout; it has no tests of its own. Those tests use a stand-in for the host today, so the real host program with a stand-in model comes first (task 2.4).
+- **The run is shown in the pull request.** This repository is public and the core's is not, so CI here cannot run the core. It checks that the output is there, for the head commit and for every touched feature. Where the core cannot be built, the same command runs in the core's CI on a pushed commit.
+- **"Tested" and "used" are different words.** A run with a stand-in chat service is tested. A feature is called used only after a run on a real chat (tasks 5.2 and 5.3).
 
 ## Risks
 
 - The host may not let a plugin close a form. Then `sb.unattended` interrupts the turn with the reason instead; task 4.5 checks this first.
 - An older core loses replies with the place field. The core is released first, the bridge last.
+- A run in a pull request is pasted by its author, so CI proves that it is there, not that it is true. The core's CI runs the same tests again on the commit it pins, before a release is used.
 
 ## Not here
 
