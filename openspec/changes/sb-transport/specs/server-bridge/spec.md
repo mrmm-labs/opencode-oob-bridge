@@ -84,3 +84,79 @@ When the core refuses the bridge because another bridge already serves it, the b
 
 - **WHEN** the bridge restarts and connects to the same core
 - **THEN** it is accepted and serves its sessions (`src/sb-machines.test.ts`)
+
+### Requirement: A question with several fields is asked in the chat step by step
+
+Under `sb`, with a core that carries `if_whole`, the bridge SHALL ask a form with several fields as one question after another. Each step SHALL have its own id, SHALL say which step it is and how many there are, and SHALL follow every rule of a single question. The host SHALL get one answer, after the last step, with a value for every field. A step SHALL be kept with its form, and SHALL NOT be recognised by the shape of its id.
+
+#### Scenario: Three fields
+
+- **WHEN** a form has three fields and each step is answered
+- **THEN** three questions are published one after the other and the host is called once with three values (`src/sb-forms.test.ts`)
+
+#### Scenario: Answered at the terminal in between
+
+- **WHEN** the form is answered or cancelled at the terminal after the first step
+- **THEN** the open step is closed, no further step is published, and the host gets no answer from the chat (`src/sb-forms.test.ts`)
+
+#### Scenario: A restart in between
+
+- **WHEN** the bridge restarts after the first step
+- **THEN** the first value is kept and the open step can still be answered (`src/sb-forms.test.ts`)
+
+#### Scenario: A late answer to an earlier step
+
+- **WHEN** an answer arrives for a step that is already answered
+- **THEN** it changes nothing and the sender is told that the question is closed (`src/sb-forms.test.ts`)
+
+#### Scenario: One field cannot be shown
+
+- **WHEN** one field of the form is masked, too long, holds a character that cannot be seen, or is of a kind the bridge cannot show
+- **THEN** no step is published and the question names the reason, as for a single question (`src/sb-forms.test.ts`)
+
+### Requirement: Several choices are typed as numbers
+
+Under `sb`, a field that takes several choices SHALL be shown as a numbered list without buttons, with the words that say how to answer. The answer SHALL be numbers with commas between them. An answer with a number that is not in the list SHALL be refused with a reason, SHALL choose nothing, and the question SHALL stay answerable. Own text SHALL count only where the field allows it.
+
+#### Scenario: Two of four
+
+- **WHEN** the answer is `1,3`
+- **THEN** the host gets the first and the third option (`src/sb-forms.test.ts`)
+
+#### Scenario: A number outside the list
+
+- **WHEN** a list has four options and the answer is `1,9`
+- **THEN** the host is not called, the sender reads why, and a second answer `1,3` is accepted (`src/sb-forms.test.ts`)
+
+### Requirement: A machine without a terminal does not wait for one
+
+The bridge SHALL read `sb.unattended`, `false` when absent. When it is `true`, a question the chat cannot carry SHALL be closed at the host and the session SHALL be told the reason, so that the agent can ask in another way. A permission the chat cannot carry SHALL be rejected with the reason, and SHALL NOT be allowed.
+
+#### Scenario: A question too long for the chat
+
+- **WHEN** `sb.unattended` is `true` and a question does not fit the chat
+- **THEN** the form is closed, the session gets the reason, and the chat gets one line about it (`src/sb-forms.test.ts`)
+
+#### Scenario: A permission that cannot be shown whole
+
+- **WHEN** `sb.unattended` is `true` and a permission cannot be shown whole
+- **THEN** it is rejected with the reason (`src/sb-forms.test.ts`)
+
+#### Scenario: Not set
+
+- **WHEN** `sb.unattended` is absent
+- **THEN** the question waits at the terminal as before (`src/sb-forms.test.ts`)
+
+### Requirement: No operation goes around the core
+
+Under `sb`, the bridge SHALL NOT call a chat service itself. A feature of direct mode SHALL have a row in the parity table that names its test under `sb`, or the reason why it is limited.
+
+#### Scenario: A call to a chat service
+
+- **WHEN** every feature of the parity table runs under `sb` and calls to chat services are recorded
+- **THEN** there is none (`src/sb-parity.test.ts`)
+
+#### Scenario: A new direct feature without a row
+
+- **WHEN** a command or event is added to direct mode and has no row
+- **THEN** the check in CI fails and names it (`src/sb-parity.test.ts`)
