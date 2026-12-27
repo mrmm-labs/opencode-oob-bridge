@@ -60,7 +60,7 @@ export function sbChat(d: ChatDeps) {
     command: string,
     out: Outcome | undefined,
   ) => {
-    if (!out) return
+    out ??= { ok: false, text: "This command does not run here." }
     // no topic links here: the session is named
     let text = out.text.replace(/\{topic:([^}]*)\}/g, "$1")
     let options: string[] | undefined
@@ -127,6 +127,7 @@ export function sbChat(d: ChatDeps) {
   }
 
   return {
+    reply,
     async command(c: {
       session: string
       name: string

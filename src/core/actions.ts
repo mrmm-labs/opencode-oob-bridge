@@ -52,7 +52,10 @@ export type ActionDeps = {
 }
 
 /** Thrown when a rule refuses an action before the host is called. */
-export class Refused extends Error {}
+export class Refused extends Error {
+  /** The message core does not hand a refused event on again. */
+  readonly refused = true
+}
 
 export const ACTIONS = [
   "answer",

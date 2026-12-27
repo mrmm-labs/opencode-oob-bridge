@@ -11,7 +11,7 @@
 
 Finish line B: every bridge operation goes through the core. Each code task follows its failing test. The core side is specified in the core's repository and is released first. "Trip" marks what is needed first.
 
-- [ ] 2.1 (trip) Write the failing check that every handler of an event from the core ends in an effect or a reason; list the handlers it finds today. Verify: `src/sb-refusal.test.ts`.
+- [x] 2.1 (trip) Write the failing check that every handler of an event from the core ends in an effect or a reason; list the handlers it finds today. Verify: `src/sb-refusal.test.ts`.
 - [ ] 2.2 (trip) Write the check that a direct feature has a row in the parity table, and the one that no chat service is called under `sb`. Verify: `src/sb-parity.test.ts`.
 - [ ] 2.3 (trip) Write the failing full-path tests in the core's repository, with real bridge, core and chat plugin: session and message, reply, stop, status, question with one choice, typed text, several fields, several choices, permission once and reject, offline notice, two machines. Verify: the core's end-to-end job.
 - [ ] 2.4 (trip) Start the real host program with a stand-in model in those tests instead of the stand-in host. Verify: the core's end-to-end job.
@@ -19,7 +19,7 @@ Finish line B: every bridge operation goes through the core. Each code task foll
 
 ## 3. Several machines
 
-- [ ] 3.1 (trip) Give each handler found in 2.1 its reason. Verify: `src/sb-refusal.test.ts`.
+- [x] 3.1 (trip) Give each handler found in 2.1 its reason. Verify: `src/sb-refusal.test.ts`.
 - [ ] 3.2 (trip) Write the failing tests for the place of an answer, with a core that knows the place and one that does not. Verify: `src/sb-commands.test.ts`.
 - [ ] 3.3 (trip) Send the place with every reply, menu steps and follow-ups included (written in #259; prove it here). Verify: `src/sb-commands.test.ts`.
 - [ ] 3.4 Write the failing tests with two bridges: own sessions only, `resume`, `digest` and `night` answered or refused with a reason, a repeated id carried out once. Verify: `src/sb-machines.test.ts`.

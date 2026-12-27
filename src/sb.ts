@@ -15,7 +15,7 @@ import type { Config } from "./config.ts"
 import { filterSecrets } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
 import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
-import type { Actions } from "./core/actions.ts"
+import { Refused, type Actions } from "./core/actions.ts"
 import { resolveAnswer, type Question } from "./inbound.ts"
 import type {
   CloseResult,
@@ -402,7 +402,8 @@ export function sbHost(
       const o = open.get(id)
       if (!o) return "gone"
       if (o.kind === "permission" && choice === "reject") {
-        if (!CHOICES[remote].includes(choice)) throw bad("choice")
+        if (!CHOICES[remote].includes(choice))
+          throw refuse("permissions.remote is off")
         await actions.replyPermission(o.session, id, choice)
         return "ok"
       }
@@ -881,7 +882,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           return
         }
       }
-      if (session === SESSIONLESS) throw bad("session")
+      if (session === SESSIONLESS)
+        return chats.reply(session, "message", {
+          ok: false,
+          text: "Not delivered: this message names no session. Write in a session's topic.",
+        })
       const busy = d.busy?.(session)
       try {
         // the core's own notices of a delivery go in whatever the chat says
@@ -893,6 +898,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         await plainHost.message(m)
       } catch (err) {
         if (m.id) await chats.receipt(session, m.id, "failed")
+        if (err instanceof Refused)
+          await files.notice(session, `⚠ Not delivered: ${err.message}`)
         throw err
       }
       if (m.id)
@@ -919,7 +926,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         }
         return await plainHost.answer(a)
       } catch (err) {
-        const { why } = err as { why?: string }
+        const why =
+          err instanceof Refused ? err.message : (err as { why?: string }).why
         if (why) await files.notice(a.session, atMac(why))
         throw err
       }
