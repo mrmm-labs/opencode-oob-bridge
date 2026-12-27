@@ -23,7 +23,7 @@ Finish line B: every bridge operation goes through the core. Each code task foll
 - [ ] 3.4 Write the failing tests with two bridges: own sessions only, `resume`, `digest` and `night` answered or refused with a reason, a repeated id carried out once. Verify: `src/sb-machines.test.ts`.
 - [ ] 3.5 Make 3.4 pass. Verify: `src/sb-machines.test.ts`.
 - [ ] 3.6 Write the failing tests for a refused second bridge and for a reconnect after a restart. Verify: `src/sb-machines.test.ts`.
-- [ ] 3.7 Show the core's refusal in the status. Verify: `src/sb-machines.test.ts`.
+- [ ] 3.7 Send the kept id in the label and show the core's refusal in the status. Verify: `src/sb-machines.test.ts`.
 
 ## 4. Questions in the chat
 
