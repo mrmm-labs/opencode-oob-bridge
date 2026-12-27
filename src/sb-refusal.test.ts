@@ -29,6 +29,8 @@ type Over = {
   bare?: boolean
   /** Of an OpenCode that takes no answer to a permission. */
   noPermissions?: boolean
+  /** Of a bridge that has no way to send files or lines to the chat. */
+  noOutlet?: boolean
   dir?: string
 }
 
@@ -42,7 +44,11 @@ async function rig(o: Over = {}) {
     transport: "sb",
     sb: { module: "/m.ts", socketDir: "/s" },
   }) as Config
-  const state = { agent: "build", fail: undefined as Error | undefined }
+  const state = {
+    agent: "build",
+    fail: undefined as Error | undefined,
+    noNotice: false,
+  }
   const did: unknown[][] = []
   const note = async (...a: unknown[]) => {
     if (state.fail) throw state.fail
@@ -83,8 +89,11 @@ async function rig(o: Over = {}) {
   const mod = {
     socketCore: () => ({ state: async () => ({ features: ["if_whole"] }) }),
     startBridgeClient: () => ({
-      publish: async (type: string, data: Record<string, unknown>) =>
-        void published.push([type.replace("local.opencode.", ""), data]),
+      publish: async (type: string, data: Record<string, unknown>) => {
+        if (state.noNotice && type.endsWith("session.notice"))
+          throw new Error("core is down")
+        published.push([type.replace("local.opencode.", ""), data])
+      },
       answered: async () => {},
       view: async () => [],
       stop: async () => {},
@@ -112,7 +121,7 @@ async function rig(o: Over = {}) {
     schedule: () => () => {},
     dir: o.dir,
   }))!
-  bridge.onFiles(sb.files)
+  if (!o.noOutlet) bridge.onFiles(sb.files)
   bridge.onTurn((t) => sb.turn(t))
   assert.equal((await bridge.setChat("root", true)).ok, true)
   await sb.chat("root", true)
@@ -283,6 +292,10 @@ const CASES: Record<string, Record<string, Case>> = {
       over: { bare: true },
       run: (r) => command(r, "status"),
     },
+    "card diff, no outlet": {
+      over: { noOutlet: true },
+      run: (r) => command(r, "diff", { card: true }),
+    },
     ...Object.fromEntries(
       ["diff", "continue", "qa", "update", "stop"].flatMap((name) => [
         [`card ${name}`, { run: (r: Rig) => command(r, name, { card: true }) }],
@@ -349,6 +362,35 @@ describe("sb: what the bridge cannot do is said", () => {
       assert.equal("session" in d, false)
       assert.ok(d.text)
     }
+  })
+
+  it("marks a refusal as told only when its notice was delivered", async () => {
+    const refused = {
+      message: (r: Rig) => (ops(r), message(r)),
+      "delivery state": (r: Rig) => (ops(r), lostFile(r)),
+      "answer, not offered": (r: Rig) => answer(r, "f1", "green"),
+      "answer, chat.deny": (r: Rig) => (ops(r), answer(r, "p1", "once")),
+    }
+    for (const [what, run] of Object.entries(refused))
+      for (const noNotice of [false, true]) {
+        const r = await rig()
+        r.state.noNotice = noNotice
+        await assert.rejects(run(r), (e: { refused?: boolean }) => {
+          assert.equal(e.refused, true, what)
+          assert.equal("told" in e && e.told, !noNotice, what)
+          return true
+        })
+      }
+  })
+
+  it("does not speak of a refused delivery state as a message the operator typed", async () => {
+    const r = await rig()
+    ops(r)
+    await assert.rejects(lostFile(r))
+    const [type, d] = r.published.at(-1)!
+    assert.equal(type, "session.notice")
+    assert.doesNotMatch(String(d.text), /Not delivered/)
+    assert.match(String(d.text), /session could not be told .*file.*chat\.deny/)
   })
 
   // The two silences on purpose.
