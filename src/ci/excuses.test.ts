@@ -8,7 +8,7 @@ const SELF = "src/ci/excuses.test.ts"
 
 // A comment that excuses a shortcut, or switches a linter off without naming the rule. The limit belongs in an issue.
 const EXCUSE =
-  /(?:^|\s)(?:\/\/+|\/?\*+|#+|<!--)\s*(?:(?:shortcut|sleep-ok)\s*:|(?:nolint|noqa|(?:eslint|oxlint)-disable(?:-next-line|-line)?)\s*(?:\*\/)?\s*$)/i
+  /(?:^|[\s{;])(?:\/\/+|\/?\*+|#+|<!--)\s*(?:(?:shortcut|sleep-ok)\s*:|(?:nolint|noqa|(?:eslint|oxlint)-disable(?:-next-line|-line)?)\s*(?:--|\*\/|$))/i
 
 const excuses = (text: string) =>
   text.split("\n").flatMap((line, i) => (EXCUSE.test(line) ? [i + 1] : []))
@@ -23,6 +23,13 @@ describe("excuse comments", () => {
       "// oxlint-disable-next-line",
     ]
     for (const line of bad) assert.deepEqual(excuses("ok\n" + line), [2], line)
+    const more = [
+      "// eslint-disable-next-line -- too long",
+      "{/* eslint-disable */}",
+      "<!-- eslint-disable -->",
+      "x();// noqa",
+    ]
+    for (const line of more) assert.deepEqual(excuses(line), [1], line)
     const good = [
       "// eslint-disable-next-line no-control-regex",
       "const shortcut: string = key",
