@@ -8,18 +8,18 @@ This change serves **finish line B: every bridge operation goes through the core
 
 ## Names used by all four specs
 
-| Name | Meaning |
-|---|---|
-| central core | the one core that reads the chat |
-| machine | one bridge, its core and its host; `instance` in the core's code, `<instance>:<session>` as a label |
-| `place: "general"` | the command was typed in General, and its answer goes there |
-| asked, answered | `local.opencode.question.asked` and `.answered`, `local.opencode.permission.asked` and `.answered` |
-| `if_whole` | what may answer a prompt when the chat shows all of it |
-| offered, withheld | a prompt that the chat may answer; one that it may not, with the reason |
-| refused | a command, message or answer that was not carried out, with a reason for its sender |
-| undeliverable | a reply or tap that reached no machine; found by the central core, which says so in the place where it was typed |
-| offline | a linked machine that is not connected; the central core says so once |
-| step | one field of a form, asked as a question of its own |
+| Name               | Meaning                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| central core       | the one core that reads the chat                                                                                 |
+| machine            | one bridge, its core and its host; `instance` in the core's code, `<instance>:<session>` as a label              |
+| `place: "general"` | the command was typed in General, and its answer goes there                                                      |
+| asked, answered    | `local.opencode.question.asked` and `.answered`, `local.opencode.permission.asked` and `.answered`               |
+| `if_whole`         | what may answer a prompt when the chat shows all of it                                                           |
+| offered, withheld  | a prompt that the chat may answer; one that it may not, with the reason                                          |
+| refused            | a command, message or answer that was not carried out, with a reason for its sender                              |
+| undeliverable      | a reply or tap that reached no machine; found by the central core, which says so in the place where it was typed |
+| offline            | a linked machine that is not connected; the central core says so once                                            |
+| step               | one field of a form, asked as a question of its own                                                              |
 
 ## Decisions
 
