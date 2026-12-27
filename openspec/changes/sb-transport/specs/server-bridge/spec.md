@@ -59,7 +59,7 @@ Under `sb`, several machines can receive the same command. The bridge SHALL answ
 
 ### Requirement: What the bridge cannot do is said
 
-Under `sb`, a command, message or answer from the chat that the bridge does not carry out SHALL be reported to the core with a reason the sender can read. No path SHALL end without either an effect or a reason.
+Under `sb`, a command, message or answer from the chat that the bridge does not carry out SHALL be reported to the core with a reason the sender can read. The refusal of a command without a session SHALL be its `local.opencode.command.reply`, with the reason as text. No path SHALL end without either an effect or a reason.
 
 #### Scenario: A message for a session that is gone
 
@@ -73,7 +73,7 @@ Under `sb`, a command, message or answer from the chat that the bridge does not 
 
 ### Requirement: One bridge for one core
 
-When the core refuses the bridge because another bridge already serves it, the bridge SHALL show the core's reason in its status and SHALL NOT start a direct channel. The bridge SHALL publish from one process for as long as it runs, because the core tells bridges apart by their process. It SHALL be accepted again after a restart, once the old process has ended.
+When the core refuses the bridge because another bridge already serves it, the bridge SHALL show the core's reason in its status and SHALL NOT start a direct channel. The bridge SHALL publish, set the chat state, read and acknowledge from one process for as long as it runs, because the core tells bridges apart by their process. It SHALL be accepted again after a restart, once the old process has ended.
 
 #### Scenario: A second bridge
 
@@ -107,7 +107,7 @@ Under `sb`, with a core that carries `if_whole`, the bridge SHALL ask a form wit
 #### Scenario: A late answer to an earlier step
 
 - **WHEN** an answer arrives for a step that is already answered
-- **THEN** it changes nothing and the sender is told that the question is closed (`src/sb-forms.test.ts`)
+- **THEN** it changes nothing: the host is not called and no step is published again; the core drops such an answer without a message (`src/sb-forms.test.ts`)
 
 #### Scenario: One field cannot be shown
 
@@ -136,6 +136,11 @@ The bridge SHALL read `sb.unattended`, `false` when absent. When it is `true`, a
 
 - **WHEN** `sb.unattended` is `true` and a question does not fit the chat
 - **THEN** the form is closed, the session gets the reason, and the chat gets one line about it (`src/sb-forms.test.ts`)
+
+#### Scenario: A later step that never reached the chat
+
+- **WHEN** `sb.unattended` is `true` and a step after the first has no answer 12 hours after it was published, for example because the core withheld it
+- **THEN** the form is closed at the host and the session gets the reason; a restart does not start the 12 hours again (`src/sb-forms.test.ts`)
 
 #### Scenario: A permission that cannot be shown whole
 
