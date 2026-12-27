@@ -1,0 +1,52 @@
+name: pr-conflict
+
+# GitHub starts no pull_request workflow while a PR conflicts with its base, so ci stays silent; pull_request_target
+# still fires, and this job says why. It reads only the PR's mergeable state: no checkout, no PR code.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: "pr-conflict-${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+jobs:
+  mergeable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: fail when the PR conflicts with its base
+        # curl, grep and sed only, so the step needs nothing the runner may lack; an API failure warns and passes,
+        # so the notice itself can never block a merge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          get() {
+            for try in 1 2 3; do
+              curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$REPO/pulls/$PR" && return 0
+              sleep 2
+            done
+            return 1
+          }
+          field() { grep -o "\"$1\": *[^,}]*" | head -1 | sed 's/^[^:]*: *//; s/"//g'; }
+          for i in $(seq 12); do
+            if ! pr=$(get); then
+              echo "::warning::could not read the PR from the GitHub API; the conflict notice is skipped"
+              exit 0
+            fi
+            m=$(printf '%s' "$pr" | field mergeable)
+            s=$(printf '%s' "$pr" | field mergeable_state)
+            [ "$m" = null ] || [ -z "$m" ] || [ "$s" = unknown ] || break
+            sleep 5
+          done
+          echo "mergeable: $m, mergeable_state: $s"
+          if [ "$m" = false ] && [ "$s" = dirty ]; then
+            echo "::error::this PR conflicts with main: merge main into the branch, CI does not start on a conflicting PR"
+            exit 1
+          fi
