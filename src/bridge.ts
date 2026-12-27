@@ -516,6 +516,8 @@ export type Outlet = Required<
 > & {
   /** Says one line in the session's topic, without a sound if `silent`; whether it was sent. Never throws. */
   notice(session: string, text: string, silent?: boolean): Promise<boolean>
+  /** Says the daily digest where no session is; whether it was sent. Never throws. */
+  digest(text: string): Promise<boolean>
 }
 
 /** Partial text of a running turn goes to the sink at most this often, per session. */
@@ -3713,10 +3715,13 @@ export class Bridge {
     )
   }
 
+  /** A digest is on its way to the outlet. */
+  private digesting = false
+
   /** Sends the day's digest once, when the clock passes `digest.at`. */
   async digestTick(): Promise<void> {
     const d = this.cfg.digest
-    if (!d) return
+    if (!d || this.digesting) return
     if (
       !digestDue({
         at: d.at,
@@ -3726,10 +3731,20 @@ export class Bridge {
       })
     )
       return
-    const body = this.digestBody()
-    this.digestLog.append({ k: "digest", at: this.now() })
-    if (!body && !d.empty) return
+    const at = this.now()
+    const night = this.night?.pending()
+    const body = this.digestBody(true)
     const text = this.digestNote(body || "Nothing to report.")
+    if (this.outlet && (body || d.empty)) {
+      this.digesting = true
+      const sent = await this.outlet.digest("Digest\n" + text)
+      this.digesting = false
+      // the next tick tries again
+      if (!sent) return
+    }
+    if (night) void this.night?.done()
+    this.digestLog.append({ k: "digest", at })
+    if (!body && !d.empty) return
     await this.dispatch(
       "notice",
       this.active().filter((c) => c.capabilities.inboundPrompt),

@@ -91,11 +91,14 @@ async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
     () => NOON,
   )
   const published: [string, Record<string, unknown>][] = []
+  let refused = false
   const mod = {
     socketCore: () => ({}),
     startBridgeClient: () => ({
-      publish: async (type: string, data: Record<string, unknown>) =>
-        void published.push([type.slice(15), data]),
+      publish: async (type: string, data: Record<string, unknown>) => {
+        if (refused) throw new Error("no")
+        published.push([type.slice(15), data])
+      },
       answered: async () => {},
       view: async () => [],
       stop: async () => {},
@@ -132,6 +135,9 @@ async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
     info,
     statuses: () =>
       published.filter(([t]) => t === "session.status").map(([, d]) => d),
+    refuse: (on: boolean) => void (refused = on),
+    replies: () =>
+      published.filter(([t]) => t === "command.reply").map(([, d]) => d),
     notices: () =>
       published.filter(([t]) => t === "session.notice").map(([, d]) => d),
     /** A turn starts and asks: enough for a topic, and for a status. */
@@ -309,5 +315,26 @@ describe("transport sb tells the core what direct mode does: the sound", () => {
       r.notices().map((n) => n.silent),
       [undefined, true],
     )
+  })
+})
+
+describe("sb parity: the daily digest", () => {
+  it("goes to General, and is tried again when the core did not take it", async (t) => {
+    const core = await open(t, "sb", { config: { digest: { at: "08:00" } } })
+    await core.ask()
+    await until(() => core.statuses().length > 0, "a status")
+    core.refuse(true)
+    await core.bridge.digestTick()
+    assert.deepEqual(core.replies(), [])
+    core.refuse(false)
+    await Promise.all([core.bridge.digestTick(), core.bridge.digestTick()])
+    const [d, ...more] = core.replies()
+    assert.match(String(d?.text), /^Digest\n[^]*Waiting on you/)
+    assert.deepEqual(
+      { ...d, id: "", text: "" },
+      { id: "", command: "digest", ok: true, text: "", place: "general" },
+    )
+    await core.bridge.digestTick()
+    assert.deepEqual([more, core.replies().length], [[], 1])
   })
 })

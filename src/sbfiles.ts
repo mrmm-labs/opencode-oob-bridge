@@ -92,6 +92,21 @@ export function sbFiles(d: Deps): Outlet {
         return false
       }
     },
+    async digest(text) {
+      try {
+        await d.publish("local.opencode.command.reply", {
+          id: randomUUID(),
+          command: "digest",
+          ok: true,
+          text: filterSecrets(text).slice(0, 4000),
+          place: "general",
+        })
+        return true
+      } catch {
+        d.log("sb_digest_failed")
+        return false
+      }
+    },
     async file(session, f, caption) {
       if (!d.dir) return { ok: false, error: "sending files needs sb.filesDir" }
       if (f.size === 0) return { ok: false, error: "that file is empty" }

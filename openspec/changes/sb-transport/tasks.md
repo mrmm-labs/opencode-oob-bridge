@@ -26,6 +26,7 @@ Finish line B: every bridge operation goes through the core. Each code task foll
 - [ ] 3.5 Make 3.4 pass. Verify: `src/sb-machines.test.ts`.
 - [ ] 3.6 Write the failing tests for a refused second bridge and for a reconnect after a restart. Verify: `src/sb-machines.test.ts`.
 - [ ] 3.7 Show the core's refusal in the status. Verify: `src/sb-machines.test.ts`.
+- [x] 3.8 (trip) Write the failing test for the daily digest under `sb`, then send it through the core. Verify: `src/sb-parity.test.ts`.
 
 ## 4. Questions in the chat
 

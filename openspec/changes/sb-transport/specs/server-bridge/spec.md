@@ -57,6 +57,15 @@ Under `sb`, several machines can receive the same command. The bridge SHALL answ
 - **WHEN** a command with an id the bridge already carried out arrives again
 - **THEN** the host is not called a second time (`src/sb-machines.test.ts`)
 
+### Requirement: The daily digest goes out through the core
+
+Under `sb`, the daily digest SHALL be sent through the core to the place where no session is. Its period SHALL count as covered only after the core took it; until then the bridge SHALL try again.
+
+#### Scenario: The core does not take the digest
+
+- **WHEN** the digest is due and the core refuses it or cannot be reached
+- **THEN** the period stays open, and the next try sends the digest once (`src/sb-parity.test.ts`)
+
 ### Requirement: What the bridge cannot do is said
 
 Under `sb`, a command, message or answer from the chat that the bridge does not carry out SHALL be reported to the core with a reason the sender can read. The refusal of a command without a session SHALL be its `local.opencode.command.reply`, with the reason as text. No path SHALL end without either an effect or a reason.
