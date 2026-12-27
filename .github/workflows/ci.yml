@@ -113,6 +113,7 @@ jobs:
           HYGIENE_DENYLIST: ${{ secrets.HYGIENE_DENYLIST }}
           HYGIENE_BASE: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/hygiene.sh
+      - run: sh scripts/test-pr-conflict.sh
 
   # Proves the push script masks a registry: the fake values below are the only ones in play.
   relay-push-dry-run:
