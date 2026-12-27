@@ -3827,7 +3827,7 @@ export class Bridge {
   /** A card button tapped in a chat under `sb`: what came of it is a file, or a line in the session's topic. */
   async cardCommand(root: string, what: CardCommand): Promise<void> {
     const out = this.outlet
-    if (!out) return
+    if (!out) throw new Refused("This button cannot answer in the chat.")
     // with chat off only Diff and Stop run, as in direct mode
     if ((what === "qa" || what === "update") && !this.chat.has(root))
       return void (await out.notice(root, "Chat is off for this session."))

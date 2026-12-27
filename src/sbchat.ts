@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto"
 
 import type { CardCommand } from "./bridge.ts"
+import { Refused } from "./core/actions.ts"
 import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
 import { filterSecrets } from "./filter.ts"
 
@@ -137,7 +138,12 @@ export function sbChat(d: ChatDeps) {
       onCard?: (session: string, what: CardCommand) => Promise<void>
     }) {
       if (c.card && CARD.has(c.name) && c.onCard)
-        return c.onCard(c.session, c.name as CardCommand)
+        try {
+          return await c.onCard(c.session, c.name as CardCommand)
+        } catch (err) {
+          if (!(err instanceof Refused)) throw err
+          return reply(c.session, c.name, { ok: false, text: err.message })
+        }
       // the pieces of one text, unchanged
       let args = c.args.join("")
       let name = c.name

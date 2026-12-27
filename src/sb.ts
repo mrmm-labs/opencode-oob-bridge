@@ -872,6 +872,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     publish,
     log: d.log,
   })
+  /** Says a refusal in the chat; `told` keeps the core from saying it again. */
+  const tell = async (session: string, text: string, err: Error) => {
+    if (await files.notice(session, text)) Object.assign(err, { told: true })
+  }
   const handle: SbHost = {
     async message(m: Message) {
       const session = m.session
@@ -899,7 +903,13 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       } catch (err) {
         if (m.id) await chats.receipt(session, m.id, "failed")
         if (err instanceof Refused)
-          await files.notice(session, `⚠ Not delivered: ${err.message}`)
+          await tell(
+            session,
+            m.by === "system:chat"
+              ? `⚠ The session could not be told that a file it sent did not arrive: ${err.message}`
+              : `⚠ Not delivered: ${err.message}`,
+            err,
+          )
         throw err
       }
       if (m.id)
@@ -928,7 +938,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       } catch (err) {
         const why =
           err instanceof Refused ? err.message : (err as { why?: string }).why
-        if (why) await files.notice(a.session, atMac(why))
+        if (why) await tell(a.session, atMac(why), err as Error)
         throw err
       }
     },
