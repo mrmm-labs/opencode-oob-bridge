@@ -20,8 +20,8 @@ Finish line B: every bridge operation goes through the core. Each code task foll
 ## 3. Several machines
 
 - [x] 3.1 (trip) Give each handler found in 2.1 its reason. Verify: `src/sb-refusal.test.ts`.
-- [ ] 3.2 (trip) Write the failing tests for the place of an answer, with a core that knows the place and one that does not. Verify: `src/sb-commands.test.ts`.
-- [ ] 3.3 (trip) Send the place with every reply, menu steps and follow-ups included (written in #259; prove it here). Verify: `src/sb-commands.test.ts`.
+- [x] 3.2 (trip) Write the failing tests for the place of an answer, with a core that knows the place and one that does not. Verify: `src/sb-commands.test.ts`.
+- [x] 3.3 (trip) Send the place with every reply, menu steps and follow-ups included (written in #259; prove it here). Verify: `src/sb-commands.test.ts`.
 - [ ] 3.4 Write the failing tests with two bridges: own sessions only, `resume`, `digest` and `night` answered or refused with a reason, a repeated id carried out once. Verify: `src/sb-machines.test.ts`.
 - [ ] 3.5 Make 3.4 pass. Verify: `src/sb-machines.test.ts`.
 - [ ] 3.6 Write the failing tests for a refused second bridge and for a reconnect after a restart. Verify: `src/sb-machines.test.ts`.
