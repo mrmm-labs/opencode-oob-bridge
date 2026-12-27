@@ -1101,6 +1101,22 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     if (await silent(session, true)) return
     ensure(session)
     const m = map((await carriesIfWhole()) ? await rules(session) : undefined)
+    // nothing may answer it from here, so it goes out without a button; its last line is the reason
+    if (m.open.kind === "permission" && remote === "off") {
+      const { action, resources } = m.data as {
+        action: string
+        resources: string[]
+      }
+      await files.notice(
+        session,
+        [
+          `Needs permission: ${action}`,
+          resources.at(-1),
+          ...resources.slice(0, -1),
+        ].join("\n"),
+      )
+      return
+    }
     await open.set(m.data.id as string, session, m.open)
     await publish(m.type, m.data)
   }

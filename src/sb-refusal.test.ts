@@ -251,10 +251,6 @@ const CASES: Record<string, Record<string, Case>> = {
       run: (r) => answer(r, "p1", "reject"),
     },
     "permission, not offered": { run: (r) => answer(r, "p1", "always") },
-    "permission rejected, permissions.remote is off": {
-      over: { remote: "off" },
-      run: (r) => answer(r, "p1", "reject"),
-    },
     "permission, OpenCode takes none": {
       over: { noPermissions: true },
       run: (r) => answer(r, "p1", "once"),

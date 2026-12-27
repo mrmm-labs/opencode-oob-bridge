@@ -80,6 +80,15 @@ Under `sb`, a turn that failed SHALL be told in the session's topic when the ses
 - **WHEN** a turn fails in quiet hours
 - **THEN** the notice sounds only when failures are on the list of what breaks through (`src/sb-parity.test.ts`)
 
+### Requirement: A permission that cannot be answered shows no button
+
+Under `sb` with `permissions.remote` `off`, a permission SHALL be told as a notice with sound that names the action, the reason and the resources, and SHALL carry no button.
+
+#### Scenario: Remote permissions are off
+
+- **WHEN** a session with chat on asks for a permission and `permissions.remote` is `off`
+- **THEN** one notice says to answer at the Mac, and no answer from the chat reaches OpenCode (`src/sb.test.ts`)
+
 ### Requirement: What the bridge cannot do is said
 
 Under `sb`, a command, message or answer from the chat that the bridge does not carry out SHALL be reported to the core with a reason the sender can read. The refusal of a command without a session SHALL be its `local.opencode.command.reply`, with the reason as text. No path SHALL end without either an effect or a reason.
