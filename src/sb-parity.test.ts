@@ -135,6 +135,10 @@ async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
     info,
     statuses: () =>
       published.filter(([t]) => t === "session.status").map(([, d]) => d),
+    async fail() {
+      await ev("session.execution.started", { sessionID: info.id })
+      await ev("session.execution.failed", { sessionID: info.id })
+    },
     refuse: (on: boolean) => void (refused = on),
     replies: () =>
       published.filter(([t]) => t === "command.reply").map(([, d]) => d),
@@ -337,4 +341,33 @@ describe("sb parity: the daily digest", () => {
     await core.bridge.digestTick()
     assert.deepEqual([more, core.replies().length], [[], 1])
   })
+})
+
+describe("sb parity: a turn that failed", () => {
+  const quiet = { from: "00:00", to: "23:59", timezone: "UTC" }
+  const rows: [string, Setup, unknown[]][] = [
+    ["is told with a sound", { chat: true }, [undefined]],
+    [
+      "is told with a sound in quiet hours",
+      { chat: true, config: { quiet: { ...quiet, breakthrough: ["failed"] } } },
+      [undefined],
+    ],
+    [
+      "is told silently when quiet hours hold failures back",
+      { chat: true, config: { quiet: { ...quiet, breakthrough: [] } } },
+      [true],
+    ],
+    ["is not told with chat off", {}, []],
+  ]
+  for (const [name, setup, want] of rows)
+    it(name, async (t) => {
+      const core = await open(t, "sb", setup)
+      await core.fail()
+      const told = core.notices()
+      assert.deepEqual(
+        told.map((n) => n.silent),
+        want,
+      )
+      for (const n of told) assert.match(String(n.text), /failed/i)
+    })
 })

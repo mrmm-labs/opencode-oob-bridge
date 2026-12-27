@@ -66,6 +66,20 @@ Under `sb`, the daily digest SHALL be sent through the core to the place where n
 - **WHEN** the digest is due and the core refuses it or cannot be reached
 - **THEN** the period stays open, and the next try sends the digest once (`src/sb-parity.test.ts`)
 
+### Requirement: A failed turn is told
+
+Under `sb`, a turn that failed SHALL be told in the session's topic when the session's chat is on, also when it changed no file and gave no text. It SHALL sound unless quiet hours hold failures back.
+
+#### Scenario: A short turn fails without text
+
+- **WHEN** a turn of a session with chat on fails before it said anything
+- **THEN** one notice with sound names the session and the failure (`src/sb-parity.test.ts`)
+
+#### Scenario: Quiet hours
+
+- **WHEN** a turn fails in quiet hours
+- **THEN** the notice sounds only when failures are on the list of what breaks through (`src/sb-parity.test.ts`)
+
 ### Requirement: What the bridge cannot do is said
 
 Under `sb`, a command, message or answer from the chat that the bridge does not carry out SHALL be reported to the core with a reason the sender can read. The refusal of a command without a session SHALL be its `local.opencode.command.reply`, with the reason as text. No path SHALL end without either an effect or a reason.

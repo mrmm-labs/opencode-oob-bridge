@@ -3627,6 +3627,19 @@ export class Bridge {
         : formatDuration(this.now() - st.started)
     const f = this.fmt(kind, r.vars, r.facts)
     this.record(failed ? "failed" : "finished", r.session.name)
+    // no channel runs here, so the failure goes out as a notice of its own
+    if (
+      failed &&
+      this.outlet &&
+      this.chat.has(r.rootID) &&
+      !this.barred(r) &&
+      !(await this.excluded(r.rootID))
+    )
+      await this.outlet.notice(
+        r.rootID,
+        [f.title, f.message].filter(Boolean).join("\n"),
+        this.silence("failed").silent,
+      )
     await this.postTurnCard(r, failed, st.started, final)
     await this.dispatch(
       kind,
