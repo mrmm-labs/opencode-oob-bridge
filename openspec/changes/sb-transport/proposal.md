@@ -9,6 +9,7 @@ A message core outside the bridge is to own the channels, the routing and the aw
 - **Questions and permissions are published** as asked events under the form or request id. An answer is reported as answered, from a chat through the executor's `onAnswered` and from the TUI through the form or permission reply event.
 - **Commands from the core run against the host the bridge already has**: message, steer, qa, update, stop, resume, compact, rename, agent, model, undo. A permission answer follows `permissions.remote`.
 - **`/oob status` and the sidebar show the transport's lines.**
+- **Several machines on one chat.** An answer goes where its command was typed; a command without a session is answered for this machine only; what the bridge cannot do is said with a reason; a second bridge on one core is refused by the core and the status says so.
 
 ## Capabilities
 
