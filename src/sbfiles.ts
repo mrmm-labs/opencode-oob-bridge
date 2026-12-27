@@ -77,13 +77,14 @@ export function sbFiles(d: Deps): Outlet {
 
   return {
     id: "sb",
-    async notice(session, text) {
+    async notice(session, text, silent) {
       try {
         await d.publish("local.opencode.session.notice", {
           session,
           id: randomUUID(),
           // masked before the cut: half a secret matches no pattern
           text: filterSecrets(text).slice(0, 1000),
+          ...(silent ? { silent } : {}),
         })
         return true
       } catch {

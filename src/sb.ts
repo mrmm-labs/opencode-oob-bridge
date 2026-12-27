@@ -36,6 +36,7 @@ import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore } from "./sbopen.ts"
+import type { Look } from "./topiclook.ts"
 import { traces } from "./trace.ts"
 import { truncate } from "./util.ts"
 
@@ -99,6 +100,8 @@ export type SbHost = {
     args: string[]
     by: string
     card?: boolean
+    /** Where it was typed; every reply to it goes back there. */
+    place?: string
   }): Promise<void>
 }
 type Message = Parameters<SbHost["message"]>[0]
@@ -592,7 +595,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const plainHost = sbHost(d.actions, remote, open, {
     dir: d.cfg.sb.filesDir,
     async tell(session, text) {
-      await files.notice(session, text)
+      // direct mode answers a message without a sound
+      await files.notice(session, text, true)
     },
   })
   const applied = d.dir
@@ -733,7 +737,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     title: string
     closed?: boolean
     busy: boolean
-  }
+  } & Partial<Look>
   const kept = await openStore<Status>(
     d.dir ? join(d.dir, "sb-topics.json") : undefined,
     now,
@@ -751,7 +755,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       | TelegramConfig
       | undefined
   )?.topics
-  const status = ({ state, title, closed: asked }: StatusReport) => {
+  const status = ({ state, title, closed: asked, look }: StatusReport) => {
     const session = state.id
     // the only close a card asks for is the one of a headless session that ended
     const closed =
@@ -764,7 +768,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       busy: state.state === "working",
     }
     return inOrder(session, async () => {
-      let data = next
+      let data: Status = { ...next, ...(await look) }
       const last = shown.get(session)
       if (await silent(session)) {
         // nothing new of it: a card already shown only stops being busy, or closes
@@ -887,7 +891,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         }
       }
       if (session === SESSIONLESS)
-        return chats.reply(session, "message", {
+        // the core names no place for a message, so none is named back
+        return chats.reply(session, "message", undefined, {
           ok: false,
           text: "Not delivered: this message names no session. Write in a session's topic.",
         })
