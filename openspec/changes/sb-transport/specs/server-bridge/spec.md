@@ -73,7 +73,7 @@ Under `sb`, a command, message or answer from the chat that the bridge does not 
 
 ### Requirement: One bridge for one core
 
-When the core refuses the bridge because another bridge already serves it, the bridge SHALL show the core's reason in its status and SHALL NOT start a direct channel. The bridge SHALL publish under a label with an id that is made once, kept in its data directory and unlike that of any other data directory, so that the core knows it again after a restart.
+When the core refuses the bridge because another bridge already serves it, the bridge SHALL show the core's reason in its status and SHALL NOT start a direct channel. The bridge SHALL publish from one process for as long as it runs, because the core tells bridges apart by their process. It SHALL be accepted again after a restart, once the old process has ended.
 
 #### Scenario: A second bridge
 
@@ -84,11 +84,6 @@ When the core refuses the bridge because another bridge already serves it, the b
 
 - **WHEN** the bridge restarts and connects to the same core
 - **THEN** it is accepted and serves its sessions (`src/sb-machines.test.ts`)
-
-#### Scenario: Two data directories
-
-- **WHEN** two bridges of one user start with different data directories, and each restarts
-- **THEN** their ids differ and each keeps its own (`src/sb-machines.test.ts`)
 
 ### Requirement: A question with several fields is asked in the chat step by step
 
