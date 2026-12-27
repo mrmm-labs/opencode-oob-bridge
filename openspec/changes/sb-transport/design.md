@@ -29,12 +29,12 @@ This change serves **finish line B: every bridge operation goes through the core
 - **The core refuses a second bridge, the bridge only shows it.** Two bridges on one core would take each other's answers. Today every bridge of a user publishes under the same label, so the label becomes `oob-bridge:<id>`. It prevents a mistake; it is no protection against a program of the same user.
 - **Steps are made in the bridge.** To the core each step is a normal question, so it needs no new event and keeps every check. The bridge stores the form's id, the step and the values so far in the store of open prompts (`src/sbopen.ts`).
 - **Several choices are typed, not tapped.** A button answers at once, so it cannot collect several choices. `resolveAnswer` in `src/inbound.ts` already reads `1,3`.
+- **An answer that does not fit is asked again under a new id.** The core closes a question at its first answer, so a second answer to the old id never arrives.
 - **All fields are checked before the first step.** Otherwise the operator answers two steps and learns at the third that the form cannot be finished.
 - **`sb.unattended` only ever closes or rejects.** It never answers for the operator.
 
 ## Risks
 
-- A core may close a question when its answer is refused. Then the bridge asks the step again under a new id; the test "A number outside the list" decides which is needed.
 - The host may not let a plugin close a form. Then `sb.unattended` interrupts the turn with the reason instead; task 4.5 checks this first.
 - An older core loses replies with the place field. The core is released first, the bridge last.
 

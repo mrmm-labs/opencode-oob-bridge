@@ -121,7 +121,7 @@ Under `sb`, with a core that carries `if_whole`, the bridge SHALL ask a form wit
 
 ### Requirement: Several choices are typed as numbers
 
-Under `sb`, a field that takes several choices SHALL be shown as a numbered list without buttons, with the words that say how to answer. The answer SHALL be numbers with commas between them. An answer with a number that is not in the list SHALL be refused with a reason, SHALL choose nothing, and the question SHALL stay answerable. Own text SHALL count only where the field allows it.
+Under `sb`, a field that takes several choices SHALL be shown as a numbered list without buttons, with the words that say how to answer. The answer SHALL be numbers with commas between them. An answer with a number that is not in the list SHALL choose nothing. Because the core closes a question at its first answer, the bridge SHALL then ask the same step again under a new id and say what did not fit. Own text SHALL count only where the field allows it.
 
 #### Scenario: Two of four
 
@@ -131,7 +131,7 @@ Under `sb`, a field that takes several choices SHALL be shown as a numbered list
 #### Scenario: A number outside the list
 
 - **WHEN** a list has four options and the answer is `1,9`
-- **THEN** the host is not called, the sender reads why, and a second answer `1,3` is accepted (`src/sb-forms.test.ts`)
+- **THEN** the host is not called, the step is asked again under a new id with the reason, and `1,3` to the new one is accepted while an answer to the old id changes nothing (`src/sb-forms.test.ts`)
 
 ### Requirement: A machine without a terminal does not wait for one
 
