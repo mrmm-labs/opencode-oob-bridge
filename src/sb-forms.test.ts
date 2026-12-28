@@ -206,8 +206,14 @@ describe("sb forms: several fields", () => {
   it("keeps the step when the next one could not be published", async () => {
     const r = await rig()
     const a = await r.ask(color, why)
+    const unhandled: unknown[] = []
+    const note = (err: unknown) => unhandled.push(err)
+    process.on("unhandledRejection", note)
     r.state.down = true
     await assert.rejects(r.answer(a.id, "red"))
+    await new Promise((done) => setImmediate(done))
+    process.off("unhandledRejection", note)
+    assert.deepEqual(unhandled, [])
     r.state.down = false
     assert.equal(await r.answer(a.id, "red"), "ok")
     assert.equal(r.last().text, "Question 2 of 2\nWhy")

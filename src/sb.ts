@@ -1139,7 +1139,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     })()
     asking.set(
       step.form,
-      p.then(() => {}),
+      p.then(
+        () => {},
+        () => {},
+      ),
     )
     try {
       return await p
