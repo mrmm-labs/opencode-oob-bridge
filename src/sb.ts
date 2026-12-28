@@ -13,7 +13,7 @@ import {
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
-import { filterSecrets } from "./filter.ts"
+import { filterSecrets, redact, type Redact } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
 import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
 import { Refused, type Actions } from "./core/actions.ts"
@@ -225,6 +225,23 @@ function shownAs(title: string, questions: Question[], first = "") {
   return { body, hint, why }
 }
 
+const REDACTED = "the redact setting hides part of it"
+const FULL: Redact = { mode: "full" }
+
+/** What goes out of a question `redact` hides part of, with nothing to answer it by; undefined when it hides none. */
+function withheld(mode: Redact, title: string, questions: Question[]) {
+  const body = questionBody(questions)
+  // as direct mode: what is not shown whole is not answered from the chat
+  if (mode.mode === "full" || [title, body].every((s) => redact(s, mode) === s))
+    return undefined
+  const note = `\n\n${atMac(REDACTED)}`
+  return {
+    ...(title ? { title: truncate(redact(title, mode), MAX.title) } : {}),
+    text: truncate(redact(body, mode), MAX.text - note.length) + note,
+    if_whole: undefined,
+  }
+}
+
 /**
  * The question for a core that carries `if_whole`: what answers it there, or in its text the reason why nothing does.
  * Of several, the one at `at`, and only when each of them can be answered there.
@@ -272,6 +289,7 @@ function stepFor(
   root: string,
   rules: Rules,
   misfit: boolean,
+  mode: Redact,
 ): Mapped {
   const data: Record<string, unknown> = {
     session: root,
@@ -279,6 +297,7 @@ function stepFor(
     multiple: false,
     free_text: false,
     ...questionFor(step.title, o.questions, rules, { at: step.at, misfit }),
+    ...withheld(mode, step.title, o.questions),
   }
   const { kind, session, questions } = o
   return {
@@ -362,6 +381,7 @@ export function mapEvent(
   remote: Remote,
   root?: string,
   rules?: Rules,
+  mode: Redact = FULL,
 ): Mapped | undefined {
   if (ev.type === "form.created") {
     const f = ev.data.form
@@ -383,6 +403,7 @@ export function mapEvent(
           fit: fits(f.fields, questions),
         }),
       )
+    Object.assign(data, withheld(mode, f.title ?? "", questions))
     const several = questions.length > 1
     // the core takes one answer for an id, so each step has its own
     if (several && data.if_whole) data.id = randomUUID()
@@ -413,6 +434,14 @@ export function mapEvent(
       choices: ["reject"],
     }
     if (rules) Object.assign(data, permissionFor(d, remote, rules))
+    const detail = [...resources, ...(message ? [message] : [])]
+    const { input, always } = permissionShown(d)
+    const all = [...detail, ...input, ...always].join("\n")
+    if (mode.mode !== "full" && redact(all, mode) !== all)
+      Object.assign(data, {
+        resources: [truncate(redact(all, mode), MAX.item), atMac(REDACTED)],
+        if_whole: undefined,
+      })
     return {
       type: "local.opencode.permission.asked",
       data,
@@ -1123,7 +1152,14 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   /** Asks the next step of a form, or the same one again, in place of the one just answered. */
   const next: Next = async (session, id, o, step, misfit) => {
     const p = (async () => {
-      const m = stepFor(o, step, session, await rules(session), misfit)
+      const m = stepFor(
+        o,
+        step,
+        session,
+        await rules(session),
+        misfit,
+        d.cfg.redact,
+      )
       // the form may have been answered at the terminal during the wait
       if (!open.has(id)) return "gone"
       const fresh = m.data.id as string
@@ -1172,12 +1208,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     },
     files,
     async onEvent(ev, root) {
-      const m = mapEvent(ev, remote, root)
+      const m = mapEvent(ev, remote, root, undefined, d.cfg.redact)
       if (m) {
         const id = m.data.id as string
         const p = ask(
           m.data.session as string,
-          (r) => mapEvent(ev, remote, root, r)!,
+          (r) => mapEvent(ev, remote, root, r, d.cfg.redact)!,
         ).finally(() => asking.delete(id))
         asking.set(id, p)
         return p
