@@ -317,3 +317,83 @@ describe("turn reports published under sb", () => {
     await sb.stop()
   })
 })
+
+// The operator's night is 22:00 to 08:00 in Europe/Paris: only approvals, questions and failures sound.
+describe("sb quiet hours", () => {
+  async function sent(at: string, features = ["silent_event"]) {
+    const out: [string, boolean][] = []
+    const mod: SbModule = {
+      socketCore: () => ({ state: async () => ({ features }) }),
+      startBridgeClient: () => ({
+        publish: async (t, _d, o) => void out.push([t, o?.silent === true]),
+        answered: async () => {},
+        view: async () => [],
+        stop: async () => {},
+      }),
+      BridgeReader: class {
+        stop = async () => {}
+      },
+    }
+    const cfg = parseConfig({
+      transport: "sb",
+      sb: { module: "/m.ts", socketDir: "/s" },
+      quiet: {
+        from: "22:00",
+        to: "08:00",
+        timezone: "Europe/Paris",
+        breakthrough: ["permission", "question", "failed"],
+      },
+      channels: {
+        ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
+      },
+    }) as Config
+    const host = { root: (id: string) => id } as unknown as Host
+    const bridge = new Bridge(
+      cfg,
+      host,
+      [],
+      new PendingStore(),
+      new Router(cfg, async () => true),
+      () => Date.parse(at),
+    )
+    const sb = (await startSb({
+      cfg,
+      actions: {} as never,
+      log: () => {},
+      load: async () => mod,
+      schedule: () => () => {},
+      quiet: (kind) => bridge.quietFor(kind),
+    }))!
+    for (const outcome of ["done", "failed"] as const)
+      await sb.turn({
+        session: "root",
+        turn: outcome,
+        text: "words",
+        card: { outcome, seconds: 30 },
+      })
+    return out
+  }
+  const loud = [
+    ["local.opencode.turn.text", false],
+    ["local.opencode.turn.card", false],
+    ["local.opencode.turn.text", false],
+    ["local.opencode.turn.card", false],
+  ]
+  const night = [
+    ["local.opencode.turn.text", true],
+    ["local.opencode.turn.card", true],
+    ["local.opencode.turn.text", true],
+    ["local.opencode.turn.card", false],
+  ]
+  for (const [name, at, want] of [
+    ["the last minute before", "2026-12-28T21:59:00+01:00", loud],
+    ["the first minute", "2026-12-28T22:00:00+01:00", night],
+    ["after midnight", "2026-12-29T03:00:00+01:00", night],
+    ["the last minute", "2026-12-29T07:59:00+01:00", night],
+    ["the end", "2026-12-29T08:00:00+01:00", loud],
+  ] as const)
+    it(name, async () => assert.deepEqual(await sent(at), want))
+
+  it("sends no mark to a core that would refuse it", async () =>
+    assert.deepEqual(await sent("2026-12-29T03:00:00+01:00", []), loud))
+})

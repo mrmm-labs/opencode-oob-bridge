@@ -252,7 +252,9 @@ function parseDigest(
     }
   if (o.empty !== undefined && typeof o.empty !== "boolean")
     return { error: "digest.empty must be true or false" }
-  return { at, empty: o.empty === true }
+  if (o.enabled !== undefined && typeof o.enabled !== "boolean")
+    return { error: "digest.enabled must be true or false" }
+  return o.enabled === false ? undefined : { at, empty: o.empty === true }
 }
 
 function parsePermissions(

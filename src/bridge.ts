@@ -3658,6 +3658,10 @@ export class Bridge {
     )
   }
 
+  quietFor(kind: Kind): boolean {
+    return this.silence(kind).silent === true
+  }
+
   private quietNow(): boolean {
     return (
       this.nightActive() ||
