@@ -682,6 +682,7 @@ async function boot(
     gate: (action, decision) =>
       approvals.gate({ action, decision }).kind === "allow",
     canReply: () => host.canReplyForm?.() ?? true,
+    quiet: (kind) => bridge.quietFor(kind),
   })
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))

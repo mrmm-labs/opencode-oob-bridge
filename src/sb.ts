@@ -13,6 +13,7 @@ import {
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
+import type { Kind } from "./messages.ts"
 import { filterSecrets, redact, type Redact } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
 import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
@@ -79,7 +80,11 @@ export type Mapped = { type: string; data: Record<string, unknown>; open: Open }
 
 /** What the bridge asks of the message-core bridge module: only the parts it calls. */
 export type SbClient = {
-  publish(type: string, data: unknown): Promise<unknown>
+  publish(
+    type: string,
+    data: unknown,
+    o?: { silent?: boolean },
+  ): Promise<unknown>
   answered(session: string, id: string, by?: string): Promise<unknown>
   view(): Promise<string[]>
   stop(): Promise<void>
@@ -613,6 +618,8 @@ export type Sb = {
 }
 
 export type SbDeps = {
+  /** True when a push of this kind makes no sound now. */
+  quiet?: (kind: Kind) => boolean
   cfg: Config
   actions: Actions
   /** Runs a card button and answers in the session's topic. */
@@ -651,6 +658,19 @@ const every = (fn: () => Promise<void>) => {
 }
 
 /** The message-core side of the bridge in `sb` transport. Nothing for `direct`. A module that cannot be loaded stops the start. */
+/** The kind of push an event is, for `quiet.breakthrough`. */
+export const kindOf = (type: string, data: unknown): Kind => {
+  if (type === "local.opencode.question.asked") return "question"
+  if (type === "local.opencode.permission.asked") return "permission"
+  const { outcome, state, ok } = data as Record<string, unknown>
+  return type === "local.opencode.session.failed" ||
+    outcome === "failed" ||
+    state === "failed" ||
+    ok === false
+    ? "failed"
+    : "finished"
+}
+
 export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   if (d.cfg.transport !== "sb" || !d.cfg.sb) return undefined
   const { module, socketDir } = d.cfg.sb
@@ -691,7 +711,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   const publish = async (type: string, data: unknown) => {
     const { session, final } = data as { session?: string; final?: boolean }
-    let send = (): Promise<unknown> => client.publish(type, data)
+    // asked only when it matters: an older core refuses a marked event
+    const o =
+      // a notice says it itself, in its data
+      type !== "local.opencode.session.notice" &&
+      d.quiet?.(kindOf(type, data)) &&
+      (await carries("silent_event"))
+        ? { silent: true }
+        : undefined
+    let send = (): Promise<unknown> => client.publish(type, data, o)
     // a partial text that went out is not traced: a turn has many, and they would push the messages out of `/trace`
     if (final === false)
       try {
@@ -724,7 +752,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       throw err
     }
   }
-  const files = sbFiles({ dir: d.cfg.sb.filesDir, publish, log: d.log })
+  const files = sbFiles({
+    dir: d.cfg.sb.filesDir,
+    publish,
+    log: d.log,
+    quiet: () => d.quiet?.("notice") ?? false,
+  })
 
   const open = await openStore(
     d.dir ? join(d.dir, "sb-open.json") : undefined,
@@ -851,15 +884,16 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         : "OpenCode takes no answer from here",
     gate: d.gate,
   })
-  // Asked for each prompt: the core may have been replaced by an older one since.
-  const carriesIfWhole = async () => {
+  // Asked each time: the core may have been replaced by an older one since.
+  const carries = async (feature: string) => {
     try {
       const s = (await core.state?.()) as { features?: unknown } | undefined
-      return Array.isArray(s?.features) && s.features.includes("if_whole")
+      return Array.isArray(s?.features) && s.features.includes(feature)
     } catch {
       return false
     }
   }
+  const carriesIfWhole = () => carries("if_whole")
   const inOrder = <T>(session: string, fn: () => Promise<T>): Promise<T> => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
     // one failure must not stop what comes after it
@@ -1145,6 +1179,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           resources.at(-1),
           ...resources.slice(0, -1),
         ].join("\n"),
+        d.quiet?.("permission") ?? false,
       )
       return
     }

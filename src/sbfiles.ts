@@ -20,6 +20,8 @@ type Part = {
 type Deps = {
   dir: string | undefined
   publish(type: string, data: unknown): Promise<unknown>
+  /** True when a notice whose caller does not say makes no sound now. */
+  quiet?: () => boolean
   log(event: string, fields?: Record<string, unknown>): void
 }
 
@@ -77,7 +79,7 @@ export function sbFiles(d: Deps): Outlet {
 
   return {
     id: "sb",
-    async notice(session, text, silent) {
+    async notice(session, text, silent = d.quiet?.()) {
       try {
         await d.publish("local.opencode.session.notice", {
           session,
