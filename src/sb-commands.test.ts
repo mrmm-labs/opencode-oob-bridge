@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
 import type { Connector } from "./connectors/types.ts"
+import { Refused } from "./core/actions.ts"
 import { PendingStore, type Pending } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { startSb, type SbHost, type SbModule } from "./sb.ts"
@@ -20,6 +21,7 @@ type Reply = {
   text: string
   options?: string[]
   free_text?: boolean
+  place?: string
 }
 
 async function rig(
@@ -57,9 +59,14 @@ async function rig(
     known: true,
     viewed: true,
     down: false,
+    /** A core that does not know the place refuses an event that names one. */
+    noPlace: false,
+    /** Why the card refuses a tap. */
+    cardRefuses: "",
     /** The one event the core does not take. */
     refuse: "",
     waiting: 1,
+    agents: more.agents ?? 0,
   }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
@@ -96,7 +103,7 @@ async function rig(
     agents: async () => [
       { id: "build", label: more.label ?? "Build" },
       { id: more.id ?? "ops", label: "Ops" },
-      ...Array.from({ length: more.agents ?? 0 }, (_, i) => ({
+      ...Array.from({ length: state.agents }, (_, i) => ({
         id: `a${i}`,
         label: `Agent ${i}`,
       })),
@@ -129,6 +136,7 @@ async function rig(
       publish: async (type: string, data: Record<string, unknown>) => {
         if (state.down || state.refuse === type.slice(15))
           throw new Error("core is down")
+        if (state.noPlace && "place" in data) throw new Error("unknown field")
         published.push([type.slice(15), data])
       },
       answered: async () => {},
@@ -145,7 +153,10 @@ async function rig(
   const sb = (await startSb({
     cfg,
     actions: bridge.actions,
-    card: async (s, what) => note("card", s, what),
+    card: async (s, what) => {
+      if (state.cardRefuses) throw new Refused(state.cardRefuses)
+      note("card", s, what)
+    },
     command: (m, ch) => bridge.sbCommand(m, ch),
     busy: (s) => host.busy(s),
     chats: () => bridge.chatSessions(),
@@ -767,6 +778,128 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     assert.deepEqual(r.did, [["agent", "root", "a11"]])
   })
 
+  it("answers where the command was typed, each step of it, and sets no place of its own", async () => {
+    const r = await rig({ agents: 12 })
+    const all = () =>
+      r.published
+        .filter(([t]) => t === "command.reply")
+        .map(([, d]) => d as Reply)
+    const from = async (name: string, place?: unknown, session = "root") => {
+      const more = { place } as { place?: "general" }
+      const before = all().length
+      await r.host.command({ session, name, args: [], by: r.by, ...more })
+      assert.equal(all().length, before + 1, "one reply, not lost")
+      return all().at(-1)!
+    }
+    const typed = (to: Reply, text: string, session = "root") =>
+      r.host.message({
+        session,
+        text,
+        reply_to: to.id,
+        by: r.by,
+        files: [],
+        mode: "queue",
+      })
+    await typed(await from("agent", "general"), "a11")
+    const undo = await from("undo", "general")
+    // a command typed elsewhere meanwhile does not move the open menu
+    assert.equal((await from("undo")).place, undefined)
+    assert.equal((await r.tap(undo, "nope")).reply!.place, "general")
+    assert.equal((await r.tap(undo, "Undo")).reply!.place, "general")
+    // /new asks for the project, the agent, the model and the text
+    r.state.agents = 0
+    let step = await from("new", "general", "link")
+    const steps = [step]
+    while (step.options) {
+      step = (await r.tap(step, step.options[0]!, "link")).reply!
+      steps.push(step)
+    }
+    assert.ok(steps.length > 2, "more than one pick")
+    await typed(step, "do it", "link")
+    steps.push(all().at(-1)!)
+    assert.deepEqual(r.did.at(-2), ["create", "/w/shop"])
+    assert.deepEqual(new Set(steps.map((d) => d.place)), new Set(["general"]))
+    assert.equal(all().filter((d) => d.place !== "general").length, 1)
+    for (const place of ["topic", "", 1, null, undefined])
+      assert.ok(!("place" in (await from("undo", place))), String(place))
+    const others = r.published.filter(([t]) => t !== "command.reply")
+    assert.ok(others.length > 0)
+    assert.ok(others.every(([, d]) => !("place" in d)))
+  })
+
+  it("answers a refused command where it was typed", async () => {
+    const r = await rig()
+    const refused = async (
+      name: string,
+      more: { args?: string[]; card?: boolean } = {},
+    ) => {
+      for (const place of ["general", undefined]) {
+        const from = r.published.length
+        const c = { session: "root", name, args: [], by: r.by, ...more }
+        await r.host.command({ ...c, ...(place && { place }) })
+        const sent = r.published.slice(from)
+        assert.deepEqual(
+          sent.map(([t, d]) => [t, d.session, d.ok, d.place]),
+          [["command.reply", "root", false, place]],
+          name,
+        )
+      }
+    }
+    await refused("frobnicate")
+    await refused("rename", { args: ["x".repeat(4001)] })
+    r.state.cardRefuses = "no way to send it"
+    await refused("diff", { card: true })
+    r.state.agent = "ops"
+    await refused("compact")
+    assert.deepEqual(r.did, [])
+  })
+
+  it("loses no reply to a core that does not know the place", async () => {
+    const r = await rig({ agents: 12 })
+    r.state.noPlace = true
+    const typed = (session: string, text: string, reply_to?: string) =>
+      r.host.message({
+        session,
+        text,
+        reply_to,
+        by: r.by,
+        files: [],
+        mode: "queue",
+      })
+    const replies = () => r.published.filter(([t]) => t === "command.reply")
+    const undo = (await r.send("undo"))!
+    assert.ok((await r.tap(undo, "Undo")).reply!.ok)
+    const ask = (await r.send("agent"))!
+    assert.ok(ask.free_text)
+    await typed("root", "a11", ask.id)
+    await r.send("frobnicate")
+    await typed("link", "hello")
+    assert.equal(replies().length, 6)
+    assert.ok(replies().every(([, d]) => !("place" in d)))
+    assert.ok(!r.logs.includes("sb_reply_failed"))
+  })
+
+  it("ignores a field it does not know in a command, a message or an answer", async () => {
+    const r = await rig()
+    const more = { by: r.by, later: { a: 1 } }
+    await r.host.command({ session: "root", name: "undo", args: [], ...more })
+    const menu = r.published.at(-1)![1] as Reply
+    const id = menu.id
+    await r.host.answer({ session: "root", id, choice: "Undo", ...more })
+    await r.host.message({
+      session: "root",
+      text: "hi",
+      files: [],
+      mode: "queue",
+      ...more,
+    })
+    assert.deepEqual(
+      r.did.map(([what]) => what),
+      ["undo", "prompt"],
+    )
+    assert.doesNotMatch(JSON.stringify(r.published), /later/)
+  })
+
   it("answers an unknown or uncarried command, and joins the pieces", async () => {
     const r = await rig()
     assert.match((await r.send("frobnicate"))!.text, /Unknown command/)
@@ -832,6 +965,23 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     ])
     assert.match(last().text, /Started shop/)
     assert.doesNotMatch(last().text, /\{topic/)
+  })
+
+  it("says a file it could not take without a sound", async () => {
+    const r = await rig()
+    const file = { ref: "file/in/x/a.txt", name: "a.txt", sha256: "0" }
+    await r.host.message({
+      session: "root",
+      text: "look",
+      by: r.by,
+      files: [file] as never,
+      mode: "queue",
+    })
+    const [notice] = r.published
+      .filter(([t]) => t === "session.notice")
+      .map(([, d]) => d)
+    assert.match(String(notice!.text), /^A file you sent was not taken/)
+    assert.equal(notice!.silent, true)
   })
 
   it("keeps publishing a session after a /status the core did not take", async () => {

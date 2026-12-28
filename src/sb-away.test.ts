@@ -187,6 +187,7 @@ describe("bridge: sb publishes input and gates nothing", () => {
       cfg: parseConfig({
         transport: "sb",
         sb: { module: "/opt/sb/bridge.ts", socketDir: "/run/sb" },
+        permissions: { remote: "once" },
         channels: {
           ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
         },
