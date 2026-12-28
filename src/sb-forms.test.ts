@@ -7,7 +7,7 @@ import { afterEach, describe, it } from "node:test"
 import type { BridgeEvent, Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { Actions } from "./core/actions.ts"
-import { startSb, type SbHost, type SbModule } from "./sb.ts"
+import { mapEvent, startSb, type SbHost, type SbModule } from "./sb.ts"
 
 const ASKED = "local.opencode.question.asked"
 const NOTE = "⚠ Answer at the Mac: "
@@ -23,12 +23,13 @@ afterEach(async () => {
 })
 
 /** The bridge with a core that closes a question at its first answer, as the real one does. */
-async function rig(o: { dir?: string } = {}) {
+async function rig(o: { dir?: string; redact?: string } = {}) {
   const cfg = parseConfig({
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
     },
     transport: "sb",
+    ...(o.redact ? { redact: o.redact } : {}),
     sb: { module: "/m.ts", socketDir: "/s" },
   }) as Config
   const replies: unknown[][] = []
@@ -325,5 +326,97 @@ describe("sb forms: several choices", () => {
       for (const v of got) assert.ok(options.includes(v), `${typed}: ${v}`)
     }
     assert.ok(taken > 50, `${taken} accepted`)
+  })
+})
+
+describe("sb: what `redact` hides stays at the Mac", () => {
+  const secretive = {
+    ...color,
+    title: "Colour of Atlas",
+    options: ["crimson", "navy"],
+  }
+  const leaks = /Atlas|crimson|navy|Why|payroll|chmod/
+  const form = (...fields: object[]) =>
+    ({
+      type: "form.created",
+      data: {
+        form: {
+          id: "f1",
+          sessionID: "child",
+          title: "Atlas plan",
+          metadata: { kind: "question" },
+          fields,
+        },
+      },
+    }) as BridgeEvent
+  const permission = {
+    type: "permission.asked",
+    data: {
+      id: "p1",
+      sessionID: "child",
+      action: "bash",
+      resources: ["chmod 600 payroll.csv"],
+      metadata: { command: "chmod 600 payroll.csv" },
+    },
+  } as unknown as BridgeEvent
+
+  it("sends no detail with `title`, to any core", () => {
+    for (const rules of [undefined, {}])
+      for (const ev of [form(secretive), form(secretive, why), permission]) {
+        const m = mapEvent(ev, "all", "root", rules, { mode: "title" })!
+        assert.doesNotMatch(JSON.stringify(m.data), leaks)
+        assert.match(JSON.stringify(m.data), /details hidden/)
+        assert.equal(m.data.if_whole, undefined)
+        assert.equal(m.open.offered, undefined)
+      }
+  })
+
+  it("sends the head with `head:n` and offers no answer to the rest", () => {
+    for (const ev of [form(secretive), permission]) {
+      const m = mapEvent(ev, "all", "root", {}, { mode: "head", n: 6 })!
+      assert.doesNotMatch(JSON.stringify(m.data), /crimson|navy|payroll/)
+      assert.match(JSON.stringify(m.data), /…/)
+      assert.match(JSON.stringify(m.data), /the redact setting hides/)
+      assert.equal(m.data.if_whole, undefined)
+    }
+    const all = mapEvent(
+      form(secretive),
+      "all",
+      "root",
+      {},
+      {
+        mode: "head",
+        n: 500,
+      },
+    )!
+    assert.deepEqual(all.data.if_whole, { options: ["crimson", "navy"] })
+  })
+
+  it("counts the header of a single question, which is sent too", () => {
+    const long = {
+      ...color,
+      title: `Colour of the ${"x".repeat(30)} Atlas`,
+      description: "Go?",
+    }
+    const m = mapEvent(form(long), "all", "root", {}, { mode: "head", n: 20 })!
+    assert.doesNotMatch(m.data.text as string, /x{30} Atlas/)
+    assert.equal(m.data.if_whole, undefined)
+  })
+
+  it("follows the setting of the config, also for the next step after a restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-forms-"))
+    dirs.push(dir)
+    const hidden = await rig({ redact: "title" })
+    const q = await hidden.ask(secretive)
+    assert.doesNotMatch(JSON.stringify(q), leaks)
+    await assert.rejects(hidden.answer(q.id, "crimson"))
+    assert.deepEqual(hidden.replies, [])
+
+    const before = await rig({ dir })
+    const a = await before.ask(color, why)
+    const after = await rig({ dir, redact: "title" })
+    await after.answer(a.id, "red")
+    assert.doesNotMatch(JSON.stringify(after.last()), leaks)
+    assert.equal(after.last().if_whole, undefined)
   })
 })

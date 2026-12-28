@@ -230,3 +230,14 @@ A pull request SHALL show a passed run of every feature it touches, made on its 
 
 - **WHEN** a source file is changed that no row names
 - **THEN** CI fails and names the file (`src/ci/verify.test.ts`)
+
+### Requirement: `redact` covers what a session asks
+
+Under `sb` the bridge SHALL apply `redact` to a question and a permission as `direct` does, and SHALL offer no
+answer from the chat for one it does not show whole.
+
+#### Scenario: Titles only
+
+- **WHEN** `redact` is `title` and a session asks a question or a permission
+- **THEN** no question text, option, form title or tool input is sent, and nothing answers it from the chat
+  (`sb-forms.test.ts`, "sends no detail with `title`, to any core")
