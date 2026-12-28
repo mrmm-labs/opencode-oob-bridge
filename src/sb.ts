@@ -659,11 +659,14 @@ const every = (fn: () => Promise<void>) => {
 
 /** The message-core side of the bridge in `sb` transport. Nothing for `direct`. A module that cannot be loaded stops the start. */
 /** The kind of push an event is, for `quiet.breakthrough`. */
-const kindOf = (type: string, data: unknown): Kind => {
+export const kindOf = (type: string, data: unknown): Kind => {
   if (type === "local.opencode.question.asked") return "question"
   if (type === "local.opencode.permission.asked") return "permission"
-  const { outcome } = data as { outcome?: string }
-  return type === "local.opencode.session.failed" || outcome === "failed"
+  const { outcome, state, ok } = data as Record<string, unknown>
+  return type === "local.opencode.session.failed" ||
+    outcome === "failed" ||
+    state === "failed" ||
+    ok === false
     ? "failed"
     : "finished"
 }
@@ -710,7 +713,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     const { session, final } = data as { session?: string; final?: boolean }
     // asked only when it matters: an older core refuses a marked event
     const o =
-      d.quiet?.(kindOf(type, data)) && (await carries("silent_event"))
+      // a notice says it itself, in its data
+      type !== "local.opencode.session.notice" &&
+      d.quiet?.(kindOf(type, data)) &&
+      (await carries("silent_event"))
         ? { silent: true }
         : undefined
     let send = (): Promise<unknown> => client.publish(type, data, o)
@@ -746,7 +752,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       throw err
     }
   }
-  const files = sbFiles({ dir: d.cfg.sb.filesDir, publish, log: d.log })
+  const files = sbFiles({
+    dir: d.cfg.sb.filesDir,
+    publish,
+    log: d.log,
+    quiet: () => d.quiet?.("notice") ?? false,
+  })
 
   const open = await openStore(
     d.dir ? join(d.dir, "sb-open.json") : undefined,
@@ -1168,6 +1179,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           resources.at(-1),
           ...resources.slice(0, -1),
         ].join("\n"),
+        d.quiet?.("permission") ?? false,
       )
       return
     }
