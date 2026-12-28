@@ -392,6 +392,17 @@ describe("sb: what `redact` hides stays at the Mac", () => {
     assert.deepEqual(all.data.if_whole, { options: ["crimson", "navy"] })
   })
 
+  it("counts the header of a single question, which is sent too", () => {
+    const long = {
+      ...color,
+      title: `Colour of the ${"x".repeat(30)} Atlas`,
+      description: "Go?",
+    }
+    const m = mapEvent(form(long), "all", "root", {}, { mode: "head", n: 20 })!
+    assert.doesNotMatch(m.data.text as string, /x{30} Atlas/)
+    assert.equal(m.data.if_whole, undefined)
+  })
+
   it("follows the setting of the config, also for the next step after a restart", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sb-forms-"))
     dirs.push(dir)

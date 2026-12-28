@@ -232,7 +232,9 @@ const FULL: Redact = { mode: "full" }
 function withheld(mode: Redact, title: string, questions: Question[]) {
   const body = questionBody(questions)
   // as direct mode: what is not shown whole is not answered from the chat
-  if (mode.mode === "full" || [title, body].every((s) => redact(s, mode) === s))
+  // one question's header is sent too, and is not part of the body
+  const shown = [title, body, ...questions.map((q) => q.header ?? "")]
+  if (mode.mode === "full" || shown.every((s) => redact(s, mode) === s))
     return undefined
   const note = `\n\n${atMac(REDACTED)}`
   return {
