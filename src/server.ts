@@ -677,6 +677,7 @@ async function boot(
     hold: (s, message) => bridge.holdBehind(s, message),
     release: (s) => bridge.releaseHeld(s),
     busy: (s) => host.busy(s),
+    delivery: (s) => bridge.delivery(s),
     log,
     dir,
     chats: () => bridge.chatSessions(),
