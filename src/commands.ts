@@ -205,6 +205,7 @@ export class Commands {
     root: string,
     held: { text: string; files?: InboundFile[] },
     open: number,
+    exp?: number,
   ): Outcome {
     return this.menu(
       "held",
@@ -215,7 +216,7 @@ export class Commands {
         { label: "Skip: do not send my message", value: "skip" },
         { label: "Send anyway: steer it in", value: "send" },
       ],
-      { root, held },
+      { root, held, ...(exp && { exp }) },
     )
   }
 
@@ -526,15 +527,15 @@ export class Commands {
     }
   }
 
-  private flow(f: Omit<Flow, "exp">): string {
+  private flow(f: Omit<Flow, "exp"> & { exp?: number }): string {
     const now = this.d.now()
-    // a held message goes only by a pick or with its question: dropped here it would be lost unsaid
-    const old = [...this.flows].filter(([, v]) => v.kind !== "held")
+    // one that never expires goes only by a pick or with its question: dropped here it would be lost unsaid
+    const old = [...this.flows].filter(([, v]) => v.exp !== Infinity)
     old.forEach(([k, v], i) => {
       if (v.exp < now || i <= old.length - MAX_FLOWS) this.flows.delete(k)
     })
     const id = randomBytes(3).toString("hex")
-    this.flows.set(id, { ...f, exp: now + FLOW_TTL_MS })
+    this.flows.set(id, { exp: now + FLOW_TTL_MS, ...f })
     return id
   }
 
@@ -895,7 +896,7 @@ export class Commands {
   private async pick(ch: Connector, m: Inbound, info: Info): Promise<Outcome> {
     const f = m.token ? this.flows.get(m.token) : undefined
     const value = m.command?.args ?? ""
-    if (!f || (f.kind !== "held" && f.exp < this.d.now()))
+    if (!f || f.exp < this.d.now())
       return this.done(
         info,
         "invalid",
