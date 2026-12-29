@@ -1591,6 +1591,67 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     await assert.rejects(readFile(path))
   })
 
+  it("marks a message as received, answered or ignored, as direct mode does", async () => {
+    const r = await rig()
+    r.state.features = ["receipt_marks"]
+    await say(r, "hello", { id: "m1" })
+    r.state.busy = true
+    await say(r, "and this", { id: "m2" })
+    await assert.rejects(say(r, "boom", { id: "m3" }))
+    const turn = (final: boolean, text = "done") =>
+      r.sb.turn({ session: "root", turn: "t1", text, final })
+    await turn(false)
+    assert.deepEqual(receipts(r), [
+      ["m1", "received"],
+      ["m1", "sent"],
+      ["m2", "received"],
+      ["m2", "queued"],
+      ["m3", "received"],
+      ["m3", "failed"],
+    ])
+    const from = receipts(r).length
+    await turn(true)
+    await turn(true)
+    assert.deepEqual(receipts(r).slice(from), [
+      ["m1", "done"],
+      ["m2", "done"],
+    ])
+    await say(r, "again", { id: "m4" })
+    r.state.refuse = "turn.text"
+    await turn(true)
+    assert.deepEqual(receipts(r).at(-1), ["m4", "failed"])
+    r.state.refuse = ""
+    await r.bridge.setChat("root", false)
+    await assert.rejects(say(r, "hello", { id: "m5" }))
+    assert.deepEqual(receipts(r).slice(-1), [["m5", "ignored"]])
+  })
+
+  it("a held message is answered like one that was sent", async () => {
+    const r = await rig()
+    r.state.features = ["receipt_marks"]
+    await ask(r)
+    await say(r, "hello", { id: "m1" })
+    await closed(r)
+    await r.sb.turn({ session: "root", turn: "t1", text: "done" })
+    assert.deepEqual(receipts(r), [
+      ["m1", "received"],
+      ["m1", "sent"],
+      ["m1", "done"],
+    ])
+  })
+
+  it("sends no new mark to a core that does not take it", async () => {
+    const r = await rig()
+    await say(r, "hello", { id: "m1" })
+    await r.sb.turn({ session: "root", turn: "t1", text: "done" })
+    await r.bridge.setChat("root", false)
+    await assert.rejects(say(r, "hello", { id: "m2" }))
+    assert.deepEqual(receipts(r), [
+      ["m1", "sent"],
+      ["m2", "failed"],
+    ])
+  })
+
   it("a message the core already steers goes past the question", async () => {
     const r = await rig()
     await ask(r)
