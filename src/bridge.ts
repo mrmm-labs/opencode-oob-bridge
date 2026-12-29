@@ -57,6 +57,13 @@ import { permissionShown, visible } from "./permission-shown.ts"
 import { globToRegExp, type Router, type SessionFacts } from "./routing.ts"
 import { scrubClient } from "./scrub.ts"
 import {
+  isSilent,
+  lookOf,
+  sharesTopics,
+  topicOptions,
+  type Look,
+} from "./topiclook.ts"
+import {
   delta,
   lastParagraph,
   MAX_SUMMARY,
@@ -226,7 +233,7 @@ type FormOption =
     }
 
 /** OpenCode 2.3 sends options as { value, label, description }; older or other shapes are read too. */
-type FormField = {
+export type FormField = {
   key?: string
   type?: string
   title?: string
@@ -236,6 +243,8 @@ type FormField = {
   enum?: FormOption[]
   multiple?: boolean
   custom?: boolean
+  hidden?: boolean
+  when?: unknown[]
 }
 
 /** The OpenCode 2 events the bridge reads; payloads per @opencode/client generated types. */
@@ -505,8 +514,10 @@ const INPUT_SEEN_MS = 10_000
 export type Outlet = Required<
   Pick<Connector, "id" | "file" | "photos" | "document">
 > & {
-  /** Says one line in the session's topic; whether it was sent. Never throws. */
-  notice(session: string, text: string): Promise<boolean>
+  /** Says one line in the session's topic, without a sound if `silent`; whether it was sent. Never throws. */
+  notice(session: string, text: string, silent?: boolean): Promise<boolean>
+  /** Says the daily digest where no session is; whether it was sent. Never throws. */
+  digest(text: string): Promise<boolean>
 }
 
 /** Partial text of a running turn goes to the sink at most this often, per session. */
@@ -547,6 +558,8 @@ export type StatusReport = {
   state: SessionState
   title: string
   closed?: boolean
+  /** How its topic looks, and whether it is a shared one. Never rejects. */
+  look?: Promise<Look>
 }
 
 export class Bridge {
@@ -1804,7 +1817,7 @@ export class Bridge {
   async topicTick(): Promise<void> {
     try {
       const open = this.openSessions?.() ?? new Set<string>()
-      for (const c of this.active())
+      for (const c of this.topicChannels())
         await this.safely(c, async () => c.markOpen?.(open))
       const waiting = new Set(
         this.store
@@ -2804,14 +2817,34 @@ export class Bridge {
   }
 
   private reportStatus(state: SessionState, closed?: boolean): void {
-    const mark = this.openSessions?.().has(state.id) ? "🟢 " : ""
+    const mark =
+      topicOptions(this.cfg.channels).topics?.markOpen !== false &&
+      this.openSessions?.().has(state.id)
+        ? "🟢 "
+        : ""
     const name = (state.unstarted ? "⚪ " : "") + filterSecrets(state.name)
     // Not waited for, as a turn's report is not.
     void this.statusSink?.({
       state,
+      look: this.look(state),
       title: truncate(mark + name, 128),
       closed: closed ?? (state.state === "working" ? false : undefined),
     })
+  }
+
+  /** How a session's topic looks to a core that keeps it. */
+  private async look(state: SessionState): Promise<Look> {
+    const o = topicOptions(this.cfg.channels)
+    let home: Home | undefined
+    try {
+      if (sharesTopics(o)) home = await this.homeOf(state.id)
+    } catch (err) {
+      log("topic_home_error", {
+        session: state.id,
+        message: filterSecrets((err as Error).message),
+      })
+    }
+    return lookOf(state, o, home)
   }
 
   /** How a session is watched: forced on through a channel, by the away rule, or not at all. */
@@ -3598,6 +3631,19 @@ export class Bridge {
         : formatDuration(this.now() - st.started)
     const f = this.fmt(kind, r.vars, r.facts)
     this.record(failed ? "failed" : "finished", r.session.name)
+    // no channel runs here, so the failure goes out as a notice of its own
+    if (
+      failed &&
+      this.outlet &&
+      this.chat.has(r.rootID) &&
+      !this.barred(r) &&
+      !(await this.excluded(r.rootID))
+    )
+      await this.outlet.notice(
+        r.rootID,
+        [f.title, f.message].filter(Boolean).join("\n"),
+        this.silence("failed").silent,
+      )
     await this.postTurnCard(r, failed, st.started, final)
     await this.dispatch(
       kind,
@@ -3614,6 +3660,10 @@ export class Bridge {
       }),
       { root: r.rootID },
     )
+  }
+
+  quietFor(kind: Kind): boolean {
+    return this.silence(kind).silent === true
   }
 
   private quietNow(): boolean {
@@ -3686,10 +3736,13 @@ export class Bridge {
     )
   }
 
+  /** A digest is on its way to the outlet. */
+  private digesting = false
+
   /** Sends the day's digest once, when the clock passes `digest.at`. */
   async digestTick(): Promise<void> {
     const d = this.cfg.digest
-    if (!d) return
+    if (!d || this.digesting) return
     if (
       !digestDue({
         at: d.at,
@@ -3699,10 +3752,20 @@ export class Bridge {
       })
     )
       return
-    const body = this.digestBody()
-    this.digestLog.append({ k: "digest", at: this.now() })
-    if (!body && !d.empty) return
+    const at = this.now()
+    const night = this.night?.pending()
+    const body = this.digestBody(true)
     const text = this.digestNote(body || "Nothing to report.")
+    if (this.outlet && (body || d.empty)) {
+      this.digesting = true
+      const sent = await this.outlet.digest("Digest\n" + text)
+      this.digesting = false
+      // the next tick tries again
+      if (!sent) return
+    }
+    if (night) void this.night?.done()
+    this.digestLog.append({ k: "digest", at })
+    if (!body && !d.empty) return
     await this.dispatch(
       "notice",
       this.active().filter((c) => c.capabilities.inboundPrompt),
@@ -3827,7 +3890,7 @@ export class Bridge {
   /** A card button tapped in a chat under `sb`: what came of it is a file, or a line in the session's topic. */
   async cardCommand(root: string, what: CardCommand): Promise<void> {
     const out = this.outlet
-    if (!out) return
+    if (!out) throw new Refused("This button cannot answer in the chat.")
     // with chat off only Diff and Stop run, as in direct mode
     if ((what === "qa" || what === "update") && !this.chat.has(root))
       return void (await out.notice(root, "Chat is off for this session."))
@@ -4549,7 +4612,17 @@ export class Bridge {
       !(await this.excluded(root)) &&
       // chat may have been turned off meanwhile
       this.chat.has(root) &&
-      (await this.outlet.notice(root, o.typed ?? text))
+      (await this.outlet.notice(
+        root,
+        o.typed ?? text,
+        isSilent({
+          priority: f.priority,
+          ...this.silence("notice"),
+          // with `refs` a channel edits its message, which never makes a sound
+          ...(o.refs ? { silent: true } : {}),
+          ...(o.silent === undefined ? {} : { silent: o.silent }),
+        }),
+      ))
     return r || sent ? { refs, sent } : undefined
   }
 

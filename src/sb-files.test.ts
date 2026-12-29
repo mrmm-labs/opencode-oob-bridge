@@ -116,7 +116,12 @@ async function rig(
   router.set("root", true)
   const bridge = new Bridge(cfg, host, [], new PendingStore(), router)
   const sent: Sent[] = []
-  const notices: { session: string; id: string; text: string }[] = []
+  const notices: {
+    session: string
+    id: string
+    text: string
+    silent?: boolean
+  }[] = []
   const logs: unknown[] = []
   const mod = {
     socketCore: () => ({}),
@@ -561,6 +566,8 @@ describe("sb transport: files out", () => {
         r.notices.map((n) => [n.session, n.text]),
         [["root", "A file from this session was not sent: " + res.error]],
       )
+      // direct mode sends no message for this, so there is none to copy
+      assert.ok(!("silent" in r.notices[0]))
       assert.doesNotMatch(
         r.notices[0].text,
         /link\.txt|big\.bin|empty\.txt|sbf-/,

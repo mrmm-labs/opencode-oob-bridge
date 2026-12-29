@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto"
 
 import type { CardCommand } from "./bridge.ts"
+import { Refused } from "./core/actions.ts"
 import type { Connector, Inbound, Outcome } from "./connectors/types.ts"
 import { filterSecrets } from "./filter.ts"
 
@@ -18,8 +19,13 @@ const MAX_TEXT = 4000
 const MAX_ARGS = 4000
 const MAX_MENUS = 100
 
+/** The one place outside a session's topic that a reply can name; any other value is ignored. */
+type Place = "general" | undefined
+
 type Menu = {
   session: string
+  /** Where the command was typed: its later steps are answered there too. */
+  place: Place
   command: string
   kind: "pick" | "reply"
   /** The offered label to the value the command knows. */
@@ -58,9 +64,10 @@ export function sbChat(d: ChatDeps) {
   const reply = async (
     session: string,
     command: string,
+    place: Place,
     out: Outcome | undefined,
   ) => {
-    if (!out) return
+    out ??= { ok: false, text: "This command does not run here." }
     // no topic links here: the session is named
     let text = out.text.replace(/\{topic:([^}]*)\}/g, "$1")
     let options: string[] | undefined
@@ -86,10 +93,10 @@ export function sbChat(d: ChatDeps) {
         text += `\n\nReply with one of these, or send /${command} <value>:\n${choices.map((c) => c.value).join("\n")}`
         for (const c of choices) offered.set(c.value, c.value)
       }
-      keep(id, { session, command, kind: "pick", choices: offered })
+      keep(id, { session, place, command, kind: "pick", choices: offered })
     } else if (out.ask) {
       freeText = true
-      keep(id, { session, command, kind: "reply", choices: new Map() })
+      keep(id, { session, place, command, kind: "reply", choices: new Map() })
     }
     try {
       await d.publish("local.opencode.command.reply", {
@@ -103,6 +110,7 @@ export function sbChat(d: ChatDeps) {
         ),
         ...(options ? { options } : {}),
         ...(freeText ? { free_text: true } : {}),
+        ...(place ? { place } : {}),
       })
     } catch {
       d.log("sb_reply_failed", { session, command })
@@ -122,21 +130,33 @@ export function sbChat(d: ChatDeps) {
     await reply(
       menu.session,
       menu.command,
+      menu.place,
       await d.run(inbound(menu.session, menu.kind, value, id), d.ch),
     )
   }
 
   return {
+    reply,
     async command(c: {
       session: string
       name: string
       args: string[]
       /** A tap on a card's button, not a typed command. */
       card?: boolean
+      place?: string
       onCard?: (session: string, what: CardCommand) => Promise<void>
     }) {
+      const place = c.place === "general" ? c.place : undefined
       if (c.card && CARD.has(c.name) && c.onCard)
-        return c.onCard(c.session, c.name as CardCommand)
+        try {
+          return await c.onCard(c.session, c.name as CardCommand)
+        } catch (err) {
+          if (!(err instanceof Refused)) throw err
+          return reply(c.session, c.name, place, {
+            ok: false,
+            text: err.message,
+          })
+        }
       // the pieces of one text, unchanged
       let args = c.args.join("")
       let name = c.name
@@ -145,6 +165,7 @@ export function sbChat(d: ChatDeps) {
       await reply(
         c.session,
         name,
+        place,
         args.length > MAX_ARGS
           ? { ok: false, text: `Too long: at most ${MAX_ARGS} characters.` }
           : await d.run(inbound(c.session, name, args), d.ch),

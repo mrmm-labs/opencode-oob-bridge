@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, readFile, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
 import { parseConfig, type Config } from "./config.ts"
 import type { Connector } from "./connectors/types.ts"
+import { Refused } from "./core/actions.ts"
 import { PendingStore, type Pending } from "./pending.ts"
 import { Router } from "./routing.ts"
 import { startSb, type SbHost, type SbModule } from "./sb.ts"
@@ -20,6 +21,7 @@ type Reply = {
   text: string
   options?: string[]
   free_text?: boolean
+  place?: string
 }
 
 async function rig(
@@ -57,9 +59,14 @@ async function rig(
     known: true,
     viewed: true,
     down: false,
+    /** A core that does not know the place refuses an event that names one. */
+    noPlace: false,
+    /** Why the card refuses a tap. */
+    cardRefuses: "",
     /** The one event the core does not take. */
     refuse: "",
     waiting: 1,
+    agents: more.agents ?? 0,
   }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
@@ -96,7 +103,7 @@ async function rig(
     agents: async () => [
       { id: "build", label: more.label ?? "Build" },
       { id: more.id ?? "ops", label: "Ops" },
-      ...Array.from({ length: more.agents ?? 0 }, (_, i) => ({
+      ...Array.from({ length: state.agents }, (_, i) => ({
         id: `a${i}`,
         label: `Agent ${i}`,
       })),
@@ -129,6 +136,7 @@ async function rig(
       publish: async (type: string, data: Record<string, unknown>) => {
         if (state.down || state.refuse === type.slice(15))
           throw new Error("core is down")
+        if (state.noPlace && "place" in data) throw new Error("unknown field")
         published.push([type.slice(15), data])
       },
       answered: async () => {},
@@ -145,7 +153,10 @@ async function rig(
   const sb = (await startSb({
     cfg,
     actions: bridge.actions,
-    card: async (s, what) => note("card", s, what),
+    card: async (s, what) => {
+      if (state.cardRefuses) throw new Refused(state.cardRefuses)
+      note("card", s, what)
+    },
     command: (m, ch) => bridge.sbCommand(m, ch),
     busy: (s) => host.busy(s),
     chats: () => bridge.chatSessions(),
@@ -767,6 +778,128 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     assert.deepEqual(r.did, [["agent", "root", "a11"]])
   })
 
+  it("answers where the command was typed, each step of it, and sets no place of its own", async () => {
+    const r = await rig({ agents: 12 })
+    const all = () =>
+      r.published
+        .filter(([t]) => t === "command.reply")
+        .map(([, d]) => d as Reply)
+    const from = async (name: string, place?: unknown, session = "root") => {
+      const more = { place } as { place?: "general" }
+      const before = all().length
+      await r.host.command({ session, name, args: [], by: r.by, ...more })
+      assert.equal(all().length, before + 1, "one reply, not lost")
+      return all().at(-1)!
+    }
+    const typed = (to: Reply, text: string, session = "root") =>
+      r.host.message({
+        session,
+        text,
+        reply_to: to.id,
+        by: r.by,
+        files: [],
+        mode: "queue",
+      })
+    await typed(await from("agent", "general"), "a11")
+    const undo = await from("undo", "general")
+    // a command typed elsewhere meanwhile does not move the open menu
+    assert.equal((await from("undo")).place, undefined)
+    assert.equal((await r.tap(undo, "nope")).reply!.place, "general")
+    assert.equal((await r.tap(undo, "Undo")).reply!.place, "general")
+    // /new asks for the project, the agent, the model and the text
+    r.state.agents = 0
+    let step = await from("new", "general", "link")
+    const steps = [step]
+    while (step.options) {
+      step = (await r.tap(step, step.options[0]!, "link")).reply!
+      steps.push(step)
+    }
+    assert.ok(steps.length > 2, "more than one pick")
+    await typed(step, "do it", "link")
+    steps.push(all().at(-1)!)
+    assert.deepEqual(r.did.at(-2), ["create", "/w/shop"])
+    assert.deepEqual(new Set(steps.map((d) => d.place)), new Set(["general"]))
+    assert.equal(all().filter((d) => d.place !== "general").length, 1)
+    for (const place of ["topic", "", 1, null, undefined])
+      assert.ok(!("place" in (await from("undo", place))), String(place))
+    const others = r.published.filter(([t]) => t !== "command.reply")
+    assert.ok(others.length > 0)
+    assert.ok(others.every(([, d]) => !("place" in d)))
+  })
+
+  it("answers a refused command where it was typed", async () => {
+    const r = await rig()
+    const refused = async (
+      name: string,
+      more: { args?: string[]; card?: boolean } = {},
+    ) => {
+      for (const place of ["general", undefined]) {
+        const from = r.published.length
+        const c = { session: "root", name, args: [], by: r.by, ...more }
+        await r.host.command({ ...c, ...(place && { place }) })
+        const sent = r.published.slice(from)
+        assert.deepEqual(
+          sent.map(([t, d]) => [t, d.session, d.ok, d.place]),
+          [["command.reply", "root", false, place]],
+          name,
+        )
+      }
+    }
+    await refused("frobnicate")
+    await refused("rename", { args: ["x".repeat(4001)] })
+    r.state.cardRefuses = "no way to send it"
+    await refused("diff", { card: true })
+    r.state.agent = "ops"
+    await refused("compact")
+    assert.deepEqual(r.did, [])
+  })
+
+  it("loses no reply to a core that does not know the place", async () => {
+    const r = await rig({ agents: 12 })
+    r.state.noPlace = true
+    const typed = (session: string, text: string, reply_to?: string) =>
+      r.host.message({
+        session,
+        text,
+        reply_to,
+        by: r.by,
+        files: [],
+        mode: "queue",
+      })
+    const replies = () => r.published.filter(([t]) => t === "command.reply")
+    const undo = (await r.send("undo"))!
+    assert.ok((await r.tap(undo, "Undo")).reply!.ok)
+    const ask = (await r.send("agent"))!
+    assert.ok(ask.free_text)
+    await typed("root", "a11", ask.id)
+    await r.send("frobnicate")
+    await typed("link", "hello")
+    assert.equal(replies().length, 6)
+    assert.ok(replies().every(([, d]) => !("place" in d)))
+    assert.ok(!r.logs.includes("sb_reply_failed"))
+  })
+
+  it("ignores a field it does not know in a command, a message or an answer", async () => {
+    const r = await rig()
+    const more = { by: r.by, later: { a: 1 } }
+    await r.host.command({ session: "root", name: "undo", args: [], ...more })
+    const menu = r.published.at(-1)![1] as Reply
+    const id = menu.id
+    await r.host.answer({ session: "root", id, choice: "Undo", ...more })
+    await r.host.message({
+      session: "root",
+      text: "hi",
+      files: [],
+      mode: "queue",
+      ...more,
+    })
+    assert.deepEqual(
+      r.did.map(([what]) => what),
+      ["undo", "prompt"],
+    )
+    assert.doesNotMatch(JSON.stringify(r.published), /later/)
+  })
+
   it("answers an unknown or uncarried command, and joins the pieces", async () => {
     const r = await rig()
     assert.match((await r.send("frobnicate"))!.text, /Unknown command/)
@@ -832,6 +965,23 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     ])
     assert.match(last().text, /Started shop/)
     assert.doesNotMatch(last().text, /\{topic/)
+  })
+
+  it("says a file it could not take without a sound", async () => {
+    const r = await rig()
+    const file = { ref: "file/in/x/a.txt", name: "a.txt", sha256: "0" }
+    await r.host.message({
+      session: "root",
+      text: "look",
+      by: r.by,
+      files: [file] as never,
+      mode: "queue",
+    })
+    const [notice] = r.published
+      .filter(([t]) => t === "session.notice")
+      .map(([, d]) => d)
+    assert.match(String(notice!.text), /^A file you sent was not taken/)
+    assert.equal(notice!.silent, true)
   })
 
   it("keeps publishing a session after a /status the core did not take", async () => {
@@ -1048,5 +1198,105 @@ describe("the topic of a quiet session under sb", () => {
     const third = await quiet({ dir })
     await third.tick(31)
     assert.equal(third.closes(), 0, "closed before the restart")
+  })
+
+  /** The state directory of a bridge that ran its own Telegram channel, its topics file last written `days` ago. */
+  const directDir = async (file: string, days = 0) => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-sb-old-"))
+    const path = join(dir, "telegram-topics.json")
+    await writeFile(path, file)
+    const at = new Date(Date.now() - days * 24 * 60 * MIN)
+    await utimes(path, at, at)
+    return { dir, path }
+  }
+  const OLD = JSON.stringify({
+    "-1001:root": { thread: 1, name: "not a session" },
+    "-1001:ses_open": { thread: 2, name: "shop · fix" },
+    "-1001:ses_marked": { thread: 3, name: "shop · seen", marked: true },
+    "-1001:ses_closed": { thread: 4, name: "shop · done", closed: true },
+    "-1001:ses_bare": 5,
+    "-1001:agents/shop": { thread: 6, name: "shop · agents" },
+  })
+  const statuses = (r: Awaited<ReturnType<typeof quiet>>, session: string) =>
+    r.published
+      .filter(([t, d]) => t === "session.status" && d.session === session)
+      .map(([, d]) => d)
+
+  it("closes a topic of the time before sb, once, and leaves that file as it is", async () => {
+    const { dir, path } = await directDir(OLD)
+    const r = await quiet({ dir })
+    await r.tick(29)
+    assert.equal(r.closes(), 0)
+    await r.tick(2)
+    const [closed, ...more] = statuses(r, "ses_open")
+    assert.equal(more.length, 0)
+    assert.equal(closed.closed, true)
+    assert.equal(closed.title, "shop · fix")
+    assert.ok(closed.text, "the core refuses a status with no text")
+    assert.equal(statuses(r, "ses_closed").length, 0)
+    assert.equal(statuses(r, "ses_bare").length, 0, "its name is not known")
+    assert.equal(await readFile(path, "utf8"), OLD)
+    const again = await quiet({ dir })
+    await again.tick(31)
+    assert.equal(statuses(again, "ses_open").length, 0, "closed before")
+  })
+
+  it("starts without a topics file, with a broken one and with one a month old", async () => {
+    for (const [file, days] of [
+      ["", 0],
+      ["{", 0],
+      ["null", 0],
+      ['{"-1001:ses_open": null}', 0],
+      [OLD, 31],
+    ] as const) {
+      const r = await quiet(await directDir(file, days))
+      await r.tick(31)
+      assert.equal(statuses(r, "ses_open").length, 0, file)
+    }
+  })
+
+  it("marks the topic of a session a TUI shows, without a turn", async () => {
+    const r = await quiet({ dir: (await directDir(OLD)).dir })
+    await r.turn()
+    const titles = (s: string) => statuses(r, s).map((d) => d.title)
+    const before = titles("root").length
+    const plain = String(titles("root").at(-1))
+    r.open.add("root")
+    r.open.add("ses_open")
+    r.open.add("ses_closed")
+    await r.tick(2)
+    assert.deepEqual(titles("root").slice(before), ["🟢 " + plain])
+    assert.deepEqual(titles("ses_open"), ["🟢 shop · fix"])
+    assert.deepEqual(titles("ses_marked"), ["shop · seen"], "taken off")
+    assert.deepEqual(titles("ses_closed"), [], "a closed topic stays closed")
+    assert.equal(statuses(r, "root").at(-1)?.closed, undefined)
+    r.open.clear()
+    await r.tick(0.5)
+    assert.equal(titles("root").length, before + 1, "one rename a minute")
+    await r.tick(1)
+    assert.deepEqual(titles("root").slice(before + 1), [plain])
+    await r.tick(2)
+    assert.equal(titles("root").length, before + 2, "only on a change")
+  })
+
+  it("marks again after a core that was down", async () => {
+    const r = await quiet({})
+    await r.turn()
+    r.open.add("root")
+    r.state.down = true
+    await r.tick(2)
+    r.state.down = false
+    await r.tick(0.2)
+    assert.match(String(statuses(r, "root").at(-1)?.title), /^🟢 /)
+  })
+
+  it("marks nothing with topics.markOpen off", async () => {
+    const r = await quiet({ topics: { markOpen: false } })
+    r.open.add("root")
+    await r.turn()
+    await r.tick(2)
+    assert.ok(statuses(r, "root").length > 0)
+    for (const d of statuses(r, "root"))
+      assert.doesNotMatch(String(d.title), /🟢/)
   })
 })

@@ -852,8 +852,21 @@ describe("quiet and digest", () => {
     })
   })
 
+  it("a digest may be preset and left off", () => {
+    assert.equal(
+      c({ digest: { enabled: false, at: "08:30" } }).digest,
+      undefined,
+    )
+    assert.deepEqual(c({ digest: { enabled: true, at: "08:30" } }).digest, {
+      at: 510,
+      empty: false,
+    })
+  })
+
   it("refuses what cannot work", () => {
     for (const extra of [
+      { digest: { enabled: "no", at: "08:30" } },
+      { digest: { enabled: false, at: "soon" } },
       { quiet: { from: "23:00", to: "23:00" } },
       { quiet: { from: "25:00", to: "07:00" } },
       { quiet: { from: "23:00", to: "07:00", timezone: "Mars/Base" } },

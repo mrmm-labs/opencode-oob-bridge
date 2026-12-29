@@ -364,7 +364,8 @@ function fakeModule(): { mod: SbModule; f: Fake } {
   return { mod, f }
 }
 
-const cfgOf = () => parseConfig({ ...CH, transport: "sb", sb: SB }) as Config
+const cfgOf = (more: object = {}) =>
+  parseConfig({ ...CH, transport: "sb", sb: SB, ...more }) as Config
 const noop = () => {}
 
 describe("startSb", () => {
@@ -598,7 +599,7 @@ describe("startSb", () => {
   it("reports an answer through client.answered: from a chat via onAnswered, from the TUI via the event", async () => {
     const { mod, f } = fakeModule()
     const sb = (await startSb({
-      cfg: cfgOf(),
+      cfg: cfgOf({ permissions: { remote: "once" } }),
       actions: fakeHost().actions,
       log: noop,
       load: async () => mod,
@@ -940,6 +941,8 @@ function assertFits(type: string, data: Record<string, any>) {
       [],
     )
   str(data.session, 128, "session")
+  if (type === "local.opencode.session.notice")
+    return str(data.text, 4000, "text")
   str(data.id, 128, "id")
   const w = data.if_whole
   if (type === "local.opencode.question.asked") {
@@ -1022,9 +1025,12 @@ describe("answers of what the chat showed whole", () => {
       load: async () => mod,
     }))!
     const sent = (id: string) => {
-      const [type, data] = f.published.find(
+      const [type, data] = (f.published.find(
         ([t, x]) => String(t).endsWith(".asked") && (x as any).id === id,
-      ) as [string, Record<string, any>]
+      ) ??
+        f.published.findLast(
+          ([t]) => t === "local.opencode.session.notice",
+        )) as [string, Record<string, any>]
       assertFits(type, data)
       return data
     }
@@ -1189,7 +1195,6 @@ describe("answers of what the chat showed whole", () => {
       await assert.rejects(r.answer(`p${i}`, "once"), refused)
     }
     const policies: Array<[Over, string]> = [
-      [{ remote: "off" }, "permissions.remote is off"],
       [{ chats: () => [] }, "chat is off for this session"],
       [
         { excluded: async (_s, asked) => !asked },
@@ -1202,6 +1207,12 @@ describe("answers of what the chat showed whole", () => {
       assert.equal(p.if_whole, undefined, why)
       assert.equal(p.resources.at(-1), NOTE + why)
     }
+    const off = await (await rig({ remote: "off" })).permission("p1")
+    assert.deepEqual(off, {
+      session: "root",
+      id: off.id,
+      text: `Needs permission: websearch\n${NOTE}permissions.remote is off\nls`,
+    })
     const q = await (await rig({ canReply: async () => false })).question("f1")
     assert.equal(q.if_whole, undefined)
     assert.deepEqual(r.calls, [])
@@ -1451,17 +1462,14 @@ describe("answers of what the chat showed whole", () => {
     const p = await r.permission("p1", { save: ["*"] })
     assert.equal(p.if_whole, undefined)
     for (const c of ["once", "always", "reject"])
-      await assert.rejects(r.answer("p1", c))
+      assert.equal(await r.answer("p1", c), "gone")
     assert.deepEqual(r.calls, [])
   })
 
-  it("sb if_whole: several fields or a long answer", async () => {
+  it("sb if_whole: a field that cannot be shown or a long answer", async () => {
     const r = await rig()
-    const why = NOTE + "it has several fields or choices"
-    const more = { key: "r", type: "string", title: "Why", options: ["x"] }
+    const why = NOTE + "it has a field this chat cannot show"
     for (const [id, field, extra] of [
-      ["f1", {}, [more]],
-      ["f2", { type: "multiselect" }, []],
       // a field the bridge cannot show
       ["f3", {}, [{ key: "n", type: "number", title: "How many" }]],
     ] as const) {

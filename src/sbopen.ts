@@ -2,7 +2,8 @@
  * What must outlive a restart: the questions and permissions asked in chat and not answered yet, and the topics shown.
  * Private to the user, bounded in number, size and age; a failure is logged by code, never with what it holds.
  */
-import { readFile, rename, writeFile } from "node:fs/promises"
+import { readFile, rename, stat, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import type { Open } from "./sb.ts"
 
@@ -88,4 +89,34 @@ export async function openStore<T = Open>(
       return kept.delete(id) ? save() : Promise.resolve()
     },
   }
+}
+
+/**
+ * The open topics of the sessions in the topics file that `channel` kept when the bridge ran its own Telegram channel, so that they are
+ * marked and closed too. Only read. Nothing without the file, or when it was last written before `since`.
+ */
+export async function topicsBefore(
+  dir: string | undefined,
+  channel: string,
+  since: number,
+) {
+  const out: { id: string; name: string; marked: boolean }[] = []
+  if (!dir) return out
+  try {
+    const file = join(dir, `${channel}-topics.json`)
+    if ((await stat(file)).mtimeMs < since) return out
+    const topics = JSON.parse(await readFile(file, "utf8")) as Record<
+      string,
+      { name?: unknown; marked?: unknown; closed?: unknown } | null
+    >
+    for (const [key, t] of Object.entries(topics)) {
+      const id = key.slice(key.indexOf(":") + 1)
+      if (!id.startsWith("ses_") || t?.closed) continue
+      if (typeof t?.name === "string" && t.name)
+        out.push({ id, name: t.name, marked: t.marked === true })
+    }
+  } catch {
+    // absent or broken: those topics stay as they are
+  }
+  return out
 }

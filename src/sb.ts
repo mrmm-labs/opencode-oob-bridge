@@ -6,17 +6,25 @@ import {
   toQuestions,
   type BridgeEvent,
   type CardCommand,
+  type FormField,
   type Outlet,
   type InputSeen,
   type StatusReport,
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
-import { filterSecrets } from "./filter.ts"
+import type { Kind } from "./messages.ts"
+import { filterSecrets, redact, type Redact } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
-import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
-import type { Actions } from "./core/actions.ts"
-import { resolveAnswer, type Question } from "./inbound.ts"
+import {
+  OPEN_MARK,
+  RENAME_GAP_MS,
+  REOPEN_DWELL_MS,
+  marked,
+  type TelegramConfig,
+} from "./connectors/telegram.ts"
+import { Refused, type Actions } from "./core/actions.ts"
+import { resolveAnswer, type Answer, type Question } from "./inbound.ts"
 import type {
   CloseResult,
   Connector,
@@ -35,7 +43,8 @@ import { appliedLog } from "./sbapplied.ts"
 import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
-import { openStore } from "./sbopen.ts"
+import { openStore, topicsBefore } from "./sbopen.ts"
+import type { Look } from "./topiclook.ts"
 import { traces } from "./trace.ts"
 import { truncate } from "./util.ts"
 
@@ -46,11 +55,20 @@ type Remote = Config["permissions"]["remote"]
 type Choice = "once" | "always" | "reject"
 type Log = (event: string, fields?: Record<string, unknown>) => void
 
+/** Where a form asked step by step stands: the host's form, its title, the values so far and the question now open. */
+type Step = { form: string; title: string; values: Answer; at: number }
+type Asked = {
+  kind: "question"
+  session: string
+  questions: Question[]
+  offered?: Offered
+  step?: Step
+}
+
 /** What a prompt of this process is, kept until it is answered. `session` is the one OpenCode holds the form in. */
-export type Open = (
-  | { kind: "question"; session: string; questions: Question[] }
-  | { kind: "permission"; session: string }
-) & { offered?: Offered }
+export type Open =
+  | Asked
+  | { kind: "permission"; session: string; offered?: Offered }
 
 /** What the chat was offered to answer a prompt with, and the session whose chat got it. */
 type Offered = {
@@ -68,7 +86,11 @@ export type Mapped = { type: string; data: Record<string, unknown>; open: Open }
 
 /** What the bridge asks of the message-core bridge module: only the parts it calls. */
 export type SbClient = {
-  publish(type: string, data: unknown): Promise<unknown>
+  publish(
+    type: string,
+    data: unknown,
+    o?: { silent?: boolean },
+  ): Promise<unknown>
   answered(session: string, id: string, by?: string): Promise<unknown>
   view(): Promise<string[]>
   stop(): Promise<void>
@@ -99,6 +121,8 @@ export type SbHost = {
     args: string[]
     by: string
     card?: boolean
+    /** Where it was typed; every reply to it goes back there. */
+    place?: string
   }): Promise<void>
 }
 type Message = Parameters<SbHost["message"]>[0]
@@ -169,18 +193,16 @@ const look = (s: string) =>
     .replace(/ +/g, " ")
     .trim()
 
-/** The question for a core that carries `if_whole`: what answers it there, or in its text the reason why nothing does. */
-function questionFor(
-  title: string,
-  fields: number,
-  questions: Question[],
-  rules: Rules,
-) {
+const FIELDS = "it has a field this chat cannot show"
+const MISFIT = "⚠ Your last answer did not fit. Please answer again.\n"
+
+/** Questions as the chat shows them, without what is masked, and why they cannot be answered there, if so. */
+function shownAs(title: string, questions: Question[], first = "") {
   const [q] = questions
   const { header, options } = q
   const lead = questions.length === 1 && header && header !== q.text
   const raw = `${lead ? `${header}\n` : ""}${questionBody(questions)}`
-  const body = `${lead ? `${visible(header)}\n` : ""}${questionBody(
+  const body = `${first}${lead ? `${visible(header)}\n` : ""}${questionBody(
     questions.map((x) => ({
       ...x,
       header: visible(x.header),
@@ -195,35 +217,127 @@ function questionFor(
       s.split(/\r\n|\r|\n/).some(hides),
     )
   const unfit =
-    (!options.length && !q.custom) ||
+    (!options.length && (!q.custom || q.multiple)) ||
     options.length > MAX.options ||
     new Set(options.map(look)).size < options.length ||
     options.some((o) => !o.trim()) ||
     over(options, MAX.option)
-  let why = rules.blocked ?? rules.noReply
-  // a field the bridge cannot show is not among the questions
-  if (fields !== 1 || q.multiple) why = "it has several fields or choices"
-  else if (masked([title, raw, body, ...options])) why ??= MASKED
-  else if (unseen) why ??= HIDES
-  else if (body.length > MAX.text || title.length > MAX.title)
-    why ??= "the text was cut"
-  else if (unfit) why ??= "its options do not fit the chat"
+  const hint = q.multiple
+    ? `\n\nType the numbers of your choices, with commas between them.${q.custom ? " Your own text is allowed too." : ""}`
+    : ""
+  // a step may be asked again, with a line more
+  const room = MAX.text - (first || q.multiple ? MISFIT.length : 0)
+  let why: string | undefined
+  if (masked([title, raw, body, ...options])) why = MASKED
+  else if (unseen) why = HIDES
+  else if (body.length + hint.length > room || title.length > MAX.title)
+    why = "the text was cut"
+  else if (unfit) why = "its options do not fit the chat"
+  return { body, hint, why }
+}
+
+const REDACTED = "the redact setting hides part of it"
+const FULL: Redact = { mode: "full" }
+
+/** What goes out of a question `redact` hides part of, with nothing to answer it by; undefined when it hides none. */
+function withheld(mode: Redact, title: string, questions: Question[]) {
+  const body = questionBody(questions)
+  // as direct mode: what is not shown whole is not answered from the chat
+  // one question's header is sent too, and is not part of the body
+  const shown = [title, body, ...questions.map((q) => q.header ?? "")]
+  if (mode.mode === "full" || shown.every((s) => redact(s, mode) === s))
+    return undefined
+  const note = `\n\n${atMac(REDACTED)}`
+  return {
+    ...(title ? { title: truncate(redact(title, mode), MAX.title) } : {}),
+    text: truncate(redact(body, mode), MAX.text - note.length) + note,
+    if_whole: undefined,
+  }
+}
+
+/**
+ * The question for a core that carries `if_whole`: what answers it there, or in its text the reason why nothing does.
+ * Of several, the one at `at`, and only when each of them can be answered there.
+ */
+function questionFor(
+  title: string,
+  questions: Question[],
+  rules: Rules,
+  { at = 0, fit = true, misfit = false } = {},
+) {
+  const steps = questions.map((q, i) =>
+    shownAs(
+      title,
+      [q],
+      questions.length > 1 ? `Question ${i + 1} of ${questions.length}\n` : "",
+    ),
+  )
+  const why = !fit
+    ? FIELDS
+    : (rules.blocked ?? rules.noReply ?? steps.find((s) => s.why)?.why)
   const named = title
     ? { title: truncate(filterSecrets(visible(title)), MAX.title) }
     : {}
   if (why) {
     const note = `\n\n${atMac(why)}`
+    const { body } = shownAs(title, questions)
     const text = truncate(filterSecrets(body), MAX.text - note.length)
     return { ...named, text: text + note }
   }
+  const { options, custom, multiple } = questions[at]
   return {
     ...named,
-    text: body,
+    text: `${misfit ? MISFIT : ""}${steps[at].body}${steps[at].hint}`,
     if_whole: {
-      ...(options.length ? { options } : {}),
-      ...(q.custom ? { free_text: true } : {}),
+      ...(options.length && !multiple ? { options } : {}),
+      ...(custom || multiple ? { free_text: true } : {}),
     },
   }
+}
+
+/** The next step of a form, or the same one again after an answer that did not fit. */
+function stepFor(
+  o: Asked,
+  step: Step,
+  root: string,
+  rules: Rules,
+  misfit: boolean,
+  mode: Redact,
+): Mapped {
+  const data: Record<string, unknown> = {
+    session: root,
+    id: randomUUID(),
+    multiple: false,
+    free_text: false,
+    ...questionFor(step.title, o.questions, rules, { at: step.at, misfit }),
+    ...withheld(mode, step.title, o.questions),
+  }
+  const { kind, session, questions } = o
+  return {
+    type: "local.opencode.question.asked",
+    data,
+    open: { kind, session, questions, step, ...offeredIn(data) },
+  }
+}
+
+/** Whether every field is one the bridge can ask: none left out, hidden or asked only for some answers of another. */
+const fits = (fields: FormField[] = [], questions: Question[]) =>
+  questions.length === fields.length &&
+  new Set(questions.map((q) => q.key)).size === fields.length &&
+  !fields.some((f) => f.hidden || f.when?.length)
+
+/** The value typed or tapped for a question, or undefined when it does not fit. */
+function valueOf(q: Question, choice: string) {
+  // an option as it is named first: a typed number is the option's place in the list
+  if (!q.multiple && q.options.includes(choice)) return choice
+  // a number outside the list is a slip, never the person's own text
+  const slip = (p: string) =>
+    /^[-+.\d\s]+$/.test(p) &&
+    !(/^\d+$/.test(p) && +p >= 1 && +p <= q.options.length)
+  if (q.multiple && choice.split(",").some((p) => slip(p.trim())))
+    return undefined
+  const v = resolveAnswer([q], { id: "", text: choice.trim() })?.[q.key]
+  return Array.isArray(v) ? [...new Set(v)] : v
 }
 
 /** The permission for a core that carries `if_whole`: what allows it there, or as a last resource the reason why nothing does. */
@@ -280,6 +394,7 @@ export function mapEvent(
   remote: Remote,
   root?: string,
   rules?: Rules,
+  mode: Redact = FULL,
 ): Mapped | undefined {
   if (ev.type === "form.created") {
     const f = ev.data.form
@@ -297,8 +412,15 @@ export function mapEvent(
     if (rules)
       Object.assign(
         data,
-        questionFor(f.title ?? "", f.fields?.length ?? 0, questions, rules),
+        questionFor(f.title ?? "", questions, rules, {
+          fit: fits(f.fields, questions),
+        }),
       )
+    Object.assign(data, withheld(mode, f.title ?? "", questions))
+    const several = questions.length > 1
+    // the core takes one answer for an id, so each step has its own
+    if (several && data.if_whole) data.id = randomUUID()
+    const step = { form: f.id, title: f.title ?? "", values: {}, at: 0 }
     return {
       type: "local.opencode.question.asked",
       data,
@@ -306,6 +428,9 @@ export function mapEvent(
         kind: "question",
         session: f.sessionID,
         questions,
+        ...(data.if_whole && (several || questions[0].multiple)
+          ? { step }
+          : {}),
         ...offeredIn(data),
       },
     }
@@ -322,6 +447,14 @@ export function mapEvent(
       choices: ["reject"],
     }
     if (rules) Object.assign(data, permissionFor(d, remote, rules))
+    const detail = [...resources, ...(message ? [message] : [])]
+    const { input, always } = permissionShown(d)
+    const all = [...detail, ...input, ...always].join("\n")
+    if (mode.mode !== "full" && redact(all, mode) !== all)
+      Object.assign(data, {
+        resources: [truncate(redact(all, mode), MAX.item), atMac(REDACTED)],
+        if_whole: undefined,
+      })
     return {
       type: "local.opencode.permission.asked",
       data,
@@ -379,12 +512,21 @@ const plain = (html: string) =>
       .replace(/&amp;/g, "&"),
   )
 
+type Next = (
+  session: string,
+  id: string,
+  o: Asked,
+  step: Step,
+  misfit: boolean,
+) => Promise<"ok" | "gone">
+
 /** The host the core commands run against: the bridge's actions, which check `chat.deny` and resolve models and agents. A refusal is a throw, which the executor reports as a host failure. */
 export function sbHost(
   actions: Actions,
   remote: Remote,
   open: Pick<Map<string, Open>, "get">,
   inbound: SbInbound = { tell: async () => {} },
+  next: Next = async () => "gone",
 ): SbHost {
   return {
     async message({ session, text, files, mode }) {
@@ -402,11 +544,14 @@ export function sbHost(
       const o = open.get(id)
       if (!o) return "gone"
       if (o.kind === "permission" && choice === "reject") {
-        if (!CHOICES[remote].includes(choice)) throw bad("choice")
+        if (!CHOICES[remote].includes(choice))
+          throw refuse("permissions.remote is off")
         await actions.replyPermission(o.session, id, choice)
         return "ok"
       }
-      if (choice.length > MAX.answer) throw refuse("it is over 200 characters")
+      const step = o.kind === "question" ? o.step : undefined
+      if (choice.length > MAX.answer && !step)
+        throw refuse("it is over 200 characters")
       // read from a file, so its shape is not trusted
       const has = (list: unknown, c: string) =>
         Array.isArray(list) && list.includes(c)
@@ -423,16 +568,25 @@ export function sbHost(
             return "ok"
           }
         } else {
-          const [q] = o.questions
-          // an option as it is named first: a typed number is the option's place in the list
-          const given = q.options.includes(choice)
-            ? choice
-            : resolveAnswer([q], { id, text: choice.trim() })?.[q.key]
-          if (
-            typeof given === "string" &&
-            (has(offered.options, given) || offered.free_text === true)
-          ) {
-            await actions.answerForm(o.session, id, { [q.key]: given })
+          const q = o.questions[step?.at ?? 0]
+          const given =
+            choice.length > MAX.answer ? undefined : valueOf(q, choice)
+          const taken =
+            Array.isArray(given) ||
+            (given !== undefined &&
+              (has(offered.options, given) || offered.free_text === true))
+          if (step && !taken) return await next(session, id, o, step, true)
+          if (taken) {
+            const values = { ...step?.values, [q.key]: given }
+            if (step && step.at + 1 < o.questions.length)
+              return await next(
+                session,
+                id,
+                o,
+                { ...step, values, at: step.at + 1 },
+                false,
+              )
+            await actions.answerForm(o.session, step?.form ?? id, values)
             return "ok"
           }
         }
@@ -470,6 +624,8 @@ export type Sb = {
 }
 
 export type SbDeps = {
+  /** True when a push of this kind makes no sound now. */
+  quiet?: (kind: Kind) => boolean
   cfg: Config
   actions: Actions
   /** Runs a card button and answers in the session's topic. */
@@ -508,6 +664,19 @@ const every = (fn: () => Promise<void>) => {
 }
 
 /** The message-core side of the bridge in `sb` transport. Nothing for `direct`. A module that cannot be loaded stops the start. */
+/** The kind of push an event is, for `quiet.breakthrough`. */
+export const kindOf = (type: string, data: unknown): Kind => {
+  if (type === "local.opencode.question.asked") return "question"
+  if (type === "local.opencode.permission.asked") return "permission"
+  const { outcome, state, ok } = data as Record<string, unknown>
+  return type === "local.opencode.session.failed" ||
+    outcome === "failed" ||
+    state === "failed" ||
+    ok === false
+    ? "failed"
+    : "finished"
+}
+
 export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   if (d.cfg.transport !== "sb" || !d.cfg.sb) return undefined
   const { module, socketDir } = d.cfg.sb
@@ -548,7 +717,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   const publish = async (type: string, data: unknown) => {
     const { session, final } = data as { session?: string; final?: boolean }
-    let send = (): Promise<unknown> => client.publish(type, data)
+    // asked only when it matters: an older core refuses a marked event
+    const o =
+      // a notice says it itself, in its data
+      type !== "local.opencode.session.notice" &&
+      d.quiet?.(kindOf(type, data)) &&
+      (await carries("silent_event"))
+        ? { silent: true }
+        : undefined
+    let send = (): Promise<unknown> => client.publish(type, data, o)
     // a partial text that went out is not traced: a turn has many, and they would push the messages out of `/trace`
     if (final === false)
       try {
@@ -581,19 +758,31 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       throw err
     }
   }
-  const files = sbFiles({ dir: d.cfg.sb.filesDir, publish, log: d.log })
+  const files = sbFiles({
+    dir: d.cfg.sb.filesDir,
+    publish,
+    log: d.log,
+    quiet: () => d.quiet?.("notice") ?? false,
+  })
 
   const open = await openStore(
     d.dir ? join(d.dir, "sb-open.json") : undefined,
     now,
     d.log,
   )
-  const plainHost = sbHost(d.actions, remote, open, {
-    dir: d.cfg.sb.filesDir,
-    async tell(session, text) {
-      await files.notice(session, text)
+  const plainHost = sbHost(
+    d.actions,
+    remote,
+    open,
+    {
+      dir: d.cfg.sb.filesDir,
+      async tell(session, text) {
+        // direct mode answers a message without a sound
+        await files.notice(session, text, true)
+      },
     },
-  })
+    (...a) => next(...a),
+  )
   const applied = d.dir
     ? await appliedLog(join(d.dir, "sb-applied"))
     : undefined
@@ -701,15 +890,16 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         : "OpenCode takes no answer from here",
     gate: d.gate,
   })
-  // Asked for each prompt: the core may have been replaced by an older one since.
-  const carriesIfWhole = async () => {
+  // Asked each time: the core may have been replaced by an older one since.
+  const carries = async (feature: string) => {
     try {
       const s = (await core.state?.()) as { features?: unknown } | undefined
-      return Array.isArray(s?.features) && s.features.includes("if_whole")
+      return Array.isArray(s?.features) && s.features.includes(feature)
     } catch {
       return false
     }
   }
+  const carriesIfWhole = () => carries("if_whole")
   const inOrder = <T>(session: string, fn: () => Promise<T>): Promise<T> => {
     const p = (tails.get(session) ?? Promise.resolve()).then(fn)
     // one failure must not stop what comes after it
@@ -732,25 +922,38 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     title: string
     closed?: boolean
     busy: boolean
-  }
+  } & Partial<Look>
+  const [channelName, telegram] =
+    Object.entries(d.cfg.channels).find(([, c]) => c.type === "telegram") ?? []
+  const switches = (telegram?.options as TelegramConfig | undefined)?.topics
   const kept = await openStore<Status>(
     d.dir ? join(d.dir, "sb-topics.json") : undefined,
     now,
     d.log,
     TOPIC_AGE_MS,
   )
-  const shown = new Map<string, Status>(kept.entries())
+  const before = await topicsBefore(
+    d.dir,
+    channelName ?? "telegram",
+    now() - TOPIC_AGE_MS,
+  )
+  const shown = new Map<string, Status>([
+    // no card of these is known: their text is empty
+    ...before.map(({ id, name, marked: on }): [string, Status] => [
+      id,
+      { text: "", title: marked(name, on), busy: false },
+    ]),
+    ...kept.entries(),
+  ])
   const reopenedAt = new Map<string, number>()
+  /** When each topic last got another name: the core's channel takes one a minute and leaves the rest out. */
+  const renamedAt = new Map<string, number>()
   const remember = (session: string, s: Status) => {
+    if (shown.get(session)?.title !== s.title) renamedAt.set(session, now())
     shown.set(session, s)
     return kept.set(session, session, s)
   }
-  const switches = (
-    Object.values(d.cfg.channels).find((c) => c.type === "telegram")?.options as
-      | TelegramConfig
-      | undefined
-  )?.topics
-  const status = ({ state, title, closed: asked }: StatusReport) => {
+  const status = ({ state, title, closed: asked, look }: StatusReport) => {
     const session = state.id
     // the only close a card asks for is the one of a headless session that ended
     const closed =
@@ -763,12 +966,17 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       busy: state.state === "working",
     }
     return inOrder(session, async () => {
-      let data = next
+      let data: Status = { ...next, ...(await look) }
       const last = shown.get(session)
       if (await silent(session)) {
         // nothing new of it: a card already shown only stops being busy, or closes
         if (!last || (!last.busy && !closed)) return
-        data = { ...last, busy: false, ...(closed ? { closed } : {}) }
+        data = {
+          ...last,
+          text: last.text || "Idle",
+          busy: false,
+          ...(closed ? { closed } : {}),
+        }
       }
       // the core keeps a topic closed until told otherwise, so a card alone does not reopen it here either
       const after: Status =
@@ -795,7 +1003,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     let sent = false
     await inOrder(session, async () => {
       const last = shown.get(session)
-      if (!last || (await silent(session))) return
+      if (!last?.text || (await silent(session))) return
       try {
         await publish("local.opencode.session.status", {
           session,
@@ -827,6 +1035,39 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         ? []
         : [...shown].filter(([, s]) => !s.closed).map(([id]) => id),
     settleMs: () => (switches?.closeIdleMinutes ?? 30) * 60_000,
+    /** Puts the mark on the topics of the sessions a TUI shows and takes it off the rest. */
+    markOpen: async (open: Set<string>) => {
+      for (const session of shown.keys())
+        await inOrder(session, async () => {
+          const last = shown.get(session)
+          if (!last || last.closed || last.shared) return
+          const on = switches?.markOpen !== false && open.has(session)
+          if (last.title.startsWith(OPEN_MARK) === on) return
+          if (now() - (renamedAt.get(session) ?? -Infinity) <= RENAME_GAP_MS)
+            return
+          // without a card yet, the one of its turn brings the mark
+          if (!last.text && d.busy?.(session)) return
+          if (gone.has(session) || (await silent(session))) return
+          const { closed: _, ...rest } = last
+          const data = {
+            ...rest,
+            text: last.text || "Idle",
+            title: on
+              ? marked(last.title, true)
+              : last.title.slice(OPEN_MARK.length),
+          }
+          try {
+            await publish("local.opencode.session.status", {
+              session,
+              id: randomUUID(),
+              ...data,
+            })
+            await remember(session, data)
+          } catch {
+            d.log("sb_mark_failed", { session })
+          }
+        })
+    },
     closeTopic: (
       session: string,
       why: "start" | "ended" | "idle" | "tidy",
@@ -851,7 +1092,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         // it may have started while this waited its turn
         if (d.busy?.(session)) return failed("the session is working")
         if (d.chats?.().includes(session)) return failed("its chat is on")
-        const data = { ...last, busy: false, closed: true }
+        const data = {
+          ...last,
+          text: last.text || "Idle",
+          busy: false,
+          closed: true,
+        }
         try {
           await publish("local.opencode.session.status", {
             session,
@@ -871,6 +1117,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     publish,
     log: d.log,
   })
+  /** Says a refusal in the chat; `told` keeps the core from saying it again. */
+  const tell = async (session: string, text: string, err: Error) => {
+    if (await files.notice(session, text)) Object.assign(err, { told: true })
+  }
   const handle: SbHost = {
     async message(m: Message) {
       const session = m.session
@@ -881,7 +1131,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           return
         }
       }
-      if (session === SESSIONLESS) throw bad("session")
+      if (session === SESSIONLESS)
+        // the core names no place for a message, so none is named back
+        return chats.reply(session, "message", undefined, {
+          ok: false,
+          text: "Not delivered: this message names no session. Write in a session's topic.",
+        })
       const busy = d.busy?.(session)
       try {
         // the core's own notices of a delivery go in whatever the chat says
@@ -893,6 +1148,14 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         await plainHost.message(m)
       } catch (err) {
         if (m.id) await chats.receipt(session, m.id, "failed")
+        if (err instanceof Refused)
+          await tell(
+            session,
+            m.by === "system:chat"
+              ? `⚠ The session could not be told that a file it sent did not arrive: ${err.message}`
+              : `⚠ Not delivered: ${err.message}`,
+            err,
+          )
         throw err
       }
       if (m.id)
@@ -919,8 +1182,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         }
         return await plainHost.answer(a)
       } catch (err) {
-        const { why } = err as { why?: string }
-        if (why) await files.notice(a.session, atMac(why))
+        const why =
+          err instanceof Refused ? err.message : (err as { why?: string }).why
+        if (why) await tell(a.session, atMac(why), err as Error)
         throw err
       }
     },
@@ -964,10 +1228,63 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     if (await silent(session, true)) return
     ensure(session)
     const m = map((await carriesIfWhole()) ? await rules(session) : undefined)
+    // nothing may answer it from here, so it goes out without a button; its last line is the reason
+    if (m.open.kind === "permission" && remote === "off") {
+      const { action, resources } = m.data as {
+        action: string
+        resources: string[]
+      }
+      await files.notice(
+        session,
+        [
+          `Needs permission: ${action}`,
+          resources.at(-1),
+          ...resources.slice(0, -1),
+        ].join("\n"),
+        d.quiet?.("permission") ?? false,
+      )
+      return
+    }
     await open.set(m.data.id as string, session, m.open)
     await publish(m.type, m.data)
   }
-
+  /** Asks the next step of a form, or the same one again, in place of the one just answered. */
+  const next: Next = async (session, id, o, step, misfit) => {
+    const p = (async () => {
+      const m = stepFor(
+        o,
+        step,
+        session,
+        await rules(session),
+        misfit,
+        d.cfg.redact,
+      )
+      // the form may have been answered at the terminal during the wait
+      if (!open.has(id)) return "gone"
+      const fresh = m.data.id as string
+      await open.set(fresh, session, m.open)
+      try {
+        await publish(m.type, m.data)
+      } catch (err) {
+        await open.delete(fresh)
+        throw err
+      }
+      await open.delete(id)
+      return "ok"
+    })()
+    asking.set(
+      step.form,
+      p.then(
+        () => {},
+        () => {},
+      ),
+    )
+    try {
+      return await p
+    } finally {
+      asking.delete(step.form)
+    }
+  }
   return {
     chat,
     deleted,
@@ -990,12 +1307,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     },
     files,
     async onEvent(ev, root) {
-      const m = mapEvent(ev, remote, root)
+      const m = mapEvent(ev, remote, root, undefined, d.cfg.redact)
       if (m) {
         const id = m.data.id as string
         const p = ask(
           m.data.session as string,
-          (r) => mapEvent(ev, remote, root, r)!,
+          (r) => mapEvent(ev, remote, root, r, d.cfg.redact)!,
         ).finally(() => asking.delete(id))
         asking.set(id, p)
         return p
@@ -1008,8 +1325,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
             : undefined
       if (id !== undefined) await asking.get(id)?.catch(() => {})
       // Only what this process asked and nobody answered yet: a second report of the same answer is dropped.
-      if (id === undefined || !open.has(id)) return
-      await closed(root ?? (ev.data as { sessionID: string }).sessionID, id)
+      if (id === undefined) return
+      const session = root ?? (ev.data as { sessionID: string }).sessionID
+      for (const [key, o] of open.entries())
+        if (key === id || (o.kind === "question" && o.step?.form === id))
+          await closed(session, key)
     },
     lines: () => viewed,
     refresh,

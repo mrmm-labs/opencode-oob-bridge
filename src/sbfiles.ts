@@ -20,6 +20,8 @@ type Part = {
 type Deps = {
   dir: string | undefined
   publish(type: string, data: unknown): Promise<unknown>
+  /** True when a notice whose caller does not say makes no sound now. */
+  quiet?: () => boolean
   log(event: string, fields?: Record<string, unknown>): void
 }
 
@@ -77,17 +79,33 @@ export function sbFiles(d: Deps): Outlet {
 
   return {
     id: "sb",
-    async notice(session, text) {
+    async notice(session, text, silent = d.quiet?.()) {
       try {
         await d.publish("local.opencode.session.notice", {
           session,
           id: randomUUID(),
           // masked before the cut: half a secret matches no pattern
           text: filterSecrets(text).slice(0, 1000),
+          ...(silent ? { silent } : {}),
         })
         return true
       } catch {
         d.log("sb_notice_failed", { session })
+        return false
+      }
+    },
+    async digest(text) {
+      try {
+        await d.publish("local.opencode.command.reply", {
+          id: randomUUID(),
+          command: "digest",
+          ok: true,
+          text: filterSecrets(text).slice(0, 4000),
+          place: "general",
+        })
+        return true
+      } catch {
+        d.log("sb_digest_failed")
         return false
       }
     },
