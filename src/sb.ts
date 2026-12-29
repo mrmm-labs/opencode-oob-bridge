@@ -157,6 +157,8 @@ const CHOICES: Record<Remote, Choice[]> = {
 export type Rules = {
   /** Why nothing of this session is answered from the chat. */
   blocked?: string
+  /** Why no permission is allowed: a question is answered with chat off too, as in direct mode. */
+  chatOff?: string
   /** Why no question is. */
   noReply?: string
   gate?: Gate
@@ -344,7 +346,7 @@ function valueOf(q: Question, choice: string) {
 function permissionFor(
   d: Extract<BridgeEvent, { type: "permission.asked" }>["data"],
   remote: Remote,
-  { blocked, gate = () => true }: Rules,
+  { blocked, chatOff, gate = () => true }: Rules,
 ) {
   const {
     action,
@@ -358,7 +360,7 @@ function permissionFor(
   const may = (c: "once" | "always") =>
     CHOICES[remote].includes(c) && gate(action, c)
   const patterns = may("always") ? always : []
-  let why = hidden ?? blocked
+  let why = hidden ?? blocked ?? chatOff
   if (remote === "off") why ??= "permissions.remote is off"
   else if (!may("once")) why ??= LEVEL
   else if (masked([action, ...all, ...patterns])) why ??= MASKED
@@ -876,12 +878,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   }
   /** Why nothing of the session is answered from the chat now. */
   const blocked = async (session: string) =>
-    (await silent(session))
-      ? "chat is blocked for this session"
-      : // looked up last: it may go off during the wait
-        !d.chats?.().includes(session)
-        ? "chat is off for this session"
-        : undefined
+    (await silent(session)) ? "chat is blocked for this session" : undefined
+  const chatOff = (session: string) =>
+    d.chats?.().includes(session) ? undefined : "chat is off for this session"
   const rules = async (session: string): Promise<Rules> => ({
     blocked: await blocked(session),
     noReply:
@@ -889,6 +888,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         ? undefined
         : "OpenCode takes no answer from here",
     gate: d.gate,
+    // looked up last: it may go off during the wait
+    chatOff: chatOff(session),
   })
   // Asked each time: the core may have been replaced by an older one since.
   const carries = async (feature: string) => {
@@ -1173,6 +1174,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           const why = !a.by.startsWith("operator:")
             ? "it is not the operator's"
             : ((await blocked(a.session)) ??
+              (o.kind === "permission" ? chatOff(a.session) : undefined) ??
               (d.gate &&
               o.offered?.action !== undefined &&
               !d.gate(o.offered.action, a.choice as "once" | "always")

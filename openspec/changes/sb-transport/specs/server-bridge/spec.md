@@ -117,6 +117,20 @@ When the core refuses the bridge because another bridge already serves it, the b
 - **WHEN** the bridge restarts and connects to the same core
 - **THEN** it is accepted and serves its sessions (`src/sb-machines.test.ts`)
 
+### Requirement: A question is answered with chat off, a permission is only denied
+
+Under `sb`, a question of a session with chat off SHALL be offered and answered in the chat under the same rules as with chat on, as in direct mode. A permission of such a session SHALL NOT be allowed from the chat; it can be denied where `permissions.remote` is not `off`. A session that `chat.deny` or the rules leave out SHALL NOT be answered from the chat, and a message to a session with chat off SHALL still be refused.
+
+#### Scenario: A question with chat off
+
+- **WHEN** a session with chat off asks a question that the chat shows whole and the operator answers it there
+- **THEN** the host gets the answer, also of a question with several fields (`src/sb.test.ts`, `src/sb-forms.test.ts`)
+
+#### Scenario: A permission with chat off
+
+- **WHEN** a session with chat off asks for a permission
+- **THEN** `once` and `always` are refused, and `reject` reaches the host (`src/sb.test.ts`, `src/sb-refusal.test.ts`)
+
 ### Requirement: A question with several fields is asked in the chat step by step
 
 Under `sb`, with a core that carries `if_whole`, the bridge SHALL ask a form with several fields as one question after another. Each step SHALL have its own id, SHALL say which step it is and how many there are, and SHALL follow every rule of a single question. The host SHALL get one answer, after the last step, with a value for every field. A step SHALL be kept with its form, and SHALL NOT be recognised by the shape of its id.

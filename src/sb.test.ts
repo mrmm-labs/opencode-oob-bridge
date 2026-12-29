@@ -1218,6 +1218,65 @@ describe("answers of what the chat showed whole", () => {
     assert.deepEqual(r.calls, [])
   })
 
+  it("sb if_whole: with chat off a question is answered, a permission only denied", async () => {
+    const chats = () => []
+    const r = await rig({ chats, remote: "all" })
+    const q = await r.question("f1")
+    assert.deepEqual(q.if_whole, { options: ["red", "blue"], free_text: true })
+    assert.equal(q.text, "Pick\n1. red\n2. blue")
+    await r.question("f2")
+    await r.question("f3", { custom: false })
+    assert.equal(await r.answer("f1", "blue"), "ok")
+    assert.equal(await r.answer("f2", "my own"), "ok")
+    const p = await r.permission("p1")
+    assert.equal(p.if_whole, undefined)
+    assert.equal(p.resources.at(-1), NOTE + "chat is off for this session")
+    const taken = [
+      ["replyForm", "root", "f1", { q: "blue" }],
+      ["replyForm", "root", "f2", { q: "my own" }],
+    ]
+    for (const choice of ["once", "always"])
+      await assert.rejects(r.answer("p1", choice), refused)
+    await assert.rejects(r.answer("f3", "green"), refused, "not offered")
+    await assert.rejects(
+      r.answer("f3", "red", "root", "system:chat"),
+      refused,
+      "not the operator",
+    )
+    assert.deepEqual(r.calls, taken)
+    assert.equal(await r.answer("p1", "reject"), "ok")
+    assert.equal(r.calls.length, 3)
+
+    for (const [field, why] of [
+      [{ description: `use ${SECRET}` }, "a value was masked"],
+      [{ description: "x".repeat(5000) }, "the text was cut"],
+    ] as const) {
+      const s = await rig({ chats })
+      const hidden = await s.question("f1", field)
+      assert.equal(hidden.if_whole, undefined)
+      assert.ok(hidden.text.endsWith(NOTE + why))
+      await assert.rejects(s.answer("f1", "red"), refused)
+      assert.deepEqual(s.calls, [])
+    }
+    for (const o of [
+      { excluded: async (_s: string, asked?: boolean) => !asked },
+      { canReply: async () => false },
+      { state: async () => ({ features: [] }) },
+    ]) {
+      const s = await rig({ chats, ...o })
+      assert.equal((await s.question("f1")).if_whole, undefined)
+      await assert.rejects(s.answer("f1", "red"), refused)
+      assert.deepEqual(s.calls, [])
+    }
+    const out = await rig({ chats, excluded: async () => true })
+    await assert.rejects(out.question("f1"), "nothing of it goes out")
+    assert.deepEqual(out.f.published, [])
+    const off = await rig({ chats, remote: "off" })
+    await off.permission("p1")
+    assert.equal(await off.answer("p1", "reject"), "gone")
+    assert.deepEqual(off.calls, [])
+  })
+
   it("sb if_whole: answer", async () => {
     let chats = ["root"]
     let denied = false
