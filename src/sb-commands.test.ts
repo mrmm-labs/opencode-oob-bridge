@@ -1591,6 +1591,13 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     await assert.rejects(readFile(path))
   })
 
+  it("a message the core already steers goes past the question", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "[operator] go on", { typed: "!go on", mode: "steer" })
+    assert.deepEqual(prompts(r), [["root", "[operator] go on", "steer"]])
+  })
+
   it("a message that starts with ! goes past the question, without the !", async () => {
     const r = await rig()
     await ask(r)

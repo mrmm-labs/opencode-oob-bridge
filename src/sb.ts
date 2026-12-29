@@ -1227,7 +1227,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
                 m.text.slice(0, m.text.length - m.typed!.length) +
                 typed.slice(1).trim(),
             }
-          else {
+          // a newer core has already taken the "!" off and says steer
+          else if (m.mode !== "steer") {
             let got: Awaited<ReturnType<typeof takeFiles>> | undefined
             const menu = await d.hold?.(session, async () => {
               got = await takeFiles(spool, session, m.files)
