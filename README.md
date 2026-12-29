@@ -1208,8 +1208,9 @@ channels, and it runs what the core sends back.
   saying what came of it; after chat is turned off, a card sent before still takes Diff and Stop.
 - A failed turn is told as a line with a sound (quiet hours apart), with chat on or off, as in `direct`: the `failed`
   message with the title redacted by `redact`, never text of the answer. `notify.failed: false` of the first Telegram
-  channel in the config stops it, and a session turned off, blocked by `chat.deny` or left out by the rules sends none.
-  The core holds it while you are at the Mac, unless the session's chat is on.
+  channel in the config stops it, and a session turned off or left out by the rules sends none; nor does one blocked by
+  `chat.deny`, unlike `direct`. While you are at the Mac the core holds it, unless the session's chat is on: once you
+  leave it is only counted in one line ("While you were at the Mac: 1 notice."), without the project or that it failed.
 - A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or

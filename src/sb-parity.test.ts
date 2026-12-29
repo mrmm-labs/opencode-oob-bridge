@@ -141,7 +141,10 @@ async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
       published.filter(([t]) => t === "session.status").map(([, d]) => d),
     async fail() {
       await ev("session.execution.started", { sessionID: info.id })
-      await ev("session.execution.failed", { sessionID: info.id })
+      await ev("session.execution.failed", {
+        sessionID: info.id,
+        error: { type: "unknown", message: "boom at line 7" },
+      })
     },
     refuse: (on: boolean) => void (refused = on),
     replies: () =>
@@ -372,6 +375,11 @@ describe("sb parity: a turn that failed", () => {
       { config: { chat: { deny: [{ agent: "reviewer" }] } } },
       [],
     ],
+    [
+      "is not told of a session chat.deny blocks while the operator is at the Mac",
+      { here: true, config: { chat: { deny: [{ agent: "reviewer" }] } } },
+      [],
+    ],
   ]
   for (const [name, setup, want] of rows)
     it(name, async (t) => {
@@ -413,12 +421,17 @@ describe("sb parity: a turn that failed", () => {
         want === undefined ? [] : [want],
       )
       assert.deepEqual(core.replies(), [])
+      if (want === undefined) {
+        const here = await open(t, "sb", { ...setup, here: true })
+        await here.fail()
+        assert.deepEqual(here.notices(), [], "at the Mac")
+      }
       const direct = await open(t, "direct", setup)
       await direct.fail()
       const pushed = direct.tg
         .of("sendMessage")
         .filter((m) => /session failed|<b>Failed/.test(JSON.stringify(m)))
       assert.equal(pushed.length > 0, want !== undefined)
-      assert.doesNotMatch(JSON.stringify(pushed), /Secret/)
+      assert.doesNotMatch(JSON.stringify(pushed), /Secret|boom/)
     })
 })

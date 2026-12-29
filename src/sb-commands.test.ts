@@ -1512,6 +1512,18 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     }
   })
 
+  it("a delivery set to steer does not take a message past the question", async () => {
+    const r = await rig({ chat: { delivery: "steer" } })
+    r.state.features = ["if_whole"]
+    r.state.busy = true
+    await ask(r)
+    await say(r, "hello")
+    assert.deepEqual(last(r).options, [ANSWER, SKIP, SEND])
+    assert.deepEqual([prompts(r), receipts(r)], [[], []])
+    await say(r, "!now")
+    assert.deepEqual(prompts(r), [["root", "now", "steer"]])
+  })
+
   it("Answer shows the question again whole, and either copy answers it", async () => {
     for (const copy of [0, 1]) {
       const r = await rig()
