@@ -45,7 +45,7 @@ export const topicOf = (
 
 type TopicOptions = {
   icons?: Record<string, string>
-  topics?: { headless?: "project" | "session" }
+  topics?: { headless?: "project" | "session"; markOpen?: boolean }
 }
 
 /** Whether headless sessions of a project share one topic. */

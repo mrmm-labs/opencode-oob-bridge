@@ -16,7 +16,13 @@ import type { Config } from "./config.ts"
 import type { Kind } from "./messages.ts"
 import { filterSecrets, redact, type Redact } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
-import { REOPEN_DWELL_MS, type TelegramConfig } from "./connectors/telegram.ts"
+import {
+  OPEN_MARK,
+  RENAME_GAP_MS,
+  REOPEN_DWELL_MS,
+  marked,
+  type TelegramConfig,
+} from "./connectors/telegram.ts"
 import { Refused, type Actions } from "./core/actions.ts"
 import { resolveAnswer, type Answer, type Question } from "./inbound.ts"
 import type {
@@ -37,7 +43,7 @@ import { appliedLog } from "./sbapplied.ts"
 import { SESSIONLESS, sbChat } from "./sbchat.ts"
 import { sbFiles } from "./sbfiles.ts"
 import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
-import { openStore } from "./sbopen.ts"
+import { openStore, topicsBefore } from "./sbopen.ts"
 import type { Look } from "./topiclook.ts"
 import { traces } from "./trace.ts"
 import { truncate } from "./util.ts"
@@ -917,23 +923,36 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     closed?: boolean
     busy: boolean
   } & Partial<Look>
+  const [channelName, telegram] =
+    Object.entries(d.cfg.channels).find(([, c]) => c.type === "telegram") ?? []
+  const switches = (telegram?.options as TelegramConfig | undefined)?.topics
   const kept = await openStore<Status>(
     d.dir ? join(d.dir, "sb-topics.json") : undefined,
     now,
     d.log,
     TOPIC_AGE_MS,
   )
-  const shown = new Map<string, Status>(kept.entries())
+  const before = await topicsBefore(
+    d.dir,
+    channelName ?? "telegram",
+    now() - TOPIC_AGE_MS,
+  )
+  const shown = new Map<string, Status>([
+    // no card of these is known: their text is empty
+    ...before.map(({ id, name, marked: on }): [string, Status] => [
+      id,
+      { text: "", title: marked(name, on), busy: false },
+    ]),
+    ...kept.entries(),
+  ])
   const reopenedAt = new Map<string, number>()
+  /** When each topic last got another name: the core's channel takes one a minute and leaves the rest out. */
+  const renamedAt = new Map<string, number>()
   const remember = (session: string, s: Status) => {
+    if (shown.get(session)?.title !== s.title) renamedAt.set(session, now())
     shown.set(session, s)
     return kept.set(session, session, s)
   }
-  const switches = (
-    Object.values(d.cfg.channels).find((c) => c.type === "telegram")?.options as
-      | TelegramConfig
-      | undefined
-  )?.topics
   const status = ({ state, title, closed: asked, look }: StatusReport) => {
     const session = state.id
     // the only close a card asks for is the one of a headless session that ended
@@ -952,7 +971,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (await silent(session)) {
         // nothing new of it: a card already shown only stops being busy, or closes
         if (!last || (!last.busy && !closed)) return
-        data = { ...last, busy: false, ...(closed ? { closed } : {}) }
+        data = {
+          ...last,
+          text: last.text || "Idle",
+          busy: false,
+          ...(closed ? { closed } : {}),
+        }
       }
       // the core keeps a topic closed until told otherwise, so a card alone does not reopen it here either
       const after: Status =
@@ -979,7 +1003,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     let sent = false
     await inOrder(session, async () => {
       const last = shown.get(session)
-      if (!last || (await silent(session))) return
+      if (!last?.text || (await silent(session))) return
       try {
         await publish("local.opencode.session.status", {
           session,
@@ -1011,6 +1035,39 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         ? []
         : [...shown].filter(([, s]) => !s.closed).map(([id]) => id),
     settleMs: () => (switches?.closeIdleMinutes ?? 30) * 60_000,
+    /** Puts the mark on the topics of the sessions a TUI shows and takes it off the rest. */
+    markOpen: async (open: Set<string>) => {
+      for (const session of shown.keys())
+        await inOrder(session, async () => {
+          const last = shown.get(session)
+          if (!last || last.closed || last.shared) return
+          const on = switches?.markOpen !== false && open.has(session)
+          if (last.title.startsWith(OPEN_MARK) === on) return
+          if (now() - (renamedAt.get(session) ?? -Infinity) <= RENAME_GAP_MS)
+            return
+          // without a card yet, the one of its turn brings the mark
+          if (!last.text && d.busy?.(session)) return
+          if (gone.has(session) || (await silent(session))) return
+          const { closed: _, ...rest } = last
+          const data = {
+            ...rest,
+            text: last.text || "Idle",
+            title: on
+              ? marked(last.title, true)
+              : last.title.slice(OPEN_MARK.length),
+          }
+          try {
+            await publish("local.opencode.session.status", {
+              session,
+              id: randomUUID(),
+              ...data,
+            })
+            await remember(session, data)
+          } catch {
+            d.log("sb_mark_failed", { session })
+          }
+        })
+    },
     closeTopic: (
       session: string,
       why: "start" | "ended" | "idle" | "tidy",
@@ -1035,7 +1092,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         // it may have started while this waited its turn
         if (d.busy?.(session)) return failed("the session is working")
         if (d.chats?.().includes(session)) return failed("its chat is on")
-        const data = { ...last, busy: false, closed: true }
+        const data = {
+          ...last,
+          text: last.text || "Idle",
+          busy: false,
+          closed: true,
+        }
         try {
           await publish("local.opencode.session.status", {
             session,

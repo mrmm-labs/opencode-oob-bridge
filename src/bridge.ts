@@ -1817,7 +1817,7 @@ export class Bridge {
   async topicTick(): Promise<void> {
     try {
       const open = this.openSessions?.() ?? new Set<string>()
-      for (const c of this.active())
+      for (const c of this.topicChannels())
         await this.safely(c, async () => c.markOpen?.(open))
       const waiting = new Set(
         this.store
@@ -2817,7 +2817,11 @@ export class Bridge {
   }
 
   private reportStatus(state: SessionState, closed?: boolean): void {
-    const mark = this.openSessions?.().has(state.id) ? "🟢 " : ""
+    const mark =
+      topicOptions(this.cfg.channels).topics?.markOpen !== false &&
+      this.openSessions?.().has(state.id)
+        ? "🟢 "
+        : ""
     const name = (state.unstarted ? "⚪ " : "") + filterSecrets(state.name)
     // Not waited for, as a turn's report is not.
     void this.statusSink?.({

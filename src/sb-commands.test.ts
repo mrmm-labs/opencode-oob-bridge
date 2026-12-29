@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, readFile, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -1198,5 +1198,105 @@ describe("the topic of a quiet session under sb", () => {
     const third = await quiet({ dir })
     await third.tick(31)
     assert.equal(third.closes(), 0, "closed before the restart")
+  })
+
+  /** The state directory of a bridge that ran its own Telegram channel, its topics file last written `days` ago. */
+  const directDir = async (file: string, days = 0) => {
+    const dir = await mkdtemp(join(tmpdir(), "oobb-sb-old-"))
+    const path = join(dir, "telegram-topics.json")
+    await writeFile(path, file)
+    const at = new Date(Date.now() - days * 24 * 60 * MIN)
+    await utimes(path, at, at)
+    return { dir, path }
+  }
+  const OLD = JSON.stringify({
+    "-1001:root": { thread: 1, name: "not a session" },
+    "-1001:ses_open": { thread: 2, name: "shop · fix" },
+    "-1001:ses_marked": { thread: 3, name: "shop · seen", marked: true },
+    "-1001:ses_closed": { thread: 4, name: "shop · done", closed: true },
+    "-1001:ses_bare": 5,
+    "-1001:agents/shop": { thread: 6, name: "shop · agents" },
+  })
+  const statuses = (r: Awaited<ReturnType<typeof quiet>>, session: string) =>
+    r.published
+      .filter(([t, d]) => t === "session.status" && d.session === session)
+      .map(([, d]) => d)
+
+  it("closes a topic of the time before sb, once, and leaves that file as it is", async () => {
+    const { dir, path } = await directDir(OLD)
+    const r = await quiet({ dir })
+    await r.tick(29)
+    assert.equal(r.closes(), 0)
+    await r.tick(2)
+    const [closed, ...more] = statuses(r, "ses_open")
+    assert.equal(more.length, 0)
+    assert.equal(closed.closed, true)
+    assert.equal(closed.title, "shop · fix")
+    assert.ok(closed.text, "the core refuses a status with no text")
+    assert.equal(statuses(r, "ses_closed").length, 0)
+    assert.equal(statuses(r, "ses_bare").length, 0, "its name is not known")
+    assert.equal(await readFile(path, "utf8"), OLD)
+    const again = await quiet({ dir })
+    await again.tick(31)
+    assert.equal(statuses(again, "ses_open").length, 0, "closed before")
+  })
+
+  it("starts without a topics file, with a broken one and with one a month old", async () => {
+    for (const [file, days] of [
+      ["", 0],
+      ["{", 0],
+      ["null", 0],
+      ['{"-1001:ses_open": null}', 0],
+      [OLD, 31],
+    ] as const) {
+      const r = await quiet(await directDir(file, days))
+      await r.tick(31)
+      assert.equal(statuses(r, "ses_open").length, 0, file)
+    }
+  })
+
+  it("marks the topic of a session a TUI shows, without a turn", async () => {
+    const r = await quiet({ dir: (await directDir(OLD)).dir })
+    await r.turn()
+    const titles = (s: string) => statuses(r, s).map((d) => d.title)
+    const before = titles("root").length
+    const plain = String(titles("root").at(-1))
+    r.open.add("root")
+    r.open.add("ses_open")
+    r.open.add("ses_closed")
+    await r.tick(2)
+    assert.deepEqual(titles("root").slice(before), ["🟢 " + plain])
+    assert.deepEqual(titles("ses_open"), ["🟢 shop · fix"])
+    assert.deepEqual(titles("ses_marked"), ["shop · seen"], "taken off")
+    assert.deepEqual(titles("ses_closed"), [], "a closed topic stays closed")
+    assert.equal(statuses(r, "root").at(-1)?.closed, undefined)
+    r.open.clear()
+    await r.tick(0.5)
+    assert.equal(titles("root").length, before + 1, "one rename a minute")
+    await r.tick(1)
+    assert.deepEqual(titles("root").slice(before + 1), [plain])
+    await r.tick(2)
+    assert.equal(titles("root").length, before + 2, "only on a change")
+  })
+
+  it("marks again after a core that was down", async () => {
+    const r = await quiet({})
+    await r.turn()
+    r.open.add("root")
+    r.state.down = true
+    await r.tick(2)
+    r.state.down = false
+    await r.tick(0.2)
+    assert.match(String(statuses(r, "root").at(-1)?.title), /^🟢 /)
+  })
+
+  it("marks nothing with topics.markOpen off", async () => {
+    const r = await quiet({ topics: { markOpen: false } })
+    r.open.add("root")
+    await r.turn()
+    await r.tick(2)
+    assert.ok(statuses(r, "root").length > 0)
+    for (const d of statuses(r, "root"))
+      assert.doesNotMatch(String(d.title), /🟢/)
   })
 })

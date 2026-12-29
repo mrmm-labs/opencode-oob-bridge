@@ -167,7 +167,7 @@ const plain = (html: string) => html.replace(/<[^>]*>/g, "").trimEnd()
 const STREAM_CHARS = 3800
 const MAX_REPLY_MESSAGES = 3
 const SENT_KEEP = 1000
-const RENAME_GAP_MS = 60_000
+export const RENAME_GAP_MS = 60_000
 const CARD_GAP_MS = 10_000
 // The six colors Telegram allows for a topic icon.
 const COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047]
@@ -324,9 +324,9 @@ const DEFAULT_RATE: Rate = { gapMs: 1100, perMinute: 18 }
 /** Topic-file keys of shared topics start with this after the chat id; session ids never do. */
 const SHARED = "agents/"
 /** Leads the name of a topic whose session is open in a TUI. */
-const OPEN_MARK = "🟢 "
+export const OPEN_MARK = "🟢 "
 /** The name to send: the base name, led by the mark when it is wanted and not already there. */
-const marked = (name: string, on: boolean): string =>
+export const marked = (name: string, on: boolean): string =>
   on && !name.startsWith(OPEN_MARK) ? truncate(OPEN_MARK + name, 128) : name
 /** An idle close waits this long after the bridge reopened a topic. */
 export const REOPEN_DWELL_MS = 10 * 60_000

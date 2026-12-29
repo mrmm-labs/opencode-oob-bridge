@@ -1179,6 +1179,11 @@ channels, and it runs what the core sends back.
   bridge only asks the core to close it and is not told whether that worked. The last card of each topic is kept in
   `sb-topics.json` in the state directory (private to the user, at most 200, 256 KB and 30 days), so a topic left open
   before a restart still closes and a closed one is not closed again.
+- The topic of a session open in a TUI has `🟢` in its name as with `direct`, at most one rename a minute;
+  `topics.markOpen` at `false` marks nothing.
+- Topics left open by `direct` are marked and closed too: their names are read, never written, from the topics file of
+  that `telegram` channel (`telegram-topics.json` for one named `telegram`) unless it was last written over 30 days ago.
+  The first change posts an "Idle" card there. The core must have taken those topics over first, or it makes a new one.
 - `/oob status` and the sidebar show the transport's lines: the bridge's queue and the core's
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.
