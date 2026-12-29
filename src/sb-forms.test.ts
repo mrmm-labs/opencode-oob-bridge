@@ -23,7 +23,9 @@ afterEach(async () => {
 })
 
 /** The bridge with a core that closes a question at its first answer, as the real one does. */
-async function rig(o: { dir?: string; redact?: string } = {}) {
+async function rig(
+  o: { dir?: string; redact?: string; chats?: string[] } = {},
+) {
   const cfg = parseConfig({
     channels: {
       ntfy: { server: "http://127.0.0.1:9", topics: { out: "o", in: "i" } },
@@ -83,7 +85,7 @@ async function rig(o: { dir?: string; redact?: string } = {}) {
     actions,
     log: () => {},
     dir: o.dir,
-    chats: () => ["root"],
+    chats: () => o.chats ?? ["root"],
     load: async () => mod,
   }))!
   return {
@@ -161,6 +163,18 @@ describe("sb forms: several fields", () => {
     assert.equal(r.asked.length, 3)
     assert.equal(new Set(["f1", a.id, b.id, c.id]).size, 4)
     assert.deepEqual(r.closed, [a.id, b.id, c.id])
+  })
+
+  it("asks and answers every step with chat off", async () => {
+    const r = await rig({ chats: [] })
+    const a = await r.ask(color, why)
+    assert.deepEqual(a.if_whole, { options: ["red", "blue"] })
+    assert.equal(await r.answer(a.id, "blue"), "ok")
+    assert.deepEqual(r.last().if_whole, { free_text: true })
+    assert.equal(await r.answer(r.last().id, "I like it"), "ok")
+    assert.deepEqual(r.replies, [
+      ["child", "f1", { color: "blue", why: "I like it" }],
+    ])
   })
 
   for (const type of ["form.replied", "form.cancelled"] as const)
