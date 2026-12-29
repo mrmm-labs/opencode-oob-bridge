@@ -78,6 +78,7 @@ type Offered = {
   session: string
   options?: string[]
   free_text?: boolean
+  long_answer?: boolean
   choices?: string[]
   /** Of a permission: its approval level is looked up again when the answer comes. */
   action?: string
@@ -133,6 +134,8 @@ type Message = Parameters<SbHost["message"]>[0]
 type Core = { state?(): Promise<unknown> }
 type Endpoint = { dir: string; label: string; client: string }
 export type SbModule = {
+  /** The longest typed answer it takes. An older module takes 200 characters and says nothing. */
+  LONG_ANSWER?: number
   socketCore(e: Endpoint): Core
   startBridgeClient(
     s: { transport: "sb" },
@@ -162,6 +165,8 @@ export type Rules = {
   blocked?: string
   /** Why no question is. */
   noReply?: string
+  /** A typed answer may be as long as one chat message, on every part of the way. */
+  long?: boolean
   gate?: Gate
 }
 type Gate = (action: string, choice: "once" | "always") => boolean
@@ -176,6 +181,8 @@ const MAX = {
   list: 20,
   item: 300,
   answer: 200,
+  /** Only for a question sent with `long_answer`. */
+  longAnswer: 4096,
 }
 const over = (list: string[], max: number) => list.some((s) => s.length > max)
 const masked = (list: string[]) => list.some((s) => filterSecrets(s) !== s)
@@ -293,7 +300,9 @@ function questionFor(
     text: `${misfit ? MISFIT : ""}${steps[at].body}${steps[at].hint}`,
     if_whole: {
       ...(options.length && !multiple ? { options } : {}),
-      ...(custom || multiple ? { free_text: true } : {}),
+      ...(custom || multiple
+        ? { free_text: true, ...(rules.long ? { long_answer: true } : {}) }
+        : {}),
     },
   }
 }
@@ -554,8 +563,14 @@ export function sbHost(
         return "ok"
       }
       const step = o.kind === "question" ? o.step : undefined
-      if (choice.length > MAX.answer && !step)
-        throw refuse("it is over 200 characters")
+      const max =
+        o.kind === "question" &&
+        o.offered?.free_text === true &&
+        o.offered.long_answer === true
+          ? MAX.longAnswer
+          : MAX.answer
+      if (choice.length > max && !step)
+        throw refuse(`it is over ${max} characters`)
       // read from a file, so its shape is not trusted
       const has = (list: unknown, c: string) =>
         Array.isArray(list) && list.includes(c)
@@ -573,8 +588,7 @@ export function sbHost(
           }
         } else {
           const q = o.questions[step?.at ?? 0]
-          const given =
-            choice.length > MAX.answer ? undefined : valueOf(q, choice)
+          const given = choice.length > max ? undefined : valueOf(q, choice)
           const taken =
             Array.isArray(given) ||
             (given !== undefined &&
@@ -938,6 +952,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         ? "chat is off for this session"
         : undefined
   const rules = async (session: string): Promise<Rules> => ({
+    // before `blocked`, which is looked up last
+    long:
+      (mod.LONG_ANSWER ?? 0) >= MAX.longAnswer &&
+      (await carries("long_answer")),
     blocked: await blocked(session),
     noReply:
       ((await d.canReply?.()) ?? true)
