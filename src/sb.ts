@@ -908,6 +908,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           text: turnText(text),
           final,
         })
+      if (text && final) await chats.replied(session, "done")
       if (card)
         await publish("local.opencode.turn.card", {
           session,
@@ -916,6 +917,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         })
     } catch {
       d.log("sb_turn_failed", { session, turn, chars: text?.length ?? 0 })
+      if (text && final) await chats.replied(session, "failed")
     }
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
@@ -1087,7 +1089,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     ) => {
       const menu = chats.end(id)
       if (!menu) return
-      if (menu.message) await chats.receipt(menu.session, menu.message, how)
+      if (menu.message) await chats.delivered(menu.session, menu.message, how)
       await files.notice(menu.session, text, true)
     },
     topicEntries: async () =>
@@ -1183,6 +1185,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     ch: channel,
     publish,
     log: d.log,
+    marks: () => carries("receipt_marks"),
   })
   /** Says a refusal in the chat; `told` keeps the core from saying it again. */
   const tell = async (session: string, text: string, err: Error) => {
@@ -1205,7 +1208,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           text: "Not delivered: this message names no session. Write in a session's topic.",
         })
       const busy = d.busy?.(session)
+      const marks = !!m.id && (await carries("receipt_marks"))
+      const on = m.by === "system:chat" || d.chats?.().includes(session)
       try {
+        if (marks && on) await chats.receipt(session, m.id!, "received")
         // the core's own notices of a delivery go in whatever the chat says
         if (m.by !== "system:chat" && !d.chats?.().includes(session))
           throw Object.assign(bad("chat is off"), {
@@ -1246,7 +1252,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         }
         await plainHost.message(m)
       } catch (err) {
-        if (m.id) await chats.receipt(session, m.id, "failed")
+        if (m.id)
+          await chats.receipt(
+            session,
+            m.id,
+            marks &&
+              (err instanceof Refused || (err as { refused?: boolean }).refused)
+              ? "ignored"
+              : "failed",
+          )
         if (err instanceof Refused)
           await tell(
             session,
@@ -1258,7 +1272,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         throw err
       }
       if (m.id)
-        await chats.receipt(
+        await chats.delivered(
           session,
           m.id,
           !busy ? "sent" : m.mode === "steer" ? "steered" : "queued",

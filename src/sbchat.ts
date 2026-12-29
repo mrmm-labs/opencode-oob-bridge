@@ -18,6 +18,8 @@ const MAX_OPTION = 200
 const MAX_TEXT = 4000
 const MAX_ARGS = 4000
 const MAX_MENUS = 100
+/** As direct mode: the messages of a session that wait for its reply. */
+const MAX_AWAITING = 20
 
 /** The one place outside a session's topic that a reply can name; any other value is ignored. */
 type Place = "general" | undefined
@@ -45,13 +47,18 @@ export type ChatDeps = {
     silent?: boolean,
   ) => Promise<unknown>
   log: (event: string, fields?: Record<string, unknown>) => void
+  /** Whether the core takes the receipts `received`, `done` and `ignored`. */
+  marks: () => Promise<boolean>
 }
+
+type How = "sent" | "steered" | "queued" | "failed"
 
 const cut = (s: string, max: number) =>
   s.length <= max ? s : s.slice(0, max - 1) + "…"
 
 export function sbChat(d: ChatDeps) {
   const menus = new Map<string, Menu>()
+  const awaiting = new Map<string, string[]>()
 
   const inbound = (
     session: string,
@@ -152,6 +159,18 @@ export function sbChat(d: ChatDeps) {
       menu.place,
       await d.run(inbound(menu.session, menu.kind, value, id), d.ch),
     )
+  }
+
+  const receipt = async (
+    session: string,
+    id: string,
+    state: How | "received" | "done" | "ignored",
+  ) => {
+    try {
+      await d.publish("local.opencode.message.receipt", { session, id, state })
+    } catch {
+      d.log("sb_receipt_failed", { session })
+    }
   }
 
   return {
@@ -257,20 +276,23 @@ export function sbChat(d: ChatDeps) {
       await follow(to, menu, choice ?? text)
       return true
     },
-    async receipt(
-      session: string,
-      id: string,
-      state: "sent" | "steered" | "queued" | "failed",
-    ) {
-      try {
-        await d.publish("local.opencode.message.receipt", {
-          session,
-          id,
-          state,
-        })
-      } catch {
-        d.log("sb_receipt_failed", { session })
-      }
+    receipt,
+    /** The receipt of a message given to the session: its reply turns it into `done`. */
+    async delivered(session: string, id: string, how: How) {
+      await receipt(session, id, how)
+      if (how === "failed") return
+      const ids = awaiting.get(session) ?? []
+      awaiting.delete(session)
+      awaiting.set(session, [...ids, id].slice(-MAX_AWAITING))
+      while (awaiting.size > MAX_AWAITING)
+        awaiting.delete(awaiting.keys().next().value!)
+    },
+    /** The session replied, or its reply could not be sent. */
+    async replied(session: string, how: "done" | "failed") {
+      const ids = awaiting.get(session)
+      awaiting.delete(session)
+      if (ids && (await d.marks()))
+        for (const id of ids) await receipt(session, id, how)
     },
   }
 }

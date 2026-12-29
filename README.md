@@ -1227,6 +1227,8 @@ channels, and it runs what the core sends back.
   It is sent once the last question closes, unless you skipped it. **Answer** posts the question again only if the chat could
   answer it the first time. A message that starts with `!` (the `!` is dropped) is steered in at once. Held messages are in
   memory only: a restart loses them.
+- A message gets the marks of `reactions` with their default emoji. 👀, 👌 and 🙈 need a core whose `chat.state` names
+  `receipt_marks`; an older core shows the others only. There is no 🤷: a held message keeps 👀 until it is sent.
 - What became of a `/resume`, the waking of a stuck session on its own and the
   night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
   no session and are not sent.
