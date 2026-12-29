@@ -134,7 +134,10 @@ export function sbChat(d: ChatDeps) {
   }
 
   const keep = (id: string, m: Menu) => {
-    while (menus.size >= MAX_MENUS) menus.delete(menus.keys().next().value!)
+    // the menu of a held message goes only with its message
+    const old = [...menus].filter(([, x]) => x.command !== "message")
+    for (const [k] of old.slice(0, Math.max(0, old.length + 1 - MAX_MENUS)))
+      menus.delete(k)
     menus.set(id, m)
   }
 
@@ -248,7 +251,10 @@ export function sbChat(d: ChatDeps) {
       const menu = menus.get(to)
       if (!menu || menu.session !== session || menu.kind === "alert")
         return false
-      await follow(to, menu, menu.choices.get(text.trim()) ?? text)
+      const choice = menu.choices.get(text.trim())
+      // the menu of a held message: other text is the next message to the session
+      if (menu.command === "message" && !choice) return false
+      await follow(to, menu, choice ?? text)
       return true
     },
     async receipt(

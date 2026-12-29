@@ -809,7 +809,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         ),
     closed: (root, id) => closed(root, id),
     async repost(root) {
-      const [id, o] = open.of(root).find(([, x]) => x.kind === "question") ?? []
+      const all = open.of(root).filter(([, x]) => x.kind === "question")
+      const [id, o] =
+        all.find(([, x]) => x.offered?.session === root) ?? all[0] ?? []
       if (!id || o?.kind !== "question")
         return {
           ok: false,
@@ -1213,7 +1215,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         if (m.by !== "system:chat") {
           const typed = (m.typed ?? "").trim()
           // as direct mode: "!" is dropped, goes past a question and steers
-          if (typed.length > 1 && typed.startsWith("!"))
+          if (
+            typed.length > 1 &&
+            typed.startsWith("!") &&
+            m.text.endsWith(m.typed!)
+          )
             m = {
               ...m,
               mode: "steer",

@@ -528,9 +528,11 @@ export class Commands {
 
   private flow(f: Omit<Flow, "exp">): string {
     const now = this.d.now()
-    for (const [k, v] of this.flows) if (v.exp < now) this.flows.delete(k)
-    while (this.flows.size >= MAX_FLOWS)
-      this.flows.delete(this.flows.keys().next().value!)
+    // a held message goes only by a pick or with its question: dropped here it would be lost unsaid
+    const old = [...this.flows].filter(([, v]) => v.kind !== "held")
+    old.forEach(([k, v], i) => {
+      if (v.exp < now || i <= old.length - MAX_FLOWS) this.flows.delete(k)
+    })
     const id = randomBytes(3).toString("hex")
     this.flows.set(id, { ...f, exp: now + FLOW_TTL_MS })
     return id
@@ -893,7 +895,7 @@ export class Commands {
   private async pick(ch: Connector, m: Inbound, info: Info): Promise<Outcome> {
     const f = m.token ? this.flows.get(m.token) : undefined
     const value = m.command?.args ?? ""
-    if (!f || f.exp < this.d.now())
+    if (!f || (f.kind !== "held" && f.exp < this.d.now()))
       return this.done(
         info,
         "invalid",

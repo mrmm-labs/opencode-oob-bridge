@@ -2853,7 +2853,11 @@ export class Bridge {
         host.openRequests?.("question", q.session).catch(() => undefined),
       ])
       if ((state && state !== "open") || (ids && !ids.has(q.form)))
-        await questions!.closed(root, q.id)
+        await questions!
+          .closed(root, q.id)
+          .catch((err) =>
+            log("sb_close_failed", { message: (err as Error).message }),
+          )
     }
     return new Set(questions?.of(root).map((q) => q.form)).size
   }
