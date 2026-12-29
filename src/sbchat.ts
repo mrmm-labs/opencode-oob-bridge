@@ -27,15 +27,23 @@ type Menu = {
   /** Where the command was typed: its later steps are answered there too. */
   place: Place
   command: string
-  kind: "pick" | "reply"
+  /** An alert has one button, a control of the connector: not a flow of the commands. */
+  kind: "pick" | "reply" | "alert"
   /** The offered label to the value the command knows. */
   choices: Map<string, string>
+  /** The chat message a menu holds back, for its receipt. */
+  message?: string
 }
 
 export type ChatDeps = {
   run: (m: Inbound, ch: Connector) => Promise<Outcome | undefined>
   ch: Connector
-  publish: (type: string, data: Record<string, unknown>) => Promise<unknown>
+  /** `silent` says it for this one; without it the kind of the event decides. */
+  publish: (
+    type: string,
+    data: Record<string, unknown>,
+    silent?: boolean,
+  ) => Promise<unknown>
   log: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -66,6 +74,7 @@ export function sbChat(d: ChatDeps) {
     command: string,
     place: Place,
     out: Outcome | undefined,
+    message?: string,
   ) => {
     out ??= { ok: false, text: "This command does not run here." }
     // no topic links here: the session is named
@@ -93,7 +102,14 @@ export function sbChat(d: ChatDeps) {
         text += `\n\nReply with one of these, or send /${command} <value>:\n${choices.map((c) => c.value).join("\n")}`
         for (const c of choices) offered.set(c.value, c.value)
       }
-      keep(id, { session, place, command, kind: "pick", choices: offered })
+      keep(id, {
+        session,
+        place,
+        command,
+        kind: "pick",
+        choices: offered,
+        message,
+      })
     } else if (out.ask) {
       freeText = true
       keep(id, { session, place, command, kind: "reply", choices: new Map() })
@@ -137,6 +153,42 @@ export function sbChat(d: ChatDeps) {
 
   return {
     reply,
+    /** A line with the one button that wakes the session; it takes the place of the session's earlier one. */
+    async alert(session: string, text: string, silent: boolean) {
+      const id = randomUUID()
+      const command = "resume"
+      const old = [...menus].filter(
+        ([, m]) => m.kind === "alert" && m.session === session,
+      )
+      const choices = new Map([["▶ Resume", command]])
+      keep(id, { session, place: undefined, command, kind: "alert", choices })
+      try {
+        await d.publish(
+          "local.opencode.command.reply",
+          {
+            session,
+            id,
+            command,
+            ok: true,
+            text: cut(filterSecrets(text), MAX_TEXT),
+            options: [...choices.keys()],
+          },
+          silent,
+        )
+      } catch {
+        menus.delete(id)
+        d.log("sb_reply_failed", { session, command })
+        return false
+      }
+      for (const [k] of old) menus.delete(k)
+      return true
+    },
+    /** Ends a menu whose message went without a pick; undefined when it is not known. */
+    end(id: string) {
+      const menu = menus.get(id)
+      menus.delete(id)
+      return menu
+    },
     async command(c: {
       session: string
       name: string
@@ -176,13 +228,26 @@ export function sbChat(d: ChatDeps) {
       const menu = menus.get(id)
       if (!menu || menu.session !== session) return false
       const value = menu.choices.get(choice)
+      if (menu.kind === "alert") {
+        if (!value) return false
+        menus.delete(id)
+        const { command: _, ...tap } = inbound(session, "", "")
+        await reply(
+          session,
+          menu.command,
+          menu.place,
+          await d.run({ ...tap, kind: "control", text: value }, d.ch),
+        )
+        return true
+      }
       await follow(id, menu, value ?? choice)
       return true
     },
     /** True when the message was the typed follow-up to a command's reply. */
     async followUp(session: string, to: string, text: string) {
       const menu = menus.get(to)
-      if (!menu || menu.session !== session) return false
+      if (!menu || menu.session !== session || menu.kind === "alert")
+        return false
       await follow(to, menu, menu.choices.get(text.trim()) ?? text)
       return true
     },

@@ -77,6 +77,11 @@ export async function openStore<T = Open>(
       return fresh(e) ? e!.open : undefined
     },
     has: (id: string) => fresh(kept.get(id)),
+    /** What a root's chat was asked, oldest first. */
+    of: (root: string) =>
+      [...kept]
+        .filter(([, e]) => e.root === root && fresh(e))
+        .map(([id, e]) => [id, e.open] as const),
     entries: () => [...kept].map(([id, e]) => [id, e.open] as const),
     /** The sessions whose readers an answer would come through. */
     roots: () => [...new Set([...kept.values()].map((e) => e.root))],
