@@ -32,6 +32,10 @@ type Setup = {
   telegram?: Record<string, unknown>
   config?: Record<string, unknown>
   chat?: boolean
+  /** The operator is at the Mac, as far as the bridge knows. */
+  here?: boolean
+  /** `/oob on` or `off` for the session; `null` leaves it to the rules. */
+  on?: boolean | null
 }
 
 async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
@@ -61,8 +65,8 @@ async function open(t: TestContext, transport: "direct" | "sb", o: Setup) {
     busy: () => false,
   }
   const router = new Router(cfg, async () => true)
-  router.setAfk("on", Infinity)
-  router.set(info.id, true)
+  router.setAfk(o.here ? "off" : "on", Infinity)
+  if (o.on !== null) router.set(info.id, o.on ?? true)
   const tg = await fakeTelegram()
   tg.forum = true
   const dir = await mkdtemp(join(tmpdir(), "oobb-parity-"))
@@ -357,7 +361,17 @@ describe("sb parity: a turn that failed", () => {
       { chat: true, config: { quiet: { ...quiet, breakthrough: [] } } },
       [true],
     ],
-    ["is not told with chat off", {}, []],
+    ["is told with a sound with chat off", {}, [undefined]],
+    [
+      "is told while the operator is at the Mac: the core decides away",
+      { here: true },
+      [undefined],
+    ],
+    [
+      "is not told of a session chat.deny blocks",
+      { config: { chat: { deny: [{ agent: "reviewer" }] } } },
+      [],
+    ],
   ]
   for (const [name, setup, want] of rows)
     it(name, async (t) => {
@@ -369,5 +383,42 @@ describe("sb parity: a turn that failed", () => {
         want,
       )
       for (const n of told) assert.match(String(n.text), /failed/i)
+    })
+
+  const off: [string, Setup, string | undefined][] = [
+    ["says the project and the title", {}, "shop · session failed\nFix"],
+    [
+      "says no title when titles are redacted",
+      { config: { redact: "title" }, session: { title: "Secret" } },
+      "shop · session failed\n(details hidden, open OpenCode)",
+    ],
+    [
+      "is not sent with notify.failed false",
+      { telegram: { notify: { failed: false } } },
+      undefined,
+    ],
+    ["is not sent for a session turned off", { on: false }, undefined],
+    [
+      "is not sent for a session the rules leave out",
+      { on: null, config: { rules: [{ agent: "builder" }] } },
+      undefined,
+    ],
+  ]
+  for (const [name, setup, want] of off)
+    it(`with chat off, ${name}, as direct does`, async (t) => {
+      const core = await open(t, "sb", setup)
+      await core.fail()
+      assert.deepEqual(
+        core.notices().map((n) => n.text),
+        want === undefined ? [] : [want],
+      )
+      assert.deepEqual(core.replies(), [])
+      const direct = await open(t, "direct", setup)
+      await direct.fail()
+      const pushed = direct.tg
+        .of("sendMessage")
+        .filter((m) => /session failed|<b>Failed/.test(JSON.stringify(m)))
+      assert.equal(pushed.length > 0, want !== undefined)
+      assert.doesNotMatch(JSON.stringify(pushed), /Secret/)
     })
 })

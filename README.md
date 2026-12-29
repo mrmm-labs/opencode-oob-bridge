@@ -1203,6 +1203,10 @@ channels, and it runs what the core sends back.
   (Diff, Continue, QA, Update, Stop), the changed file names (at most 15, none with `chat.redact` mode
   `title`) and the end of the reply. A tap is answered in the session's topic by the diff's files or a line
   saying what came of it; after chat is turned off, a card sent before still takes Diff and Stop.
+- A failed turn is told as a line with a sound (quiet hours apart), with chat on or off, as in `direct`: the `failed`
+  message with the title redacted by `redact`, never text of the answer. `notify.failed: false` of the first Telegram
+  channel in the config stops it, and a session turned off, blocked by `chat.deny` or left out by the rules sends none.
+  The core holds it while you are at the Mac, unless the session's chat is on.
 - A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
