@@ -46,13 +46,14 @@ export const topicOf = (
 type TopicOptions = {
   icons?: Record<string, string>
   topics?: { headless?: "project" | "session"; markOpen?: boolean }
+  notify?: { failed?: boolean }
 }
 
 /** Whether headless sessions of a project share one topic. */
 export const sharesTopics = (o: TopicOptions): boolean =>
   o.topics?.headless !== "session"
 
-/** Under `sb` no channel runs, but the topic settings of the first Telegram channel still say how topics look. */
+/** Under `sb` no channel runs, but the topic settings of the first Telegram channel still say how topics look and whether a failure is pushed. */
 export const topicOptions = (
   channels: Record<string, ChannelConfig>,
 ): TopicOptions =>

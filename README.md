@@ -1151,10 +1151,11 @@ channels, and it runs what the core sends back.
   answers. A chat can send a message, `/steer`, `/qa`, `/update`, `/stop`, `/resume`,
   `/compact`, `/rename`, `/agent`, `/model` and `/undo`.
 - A chat can deny a permission (not with `permissions.remote` at `off`). Anything more needs a core that lists
-  `if_whole` among its `features`, and the session's chat on; the core then shows the buttons only when its message
-  holds the whole request:
-  - a question: one of its options, or a typed answer of at most 200 characters when it takes one. Several fields are
-    asked one after the other; several choices are typed as their numbers;
+  `if_whole` among its `features`, and to allow a permission the session's chat must be on (a question is answered with
+  chat off too, as with `direct`); the core then shows the buttons only when its message holds the whole request:
+  - a question: one of its options, or a typed answer when it takes one, of at most 4096 characters if the core
+    lists `long_answer` and its module exports `LONG_ANSWER`, and of at most 200 otherwise. Several fields are asked one
+    after the other; several choices are typed as their numbers;
   - a permission: allow once with `permissions.remote` at `once` or `all`; **Always** only with `all`, and only when
     the patterns it would keep allowing are sent along.
 - These stay at the Mac, and the message says why: an `edit` (its diff is not shown, so the Mini App can only deny it
@@ -1188,6 +1189,8 @@ channels, and it runs what the core sends back.
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.
 - Chat can be switched on for a session without a channel selected here: the channel is the core's.
+- `chat.delivery` and `/oob delivery` work as in `direct`: with `steer`, a message to a busy session goes into the
+  running turn. `chat.queueSteerSeconds` does nothing here: a queued message waits for the turn to end.
 - With chat on and `chat.stream` on, the reply is shown while it grows: at most one update every 2
   seconds, its first 3000 characters, in one message that the final answer then replaces. A step
   that used tools keeps its own message. The core needs to edit messages, or each update arrives as
@@ -1203,6 +1206,11 @@ channels, and it runs what the core sends back.
   (Diff, Continue, QA, Update, Stop), the changed file names (at most 15, none with `chat.redact` mode
   `title`) and the end of the reply. A tap is answered in the session's topic by the diff's files or a line
   saying what came of it; after chat is turned off, a card sent before still takes Diff and Stop.
+- A failed turn is told as a line with a sound (quiet hours apart), with chat on or off, as in `direct`: the `failed`
+  message with the title redacted by `redact`, never text of the answer. `notify.failed: false` of the first Telegram
+  channel in the config stops it, and a session turned off or left out by the rules sends none; nor does one blocked by
+  `chat.deny`, unlike `direct`. While you are at the Mac the core holds it, unless the session's chat is on: once you
+  leave it is only counted in one line ("While you were at the Mac: 1 notice."), without the project or that it failed.
 - A session's state goes out as its status card: the text of the `direct` card (without the line on how it is
   watched), the topic's name with its marks, busy while it works, and closed once a headless session is idle. A session
   turned off, blocked by `chat.deny`, or left out by the rules with chat off, publishes none; a card already shown only stops being busy or
@@ -1221,7 +1229,13 @@ channels, and it runs what the core sends back.
   is named in the text to be typed. `/interrupt` and `/undo` ask first. A command the core marks as typed in the
   forum's General topic is answered there, each step of a menu too. This needs a core whose OpenCode
   bridge module passes every command, the card-tap flag and the message id to the bridge.
-- What became of a `/resume`, a stuck session (it names `/resume`, there is no button), its waking on its own and the
+- A stuck session is said with a **▶ Resume** button, behind the same checks as `/resume`. With no `resume` in the host the
+  line names `/resume` instead. The button works until it is used, a newer alert replaces it or the bridge restarts.
+- A plain message to a session with an open question is held as in `direct`, with **Answer**, **Skip** and **Send anyway**.
+  It is sent once the last question closes, unless you skipped it. **Answer** posts the question again only if the chat could
+  answer it the first time. A message that starts with `!` (the `!` is dropped) is steered in at once. Held messages are in
+  memory only: a restart loses them.
+- What became of a `/resume`, the waking of a stuck session on its own and the
   night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
   no session and are not sent.
 - `/trace` lists what the core handed over and what was published to it, without the reports of TUI input and the partial texts of a

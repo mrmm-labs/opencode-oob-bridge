@@ -219,6 +219,18 @@ describe("a message for a session that waits on a question", () => {
     await r.done()
   })
 
+  it("the menu of a held message expires after ten minutes", async () => {
+    const r = await rig()
+    const menu = await r.gate()
+    r.skew.ms = 11 * 60_000
+    r.tap(menu, /Send anyway/)
+    await r.tg.waitFor(() =>
+      r.sends().find((b) => /That menu expired/.test(b.text)),
+    )
+    assert.deepEqual(r.prompts, [])
+    await r.done()
+  })
+
   it("Skip sends nothing and says so", async () => {
     const r = await rig()
     r.tap(await r.gate(), /Skip/)

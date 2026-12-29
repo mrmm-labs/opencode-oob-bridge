@@ -674,7 +674,10 @@ async function boot(
     actions: bridge.actions,
     card: (session, what) => bridge.cardCommand(session, what),
     command: (m, ch) => bridge.sbCommand(m, ch),
+    hold: (s, message) => bridge.holdBehind(s, message),
+    release: (s) => bridge.releaseHeld(s),
     busy: (s) => host.busy(s),
+    delivery: (s) => bridge.delivery(s),
     log,
     dir,
     chats: () => bridge.chatSessions(),
@@ -690,6 +693,7 @@ async function boot(
   if (sb) bridge.onInput((i) => void sb.input(i))
   if (sb) bridge.onStatus((s) => sb.status(s), sb.topics)
   if (sb) bridge.onFiles(sb.files)
+  if (sb) bridge.onQuestions(sb.questions)
   await core.start()
   const link = startLink({ cfg, core, edge })
   control.link = link

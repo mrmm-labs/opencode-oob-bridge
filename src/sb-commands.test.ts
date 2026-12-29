@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -35,6 +35,8 @@ async function rig(
     topics?: Record<string, unknown>
     dir?: string
     now?: () => number
+    messages?: Record<string, unknown>
+    filesDir?: string
   } = {},
 ) {
   const cfg = parseConfig({
@@ -50,7 +52,12 @@ async function rig(
       }),
     },
     transport: "sb",
-    sb: { module: "/m.ts", socketDir: "/s" },
+    ...(more.messages && { messages: more.messages }),
+    sb: {
+      module: "/m.ts",
+      socketDir: "/s",
+      ...(more.filesDir && { filesDir: more.filesDir }),
+    },
   }) as Config
   const state = {
     busy: false,
@@ -67,6 +74,10 @@ async function rig(
     refuse: "",
     waiting: 1,
     agents: more.agents ?? 0,
+    /** What the core says it carries. */
+    features: [] as string[],
+    /** OpenCode holds no question any more. */
+    gone: false,
   }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
@@ -87,14 +98,15 @@ async function rig(
           }
         : undefined,
     root: (id) => (id === "sub" ? "root" : id),
-    replyForm: async () => {},
+    replyForm: async (_session, id, answer) => note("form", id, answer),
     prompt: async (id, text, delivery) => {
       if (text === "boom") throw new Error("no")
       note("prompt", id, text, delivery)
     },
     interrupt: async (id) => (note("interrupt", id), true),
     busy: () => state.busy,
-    resume: async () => {},
+    resume: async (id) => note("wake", id),
+    requestState: async () => (state.gone ? "gone" : "open"),
     undo: async (id) => (note("undo", id), true),
     compact: async (id) => note("compact", id),
     rename: async (id, t) => note("rename", id, t),
@@ -129,17 +141,27 @@ async function rig(
   bridge.onWaiting(() => state.waiting)
   const logs: string[] = []
   const published: [string, Record<string, unknown>][] = []
+  /** The ids of the events that asked for no sound. */
+  const silent: unknown[] = []
   let chatHost!: SbHost
   const mod = {
-    socketCore: () => ({}),
+    socketCore: () => ({ state: async () => ({ features: state.features }) }),
     startBridgeClient: () => ({
-      publish: async (type: string, data: Record<string, unknown>) => {
+      publish: async (
+        type: string,
+        data: Record<string, unknown>,
+        o?: { silent?: boolean },
+      ) => {
         if (state.down || state.refuse === type.slice(15))
           throw new Error("core is down")
         if (state.noPlace && "place" in data) throw new Error("unknown field")
         published.push([type.slice(15), data])
+        if (o?.silent) silent.push(data.id)
       },
-      answered: async () => {},
+      answered: async () => {
+        if (state.refuse === "question.answered")
+          throw new Error("core is down")
+      },
       view: async () => [],
       stop: async () => {},
     }),
@@ -158,7 +180,11 @@ async function rig(
       note("card", s, what)
     },
     command: (m, ch) => bridge.sbCommand(m, ch),
+    hold: (s, message) => bridge.holdBehind(s, message),
+    release: (s) => bridge.releaseHeld(s),
+    quiet: (kind) => bridge.quietFor(kind),
     busy: (s) => host.busy(s),
+    delivery: (s) => bridge.delivery(s),
     chats: () => bridge.chatSessions(),
     log: (event) => void logs.push(event),
     load: async () => mod,
@@ -171,6 +197,7 @@ async function rig(
   bridge.onTurn((t) => sb.turn(t))
   bridge.onStatus((s) => sb.status(s), sb.topics)
   bridge.onFiles(sb.files)
+  bridge.onQuestions(sb.questions)
   bridge.start()
   await bridge.setChat("root", true)
   await sleep(5)
@@ -214,7 +241,9 @@ async function rig(
     did,
     logs,
     published,
+    silent,
     notices,
+    replies,
     send,
     tap,
     host: chatHost,
@@ -246,7 +275,7 @@ describe("bridge: session notices under sb", () => {
       assert.match(r.notices()[0]!, said)
     })
 
-  it("says a stuck session with the command that wakes it, then that it resumed, each once", async () => {
+  it("says a stuck session, then that it resumed, each once", async () => {
     const r = await rig()
     assert.equal(
       await r.bridge.stalled("root", { pending: 2, minutes: 5 }),
@@ -254,9 +283,10 @@ describe("bridge: session notices under sb", () => {
     )
     await r.bridge.alertGone("root")
     await r.bridge.alertGone("root")
-    assert.equal(r.notices().length, 2)
-    assert.match(r.notices()[0]!, /2 messages .*\/resume/)
-    assert.match(r.notices()[1]!, /resumed on its own/)
+    assert.equal(r.replies().length, 1)
+    assert.match(r.replies()[0]!.text, /2 messages .*Resume wakes it/)
+    assert.equal(r.notices().length, 1)
+    assert.match(r.notices()[0]!, /resumed on its own/)
   })
 
   it("says it while the operator is here too: the core decides away", async () => {
@@ -266,7 +296,7 @@ describe("bridge: session notices under sb", () => {
       await r.bridge.stalled("root", { pending: 1, minutes: 5 }),
       true,
     )
-    assert.equal(r.notices().length, 1)
+    assert.equal(r.replies().length, 1)
   })
 
   it("says nothing of a session with chat off or turned off, nor that an unsaid alert is over", async () => {
@@ -314,7 +344,8 @@ describe("bridge: session notices under sb", () => {
       await r.bridge.stalled("root", { pending: 1, minutes: 5 }),
       false,
     )
-    const failed = () => r.logs.filter((l) => l === "sb_notice_failed").length
+    const failed = () =>
+      r.logs.filter((l) => /^sb_(notice|reply)_failed$/.test(l)).length
     assert.equal(failed(), 1)
     await r.bridge.resume("root")
     await until(() => failed() === 2)
@@ -935,6 +966,40 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     )
   })
 
+  it("steers into a running turn when the session's delivery says so", async () => {
+    const r = await rig({ chat: { delivery: "steer" } })
+    const say = (id: string, by = r.by) =>
+      r.host.message({
+        id,
+        session: "root",
+        text: id,
+        by,
+        files: [],
+        mode: "queue",
+      })
+    await say("idle")
+    r.state.busy = true
+    await say("busy")
+    await say("note", "system:chat")
+    r.bridge.setDelivery("root", "queue")
+    await say("own")
+    assert.deepEqual(
+      r.did.filter(([what]) => what === "prompt"),
+      [
+        ["prompt", "root", "idle", "queue"],
+        ["prompt", "root", "busy", "steer"],
+        ["prompt", "root", "note", "queue"],
+        ["prompt", "root", "own", "queue"],
+      ],
+    )
+    assert.deepEqual(
+      r.published
+        .filter(([t]) => t === "message.receipt")
+        .map(([, d]) => d.state),
+      ["sent", "steered", "queued", "queued"],
+    )
+  })
+
   it("takes a typed follow-up as the answer to /new", async () => {
     const r = await rig()
     let ask = (await r.send("frobnicate"))!
@@ -1298,5 +1363,397 @@ describe("the topic of a quiet session under sb", () => {
     assert.ok(statuses(r, "root").length > 0)
     for (const d of statuses(r, "root"))
       assert.doesNotMatch(String(d.title), /🟢/)
+  })
+})
+
+describe("bridge: buttons on a stuck session and on a message behind a question", () => {
+  type Rig = Awaited<ReturnType<typeof rig>>
+  const stalled = (r: Rig) =>
+    r.bridge.stalled("root", { pending: 1, minutes: 5 })
+  const last = (r: Rig) => r.replies().at(-1)!
+  const alerts = (r: Rig) =>
+    r.replies().filter((x) => x.options?.includes("▶ Resume"))
+  /** A question reaches the bridge and the transport, as in the server. */
+  const ask = async (r: Rig, id = "frm_1", hidden = false) => {
+    const data = {
+      form: {
+        id,
+        sessionID: "root",
+        title: "Deploy",
+        metadata: { kind: "question" },
+        fields: [
+          {
+            key: "q",
+            type: "string",
+            title: "Pick",
+            options: [
+              { value: "red", label: "red" },
+              { value: "blue", label: "blue" },
+            ],
+          },
+          ...(hidden
+            ? [{ key: "x", type: "string", title: "X", hidden: true }]
+            : []),
+        ],
+      },
+    }
+    await r.ev("form.created", data)
+    await r.sb.onEvent({ type: "form.created", data } as never, "root")
+  }
+  const closed = async (r: Rig, id = "frm_1") => {
+    const data = { id, sessionID: "root", answer: { q: "red" } }
+    await r.ev("form.replied", data)
+    await r.sb.onEvent({ type: "form.replied", data } as never, "root")
+  }
+  const say = (r: Rig, text: string, more: Record<string, unknown> = {}) =>
+    r.host.message({
+      session: "root",
+      text,
+      by: r.by,
+      files: [],
+      mode: "queue",
+      id: "msg_1",
+      typed: text,
+      ...more,
+    })
+  const prompts = (r: Rig) =>
+    r.did.filter(([what]) => what === "prompt").map((p) => p.slice(1))
+  const receipts = (r: Rig) =>
+    r.published
+      .filter(([t]) => t === "message.receipt")
+      .map(([, d]) => [d.id, d.state])
+  const asked = (r: Rig) =>
+    r.published.filter(([t]) => t === "question.asked").map(([, d]) => d)
+  const ANSWER = "Answer: show the question again"
+  const SKIP = "Skip: do not send my message"
+  const SEND = "Send anyway: steer it in"
+
+  it("a stuck session has a Resume button that wakes it, once", async () => {
+    const r = await rig()
+    assert.equal(await stalled(r), true)
+    const [alert] = alerts(r)
+    assert.deepEqual(alert!.options, ["▶ Resume"])
+    assert.match(alert!.text, /has waited 5 min.* Resume wakes it/)
+    assert.deepEqual(r.notices(), [])
+    assert.match((await r.tap(alert!, "▶ Resume")).reply!.text, /Waking it/)
+    assert.equal(r.did.filter(([w]) => w === "wake").length, 1)
+    assert.equal((await r.tap(alert!, "▶ Resume")).res, "gone")
+    assert.equal(r.did.filter(([w]) => w === "wake").length, 1)
+  })
+
+  it("the Resume button refuses as /resume and the direct button do", async () => {
+    const cases: [string, (r: Rig) => unknown, RegExp][] = [
+      ["used", (r) => r.bridge.alertGone("root"), /already used/],
+      ["nothing waits", (r) => (r.state.waiting = 0), /nothing to wake/],
+      ["chat off", (r) => r.bridge.setChat("root", false), /Chat is off/],
+      ["denied", (r) => (r.state.agent = "ops"), /chat\.deny/],
+    ]
+    for (const [name, change, said] of cases) {
+      const r = await rig()
+      await stalled(r)
+      await change(r)
+      const { reply } = await r.tap(alerts(r)[0]!, "▶ Resume")
+      assert.match(reply!.text, said, name)
+      assert.equal(reply!.ok, false, name)
+      assert.ok(!r.did.some(([w]) => w === "wake"), name)
+    }
+  })
+
+  it("the alert takes only its own button, of the newest alert, from the operator", async () => {
+    const r = await rig()
+    await stalled(r)
+    await stalled(r)
+    const [old, alert] = alerts(r)
+    const answer = (id: string, choice: string, by = r.by) =>
+      r.host.answer({ session: "root", id, choice, by })
+    assert.equal(await answer(old!.id, "▶ Resume"), "gone")
+    for (const other of ["stop", "diff", "chat off", "resume"])
+      assert.equal(await answer(alert!.id, other), "gone", other)
+    assert.equal(await answer(alert!.id, "▶ Resume", "peer:1"), "gone")
+    assert.deepEqual(r.did, [])
+    // text typed as a reply to the alert is a message to the session
+    await say(r, "stop", { reply_to: alert!.id })
+    assert.deepEqual(prompts(r), [["root", "stop", "queue"]])
+  })
+
+  it("the alert keeps the sound of a notice, and is tried again when the core did not take it", async () => {
+    const r = await rig()
+    r.state.features = ["silent_event"]
+    await stalled(r)
+    assert.deepEqual(r.silent, [alerts(r)[0]!.id])
+    r.state.down = true
+    assert.equal(await stalled(r), false)
+    const loud = await rig({ messages: { notice: { priority: 4 } } })
+    loud.state.features = ["silent_event"]
+    await stalled(loud)
+    assert.deepEqual(loud.silent, [])
+  })
+
+  it("a message behind a question is held, with Answer, Skip and Send anyway", async () => {
+    const cases: [string, unknown[][], RegExp][] = [
+      [SKIP, [], /was not sent/],
+      [SEND, [["root", "hello", "steer"]], /Sent anyway/],
+      [ANSWER, [], /posted again/],
+    ]
+    for (const [choice, sent, said] of cases) {
+      const r = await rig()
+      r.state.features = ["if_whole"]
+      await ask(r)
+      await say(r, "hello")
+      const menu = last(r)
+      assert.deepEqual(menu.options, [ANSWER, SKIP, SEND])
+      assert.match(menu.text, /waiting on a question/)
+      assert.deepEqual([prompts(r), receipts(r)], [[], []])
+      const { reply } = await r.tap(menu, choice)
+      assert.match(reply!.text, said)
+      assert.deepEqual(prompts(r), sent)
+      await closed(r)
+      assert.deepEqual(prompts(r), sent, "settled once")
+    }
+  })
+
+  it("a delivery set to steer does not take a message past the question", async () => {
+    const r = await rig({ chat: { delivery: "steer" } })
+    r.state.features = ["if_whole"]
+    r.state.busy = true
+    await ask(r)
+    await say(r, "hello")
+    assert.deepEqual(last(r).options, [ANSWER, SKIP, SEND])
+    assert.deepEqual([prompts(r), receipts(r)], [[], []])
+    await say(r, "!now")
+    assert.deepEqual(prompts(r), [["root", "now", "steer"]])
+  })
+
+  it("Answer shows the question again whole, and either copy answers it", async () => {
+    for (const copy of [0, 1]) {
+      const r = await rig()
+      r.state.features = ["if_whole"]
+      await ask(r)
+      await say(r, "hello")
+      await r.tap(last(r), ANSWER)
+      const all = asked(r)
+      assert.equal(all.length, 2)
+      const { id: a, ...first } = all[0]!
+      const { id: b, ...second } = all[1]!
+      assert.notEqual(a, b)
+      assert.deepEqual(second, first)
+      const res = await r.host.answer({
+        session: "root",
+        id: String([a, b][copy]),
+        choice: "blue",
+        by: r.by,
+      })
+      assert.equal(res, "ok")
+      assert.equal(r.did.filter(([w]) => w === "form").length, 1)
+    }
+  })
+
+  it("Answer never makes a question answerable that was not", async () => {
+    for (const [features, hidden] of [
+      [[], false],
+      [["if_whole"], true],
+    ] as const) {
+      const r = await rig()
+      r.state.features = [...features]
+      await ask(r, "frm_1", hidden)
+      await say(r, "hello")
+      const { reply } = await r.tap(last(r), ANSWER)
+      assert.match(reply!.text, /at the Mac/)
+      assert.equal(reply!.ok, false)
+      assert.equal(asked(r).length, 1)
+    }
+  })
+
+  it("a held message goes once the question closes, and its menu is over", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "hello")
+    const menu = last(r)
+    await closed(r)
+    assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
+    assert.deepEqual(receipts(r), [["msg_1", "sent"]])
+    assert.match(r.notices().at(-1)!, /no longer open: your message was sent/)
+    assert.equal((await r.tap(menu, SEND)).res, "gone")
+    assert.equal(prompts(r).length, 1)
+
+    const bad = await rig()
+    await ask(bad)
+    await say(bad, "boom")
+    await closed(bad)
+    assert.deepEqual(receipts(bad), [["msg_1", "failed"]])
+    assert.match(bad.notices().at(-1)!, /Could not send/)
+  })
+
+  it("a held message is not sent by a tap after chat is off, denied, or not the operator's", async () => {
+    const cases: [string, (r: Rig) => unknown, string][] = [
+      ["off", (r) => r.bridge.setChat("root", false), "operator:1"],
+      ["denied", (r) => (r.state.agent = "ops"), "operator:1"],
+      ["other", () => {}, "peer:1"],
+    ]
+    for (const [name, change, by] of cases) {
+      const r = await rig()
+      await ask(r)
+      await say(r, "hello")
+      await change(r)
+      await r.host.answer({
+        session: "root",
+        id: last(r).id,
+        choice: SEND,
+        by,
+      })
+      assert.deepEqual(prompts(r), [], name)
+    }
+  })
+
+  it("holds only what the operator sends, where chat may write", async () => {
+    const r = await rig()
+    await say(r, "free")
+    await ask(r)
+    await say(r, "a file did not arrive", { by: "system:chat", id: undefined })
+    assert.deepEqual(
+      prompts(r).map(([, text]) => text),
+      ["free", "a file did not arrive"],
+    )
+    r.state.agent = "ops"
+    await assert.rejects(say(r, "denied"), /chat\.deny/)
+    r.state.agent = "build"
+    await r.bridge.setChat("root", false)
+    await assert.rejects(say(r, "off"), /chat is off/)
+    assert.deepEqual(r.replies(), [])
+  })
+
+  it("holds a message with its files", async () => {
+    const spool = await mkdtemp(join(tmpdir(), "oobb-held-"))
+    await mkdir(join(spool, "in", "m1"), { recursive: true })
+    const path = join(spool, "in", "m1", "a.txt")
+    await writeFile(path, "some text")
+    const r = await rig({ filesDir: spool })
+    await ask(r)
+    const files = [{ ref: "file/in/m1/a.txt", name: "a.txt" }]
+    await say(r, "see", { files })
+    assert.deepEqual(prompts(r), [])
+    await r.tap(last(r), SEND)
+    const [[, text]] = prompts(r) as [[string, string]]
+    assert.match(text, /^see\n\nFile received: a\.txt/)
+    await assert.rejects(readFile(path))
+  })
+
+  it("a message the core already steers goes past the question", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "[operator] go on", { typed: "!go on", mode: "steer" })
+    assert.deepEqual(prompts(r), [["root", "[operator] go on", "steer"]])
+  })
+
+  it("a message that starts with ! goes past the question, without the !", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "[operator] ! go on", { typed: "! go on" })
+    assert.deepEqual(prompts(r), [["root", "[operator] go on", "steer"]])
+    assert.deepEqual(r.replies(), [])
+  })
+
+  it("does not hold behind a question OpenCode no longer has", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "first")
+    r.state.gone = true
+    await say(r, "second", { id: "msg_2" })
+    assert.deepEqual(
+      prompts(r).map(([, text]) => text),
+      ["first", "second"],
+    )
+    assert.equal(r.replies().length, 1)
+  })
+
+  it("keeps the message when the core does not take the menu", async () => {
+    const r = await rig()
+    await ask(r)
+    r.state.down = true
+    await say(r, "hello")
+    r.state.down = false
+    assert.deepEqual(prompts(r), [])
+    await closed(r)
+    assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
+  })
+
+  it("holds until the last of the open questions closes", async () => {
+    const r = await rig()
+    await ask(r, "frm_1")
+    await ask(r, "frm_2")
+    await say(r, "hello")
+    assert.match(last(r).text, /2 questions/)
+    await closed(r, "frm_1")
+    assert.deepEqual(prompts(r), [])
+    await closed(r, "frm_2")
+    assert.equal(prompts(r).length, 1)
+  })
+
+  it("a held message outlives the ten minutes of a menu, and other menus", async () => {
+    let t = 1_000_000
+    const late = async () => {
+      const r = await rig({ now: () => t })
+      await ask(r)
+      await say(r, "hello")
+      const menu = last(r)
+      t += 11 * 60_000
+      for (let i = 0; i < 101; i++) await r.send("agent")
+      return { r, menu }
+    }
+    const skip = await late()
+    await skip.r.tap(skip.menu, SKIP)
+    await closed(skip.r)
+    assert.deepEqual(prompts(skip.r), [])
+
+    const kept = await late()
+    await closed(kept.r)
+    assert.deepEqual(prompts(kept.r), [["root", "hello", "queue"]])
+  })
+
+  it("Answer sends the message when the question is gone and the core does not take that it closed", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "hello")
+    r.state.gone = true
+    r.state.refuse = "question.answered"
+    const { reply } = await r.tap(last(r), ANSWER)
+    assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
+    assert.match(reply!.text, /your message was sent/)
+  })
+
+  it("Answer shows the question the chat can answer, when an older one is for the Mac", async () => {
+    const r = await rig()
+    r.state.features = ["if_whole"]
+    await ask(r, "frm_1", true)
+    await ask(r, "frm_2")
+    await say(r, "hello")
+    const { reply } = await r.tap(last(r), ANSWER)
+    assert.equal(reply!.ok, true)
+    assert.equal(asked(r).length, 3)
+  })
+
+  it("cuts no text for a ! that the message does not end with", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "! go on (sent from a phone)", { typed: "! go on" })
+    assert.deepEqual(prompts(r), [])
+    await r.tap(last(r), SEND)
+    assert.deepEqual(prompts(r), [
+      ["root", "! go on (sent from a phone)", "steer"],
+    ])
+  })
+
+  it("text typed as a reply to the menu is a message of its own, held too", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "first")
+    await say(r, "second", { id: "msg_2", reply_to: last(r).id })
+    assert.equal(r.replies().length, 2)
+    assert.deepEqual(receipts(r), [])
+    await closed(r)
+    assert.deepEqual(
+      prompts(r).map(([, text]) => text),
+      ["first", "second"],
+    )
   })
 })
