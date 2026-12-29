@@ -1188,6 +1188,8 @@ channels, and it runs what the core sends back.
   router (away, waiting messages, each channel `on`, `down` or `off`). A core that is down is shown
   as unknown, never as up.
 - Chat can be switched on for a session without a channel selected here: the channel is the core's.
+- `chat.delivery` and `/oob delivery` work as in `direct`: with `steer`, a message to a busy session goes into the
+  running turn. `chat.queueSteerSeconds` does nothing here: a queued message waits for the turn to end.
 - With chat on and `chat.stream` on, the reply is shown while it grows: at most one update every 2
   seconds, its first 3000 characters, in one message that the final answer then replaces. A step
   that used tools keeps its own message. The core needs to edit messages, or each update arrives as

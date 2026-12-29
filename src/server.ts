@@ -675,6 +675,7 @@ async function boot(
     card: (session, what) => bridge.cardCommand(session, what),
     command: (m, ch) => bridge.sbCommand(m, ch),
     busy: (s) => host.busy(s),
+    delivery: (s) => bridge.delivery(s),
     log,
     dir,
     chats: () => bridge.chatSessions(),
