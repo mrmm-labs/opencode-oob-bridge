@@ -633,6 +633,8 @@ export type SbDeps = {
   /** Runs a chat command, a pick or a follow-up through the guard path the connectors use. */
   command?: (m: Inbound, ch: Connector) => Promise<Outcome | undefined>
   busy?: (session: string) => boolean
+  /** How a message reaches a busy session: its own choice, or `chat.delivery`. */
+  delivery?: (session: string) => Message["mode"]
   log: Log
   /** The state directory: where the applied chat events are remembered. */
   dir?: string
@@ -1138,6 +1140,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           text: "Not delivered: this message names no session. Write in a session's topic.",
         })
       const busy = d.busy?.(session)
+      // a mark on the message steers always, the setting only into a running turn
+      const mode =
+        busy && m.by !== "system:chat" && d.delivery?.(session) === "steer"
+          ? "steer"
+          : m.mode
       try {
         // the core's own notices of a delivery go in whatever the chat says
         if (m.by !== "system:chat" && !d.chats?.().includes(session))
@@ -1145,7 +1152,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
             refused: true,
             reason: "chat_off",
           })
-        await plainHost.message(m)
+        await plainHost.message({ ...m, mode })
       } catch (err) {
         if (m.id) await chats.receipt(session, m.id, "failed")
         if (err instanceof Refused)
@@ -1162,7 +1169,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         await chats.receipt(
           session,
           m.id,
-          !busy ? "sent" : m.mode === "steer" ? "steered" : "queued",
+          !busy ? "sent" : mode === "steer" ? "steered" : "queued",
         )
     },
     async answer(a) {

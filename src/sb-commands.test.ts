@@ -159,6 +159,7 @@ async function rig(
     },
     command: (m, ch) => bridge.sbCommand(m, ch),
     busy: (s) => host.busy(s),
+    delivery: (s) => bridge.delivery(s),
     chats: () => bridge.chatSessions(),
     log: (event) => void logs.push(event),
     load: async () => mod,
@@ -932,6 +933,40 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
         ["m3", "steered"],
         ["m4", "failed"],
       ],
+    )
+  })
+
+  it("steers into a running turn when the session's delivery says so", async () => {
+    const r = await rig({ chat: { delivery: "steer" } })
+    const say = (id: string, by = r.by) =>
+      r.host.message({
+        id,
+        session: "root",
+        text: id,
+        by,
+        files: [],
+        mode: "queue",
+      })
+    await say("idle")
+    r.state.busy = true
+    await say("busy")
+    await say("note", "system:chat")
+    r.bridge.setDelivery("root", "queue")
+    await say("own")
+    assert.deepEqual(
+      r.did.filter(([what]) => what === "prompt"),
+      [
+        ["prompt", "root", "idle", "queue"],
+        ["prompt", "root", "busy", "steer"],
+        ["prompt", "root", "note", "queue"],
+        ["prompt", "root", "own", "queue"],
+      ],
+    )
+    assert.deepEqual(
+      r.published
+        .filter(([t]) => t === "message.receipt")
+        .map(([, d]) => d.state),
+      ["sent", "steered", "queued", "queued"],
     )
   })
 
