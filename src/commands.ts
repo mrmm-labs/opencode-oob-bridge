@@ -205,6 +205,7 @@ export class Commands {
     root: string,
     held: { text: string; files?: InboundFile[] },
     open: number,
+    exp?: number,
   ): Outcome {
     return this.menu(
       "held",
@@ -215,7 +216,7 @@ export class Commands {
         { label: "Skip: do not send my message", value: "skip" },
         { label: "Send anyway: steer it in", value: "send" },
       ],
-      { root, held },
+      { root, held, ...(exp && { exp }) },
     )
   }
 
@@ -492,7 +493,7 @@ export class Commands {
     )
   }
 
-  private async gate(root: string, info: Info): Promise<Outcome | undefined> {
+  async gate(root: string, info: Info): Promise<Outcome | undefined> {
     if (!this.d.chatEnabled(root))
       return this.done(
         info,
@@ -526,13 +527,15 @@ export class Commands {
     }
   }
 
-  private flow(f: Omit<Flow, "exp">): string {
+  private flow(f: Omit<Flow, "exp"> & { exp?: number }): string {
     const now = this.d.now()
-    for (const [k, v] of this.flows) if (v.exp < now) this.flows.delete(k)
-    while (this.flows.size >= MAX_FLOWS)
-      this.flows.delete(this.flows.keys().next().value!)
+    // one that never expires goes only by a pick or with its question: dropped here it would be lost unsaid
+    const old = [...this.flows].filter(([, v]) => v.exp !== Infinity)
+    old.forEach(([k, v], i) => {
+      if (v.exp < now || i <= old.length - MAX_FLOWS) this.flows.delete(k)
+    })
     const id = randomBytes(3).toString("hex")
-    this.flows.set(id, { ...f, exp: now + FLOW_TTL_MS })
+    this.flows.set(id, { exp: now + FLOW_TTL_MS, ...f })
     return id
   }
 

@@ -518,6 +518,17 @@ export type Outlet = Required<
   notice(session: string, text: string, silent?: boolean): Promise<boolean>
   /** Says the daily digest where no session is; whether it was sent. Never throws. */
   digest(text: string): Promise<boolean>
+  /** As `notice`, with a button that wakes the session. */
+  alert(session: string, text: string, silent: boolean): Promise<boolean>
+}
+
+/** The open questions of a transport that asks them itself, as the bridge's own store does not hold them. */
+export type Questions = {
+  /** A form may be asked under several ids; `session` is the one OpenCode holds it in. */
+  of(root: string): Array<{ id: string; form: string; session: string }>
+  /** One OpenCode no longer holds. */
+  closed(root: string, id: string): Promise<void>
+  repost(root: string): Promise<Outcome>
 }
 
 /** Partial text of a running turn goes to the sink at most this often, per session. */
@@ -803,6 +814,7 @@ export class Bridge {
       remote: (root) => void this.remote.add(root),
       repost: (root) => this.repostQuestion(root),
       open: async (root) => {
+        if (this.questions) return (await this.asking(root)) > 0
         await this.reconcile(root, 0)
         return this.openPromptList(root).some((p) => p.kind === "question")
       },
@@ -2503,7 +2515,7 @@ export class Bridge {
   }
 
   /** Sends what waited behind a question that is no longer open, and says so on its messages. */
-  private async releaseHeld(root: string): Promise<void> {
+  async releaseHeld(root: string): Promise<void> {
     for (const { id, held } of this.commands.takeHeld(root)) {
       const busy = this.host.busy(root)
       const delivery: Delivery =
@@ -2529,7 +2541,10 @@ export class Bridge {
             truncate((err as Error).message || "unknown error", 120),
         }
       }
-      for (const ch of this.channels)
+      for (const ch of [
+        ...this.channels,
+        ...(this.sbChannel ? [this.sbChannel] : []),
+      ])
         if (ch.heldReleased)
           await this.safely(ch, () => ch.heldReleased!(id, shown))
     }
@@ -2537,6 +2552,7 @@ export class Bridge {
 
   /** The oldest open question of a session, posted again with its buttons. */
   async repostQuestion(root: string): Promise<Outcome> {
+    if (this.questions) return this.questions.repost(root)
     // Only a question OpenCode still holds is posted again.
     await this.reconcile(root, 0)
     const p = this.openPromptList(root).find((x) => x.kind === "question")
@@ -2805,7 +2821,62 @@ export class Bridge {
 
   /** A chat command, pick or follow-up under `sb`: the guard path of the connectors (`Commands.run`). */
   sbCommand(m: Inbound, ch: Connector): Promise<Outcome | undefined> {
-    return this.commands.run(ch, m, { outcome: "" })
+    return m.kind === "control"
+      ? this.sbResume(m)
+      : this.commands.run(ch, m, { outcome: "" })
+  }
+
+  /** The Resume button under `sb`, behind the checks of a typed `/resume`. */
+  private async sbResume(m: Inbound): Promise<Outcome | undefined> {
+    const root = m.sessionKey
+    if (!root || m.text !== "resume") return undefined
+    return (
+      (await this.commands.gate(root, { outcome: "" })) ??
+      this.resume(root, "button")
+    )
+  }
+
+  private questions?: Questions
+
+  onQuestions(q: Questions): void {
+    this.questions = q
+  }
+
+  /** How many questions wait under `sb`, once OpenCode was asked: as `reconcile`, what it no longer holds is closed. */
+  private async asking(root: string): Promise<number> {
+    const { host, questions } = this
+    for (const q of questions?.of(root) ?? []) {
+      const [state, ids] = await Promise.all([
+        host
+          .requestState?.("question", q.session, q.form)
+          .catch(() => undefined),
+        host.openRequests?.("question", q.session).catch(() => undefined),
+      ])
+      if ((state && state !== "open") || (ids && !ids.has(q.form)))
+        await questions!
+          .closed(root, q.id)
+          .catch((err) =>
+            log("sb_close_failed", { message: (err as Error).message }),
+          )
+    }
+    return new Set(questions?.of(root).map((q) => q.form)).size
+  }
+
+  /**
+   * Keeps a message for a session that waits on a question, as `prompt` does for a channel, and returns the menu to
+   * show. Undefined when it is not held: nothing is open, or the session takes no message from the chat.
+   */
+  async holdBehind(
+    root: string,
+    message: () => Promise<{ text: string; files?: InboundFile[] }>,
+  ): Promise<Outcome | undefined> {
+    if (!this.questions?.of(root).length) return undefined
+    if (this.denied(await this.host.session(root))) return undefined
+    if (!(await this.asking(root))) return undefined
+    const held = await message()
+    // looked up last: it may have been answered during the wait
+    const open = new Set(this.questions.of(root).map((q) => q.form)).size
+    return open ? this.commands.hold(root, held, open, Infinity) : undefined
   }
 
   private statusSink?: (s: StatusReport) => Promise<void>
@@ -4575,6 +4646,8 @@ export class Bridge {
       action?: (ch: Connector) => Push["action"]
       /** The text where there are no buttons to name. */
       typed?: string
+      /** The outlet shows `text` with a button that wakes the session. */
+      wakes?: boolean
       /** The operator's own prompt: the bare text, only to channels that take prompts. */
       prompt?: boolean
     } = {},
@@ -4612,9 +4685,9 @@ export class Bridge {
       !(await this.excluded(root)) &&
       // chat may have been turned off meanwhile
       this.chat.has(root) &&
-      (await this.outlet.notice(
+      (await this.outlet[o.wakes ? "alert" : "notice"](
         root,
-        o.typed ?? text,
+        o.wakes ? text : (o.typed ?? text),
         isSilent({
           priority: f.priority,
           ...this.silence("notice"),
@@ -4661,6 +4734,7 @@ export class Bridge {
       `. ${resume} wakes it, or open it at the Mac.`
     const out = await this.sessionNotice(root, text("Resume"), {
       typed: text("/resume"),
+      wakes: !!this.host.resume,
       action: (ch) =>
         ch.capabilities.buttons && this.host.resume
           ? { label: "▶ Resume", control: "resume" }

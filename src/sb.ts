@@ -4,10 +4,12 @@ import { join } from "node:path"
 import {
   questionBody,
   toQuestions,
+  type Bridge,
   type BridgeEvent,
   type CardCommand,
   type FormField,
   type Outlet,
+  type Questions,
   type InputSeen,
   type StatusReport,
   type TurnReport,
@@ -61,6 +63,7 @@ type Asked = {
   kind: "question"
   session: string
   questions: Question[]
+  title?: string
   offered?: Offered
   step?: Step
 }
@@ -428,6 +431,7 @@ export function mapEvent(
         kind: "question",
         session: f.sessionID,
         questions,
+        ...(f.title ? { title: f.title } : {}),
         ...(data.if_whole && (several || questions[0].multiple)
           ? { step }
           : {}),
@@ -610,6 +614,8 @@ export type Sb = {
   topics: Connector
   /** Where the bridge's files go. */
   files: Outlet
+  /** The questions asked here, for a message that waits behind one. */
+  questions: Questions
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
   chat(session: string, on: boolean): Promise<void>
   /** Ends the chat reader of a deleted session and tells the core. */
@@ -632,6 +638,10 @@ export type SbDeps = {
   card?: (session: string, what: CardCommand) => Promise<void>
   /** Runs a chat command, a pick or a follow-up through the guard path the connectors use. */
   command?: (m: Inbound, ch: Connector) => Promise<Outcome | undefined>
+  /** Keeps the message when the session waits on a question; the menu to show then. */
+  hold?: Bridge["holdBehind"]
+  /** Sends what was kept, once no question of the session is open. */
+  release?: (session: string) => Promise<void>
   busy?: (session: string) => boolean
   log: Log
   /** The state directory: where the applied chat events are remembered. */
@@ -715,13 +725,13 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     )
     if (failed) throw failed.err
   }
-  const publish = async (type: string, data: unknown) => {
+  const publish = async (type: string, data: unknown, silent?: boolean) => {
     const { session, final } = data as { session?: string; final?: boolean }
     // asked only when it matters: an older core refuses a marked event
     const o =
       // a notice says it itself, in its data
       type !== "local.opencode.session.notice" &&
-      d.quiet?.(kindOf(type, data)) &&
+      (silent ?? d.quiet?.(kindOf(type, data))) &&
       (await carries("silent_event"))
         ? { silent: true }
         : undefined
@@ -770,19 +780,14 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     now,
     d.log,
   )
-  const plainHost = sbHost(
-    d.actions,
-    remote,
-    open,
-    {
-      dir: d.cfg.sb.filesDir,
-      async tell(session, text) {
-        // direct mode answers a message without a sound
-        await files.notice(session, text, true)
-      },
+  const spool: SbInbound = {
+    dir: d.cfg.sb.filesDir,
+    async tell(session, text) {
+      // direct mode answers a message without a sound
+      await files.notice(session, text, true)
     },
-    (...a) => next(...a),
-  )
+  }
+  const plainHost = sbHost(d.actions, remote, open, spool, (...a) => next(...a))
   const applied = d.dir
     ? await appliedLog(join(d.dir, "sb-applied"))
     : undefined
@@ -793,8 +798,58 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   let last = -Infinity
   let inflight: Promise<void> | undefined
 
+  const questions: Questions = {
+    of: (root) =>
+      open
+        .of(root)
+        .flatMap(([id, o]) =>
+          o.kind === "question"
+            ? [{ id, form: o.step?.form ?? id, session: o.session }]
+            : [],
+        ),
+    closed: (root, id) => closed(root, id),
+    async repost(root) {
+      const all = open.of(root).filter(([, x]) => x.kind === "question")
+      const [id, o] =
+        all.find(([, x]) => x.offered?.session === root) ?? all[0] ?? []
+      if (!id || o?.kind !== "question")
+        return {
+          ok: false,
+          text: "That question was answered meanwhile: send your message again.",
+        }
+      // what could not be answered here when it was asked cannot be now
+      if (o.offered?.session !== root)
+        return {
+          ok: false,
+          text: "This question can only be answered at the Mac. Your message was not sent.",
+        }
+      const step = o.step ?? {
+        form: id,
+        title: o.title ?? "",
+        values: {},
+        at: 0,
+      }
+      try {
+        if ((await next(root, id, o, step, false, true)) === "ok")
+          return {
+            ok: true,
+            text: "Question posted again below. Your message was not sent.",
+          }
+      } catch {
+        return {
+          ok: false,
+          text: "The question could not be posted again. Your message was not sent.",
+        }
+      }
+      return {
+        ok: false,
+        text: "That question was answered meanwhile: send your message again.",
+      }
+    },
+  }
   const closed = async (session: string, id: string, by?: string) => {
     await open.delete(id)
+    if (!questions.of(session).length) await d.release?.(session)
     await traced("answered", session, () => client.answered(session, id, by))
   }
   const ensure = (session: string) => {
@@ -1023,6 +1078,18 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     type: "sb",
     capabilities: { inboundPrompt: true },
     refresh: restatus,
+    heldReleased: async (
+      id: string,
+      {
+        how,
+        text,
+      }: { how: "sent" | "queued" | "steered" | "failed"; text: string },
+    ) => {
+      const menu = chats.end(id)
+      if (!menu) return
+      if (menu.message) await chats.receipt(menu.session, menu.message, how)
+      await files.notice(menu.session, text, true)
+    },
     topicEntries: async () =>
       [...shown].map(([id, s]) => ({
         id,
@@ -1145,6 +1212,38 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
             refused: true,
             reason: "chat_off",
           })
+        if (m.by !== "system:chat") {
+          const typed = (m.typed ?? "").trim()
+          // as direct mode: "!" is dropped, goes past a question and steers
+          if (
+            typed.length > 1 &&
+            typed.startsWith("!") &&
+            m.text.endsWith(m.typed!)
+          )
+            m = {
+              ...m,
+              mode: "steer",
+              text:
+                m.text.slice(0, m.text.length - m.typed!.length) +
+                typed.slice(1).trim(),
+            }
+          // a newer core has already taken the "!" off and says steer
+          else if (m.mode !== "steer") {
+            let got: Awaited<ReturnType<typeof takeFiles>> | undefined
+            const menu = await d.hold?.(session, async () => {
+              got = await takeFiles(spool, session, m.files)
+              return {
+                text: [m.text, ...got.notes].join("\n\n"),
+                files: got.files.length ? got.files : undefined,
+              }
+            })
+            if (menu) {
+              await chats.reply(session, "message", undefined, menu, m.id)
+              await got?.done()
+              return
+            }
+          }
+        }
         await plainHost.message(m)
       } catch (err) {
         if (m.id) await chats.receipt(session, m.id, "failed")
@@ -1166,7 +1265,11 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         )
     },
     async answer(a) {
-      if (await chats.pick(a.session, a.id, a.choice)) return "ok"
+      if (
+        a.by.startsWith("operator:") &&
+        (await chats.pick(a.session, a.id, a.choice))
+      )
+        return "ok"
       const o = open.get(a.id)
       try {
         if (o && !(o.kind === "permission" && a.choice === "reject")) {
@@ -1248,8 +1351,15 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     await open.set(m.data.id as string, session, m.open)
     await publish(m.type, m.data)
   }
-  /** Asks the next step of a form, or the same one again, in place of the one just answered. */
-  const next: Next = async (session, id, o, step, misfit) => {
+  /** Asks the next step of a form, or the same one again, in place of the one just answered unless `keep`. */
+  const next = async (
+    session: string,
+    id: string,
+    o: Asked,
+    step: Step,
+    misfit: boolean,
+    keep = false,
+  ): ReturnType<Next> => {
     const p = (async () => {
       const m = stepFor(
         o,
@@ -1269,7 +1379,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         await open.delete(fresh)
         throw err
       }
-      await open.delete(id)
+      if (!keep) await open.delete(id)
       return "ok"
     })()
     asking.set(
@@ -1305,7 +1415,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         d.log("sb_input_failed", { source })
       }
     },
-    files,
+    files: { ...files, alert: chats.alert },
+    questions,
     async onEvent(ev, root) {
       const m = mapEvent(ev, remote, root, undefined, d.cfg.redact)
       if (m) {
