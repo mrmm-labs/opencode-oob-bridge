@@ -1529,10 +1529,11 @@ export class Bridge {
       })
       .end()
     const project = root?.directory ? basename(root.directory) : "opencode"
-    // Under `sb` the core decides away: what a session asks is kept for the app even while the operator is here.
+    // Under `sb` the core decides away: what a session asks is kept for the app even while the operator is here,
+    // and a failure is told to the core.
     const kept =
       this.cfg.transport === "sb" &&
-      held?.requestID !== undefined &&
+      (held?.requestID !== undefined || held?.kind === "failed") &&
       decision.reason === "present" &&
       !(await this.router.excluded(facts))
     if (!decision.routes && !kept) {
@@ -1571,7 +1572,7 @@ export class Bridge {
       this.cfg.redact.mode === "title"
         ? undefined
         : redact(root?.title ?? "", this.cfg.redact)
-    return { rootID, root, facts, vars, session, to, project, title }
+    return { rootID, root, facts, vars, session, to, project, title, kept }
   }
 
   /**
@@ -3688,6 +3689,7 @@ export class Bridge {
     const kind = failed ? "failed" : "finished"
     const r = await this.routed(sessionID, { kind })
     if (!r) return
+    if (r.kept) return this.tellFailed(r)
     const final = this.joined(sessionID).trim()
     const born = this.createdAt.get(sessionID)
     if (failed && born !== undefined && this.now() - born < UNSTARTED_MS) {
@@ -3702,19 +3704,7 @@ export class Bridge {
         : formatDuration(this.now() - st.started)
     const f = this.fmt(kind, r.vars, r.facts)
     this.record(failed ? "failed" : "finished", r.session.name)
-    // no channel runs here, so the failure goes out as a notice of its own
-    if (
-      failed &&
-      this.outlet &&
-      this.chat.has(r.rootID) &&
-      !this.barred(r) &&
-      !(await this.excluded(r.rootID))
-    )
-      await this.outlet.notice(
-        r.rootID,
-        [f.title, f.message].filter(Boolean).join("\n"),
-        this.silence("failed").silent,
-      )
+    if (failed) await this.tellFailed(r)
     await this.postTurnCard(r, failed, st.started, final)
     await this.dispatch(
       kind,
@@ -3730,6 +3720,23 @@ export class Bridge {
         })),
       }),
       { root: r.rootID },
+    )
+  }
+
+  /** Under `sb` no channel runs here, so a failed turn goes to the core as a notice, with chat on or off. */
+  private async tellFailed(r: Routed): Promise<void> {
+    if (
+      !this.outlet ||
+      topicOptions(this.cfg.channels).notify?.failed === false ||
+      this.barred(r) ||
+      (await this.excluded(r.rootID))
+    )
+      return
+    const f = this.fmt("failed", r.vars, r.facts)
+    await this.outlet.notice(
+      r.rootID,
+      [f.title, f.message].filter(Boolean).join("\n"),
+      this.silence("failed").silent,
     )
   }
 
