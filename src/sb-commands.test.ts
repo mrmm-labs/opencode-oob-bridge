@@ -158,7 +158,10 @@ async function rig(
         published.push([type.slice(15), data])
         if (o?.silent) silent.push(data.id)
       },
-      answered: async () => {},
+      answered: async () => {
+        if (state.refuse === "question.answered")
+          throw new Error("core is down")
+      },
       view: async () => [],
       stop: async () => {},
     }),
@@ -1630,5 +1633,73 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     assert.deepEqual(prompts(r), [])
     await closed(r, "frm_2")
     assert.equal(prompts(r).length, 1)
+  })
+
+  it("a held message outlives the ten minutes of a menu, and other menus", async () => {
+    let t = 1_000_000
+    const late = async () => {
+      const r = await rig({ now: () => t })
+      await ask(r)
+      await say(r, "hello")
+      const menu = last(r)
+      t += 11 * 60_000
+      for (let i = 0; i < 101; i++) await r.send("agent")
+      return { r, menu }
+    }
+    const skip = await late()
+    await skip.r.tap(skip.menu, SKIP)
+    await closed(skip.r)
+    assert.deepEqual(prompts(skip.r), [])
+
+    const kept = await late()
+    await closed(kept.r)
+    assert.deepEqual(prompts(kept.r), [["root", "hello", "queue"]])
+  })
+
+  it("Answer sends the message when the question is gone and the core does not take that it closed", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "hello")
+    r.state.gone = true
+    r.state.refuse = "question.answered"
+    const { reply } = await r.tap(last(r), ANSWER)
+    assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
+    assert.match(reply!.text, /your message was sent/)
+  })
+
+  it("Answer shows the question the chat can answer, when an older one is for the Mac", async () => {
+    const r = await rig()
+    r.state.features = ["if_whole"]
+    await ask(r, "frm_1", true)
+    await ask(r, "frm_2")
+    await say(r, "hello")
+    const { reply } = await r.tap(last(r), ANSWER)
+    assert.equal(reply!.ok, true)
+    assert.equal(asked(r).length, 3)
+  })
+
+  it("cuts no text for a ! that the message does not end with", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "! go on (sent from a phone)", { typed: "! go on" })
+    assert.deepEqual(prompts(r), [])
+    await r.tap(last(r), SEND)
+    assert.deepEqual(prompts(r), [
+      ["root", "! go on (sent from a phone)", "steer"],
+    ])
+  })
+
+  it("text typed as a reply to the menu is a message of its own, held too", async () => {
+    const r = await rig()
+    await ask(r)
+    await say(r, "first")
+    await say(r, "second", { id: "msg_2", reply_to: last(r).id })
+    assert.equal(r.replies().length, 2)
+    assert.deepEqual(receipts(r), [])
+    await closed(r)
+    assert.deepEqual(
+      prompts(r).map(([, text]) => text),
+      ["first", "second"],
+    )
   })
 })
