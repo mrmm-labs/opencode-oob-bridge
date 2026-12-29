@@ -1153,8 +1153,9 @@ channels, and it runs what the core sends back.
 - A chat can deny a permission (not with `permissions.remote` at `off`). Anything more needs a core that lists
   `if_whole` among its `features`, and the session's chat on; the core then shows the buttons only when its message
   holds the whole request:
-  - a question: one of its options, or a typed answer of at most 200 characters when it takes one. Several fields are
-    asked one after the other; several choices are typed as their numbers;
+  - a question: one of its options, or a typed answer when it takes one, of at most 4096 characters if the core
+    lists `long_answer` and its module exports `LONG_ANSWER`, and of at most 200 otherwise. Several fields are asked one
+    after the other; several choices are typed as their numbers;
   - a permission: allow once with `permissions.remote` at `once` or `all`; **Always** only with `all`, and only when
     the patterns it would keep allowing are sent along.
 - These stay at the Mac, and the message says why: an `edit` (its diff is not shown, so the Mini App can only deny it
