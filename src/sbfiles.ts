@@ -36,7 +36,7 @@ function safeName(raw: string): string {
   return stem.join("") + ext
 }
 
-export function sbFiles(d: Deps): Outlet {
+export function sbFiles(d: Deps): Omit<Outlet, "alert"> {
   /** Never throws and never logs a name or an error text: a file system error carries the path. */
   const send = async (session: string, parts: Part[], caption: string) => {
     if (!d.dir || parts.some((p) => p.data.length === 0)) return false

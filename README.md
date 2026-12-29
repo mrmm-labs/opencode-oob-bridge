@@ -1221,7 +1221,13 @@ channels, and it runs what the core sends back.
   is named in the text to be typed. `/interrupt` and `/undo` ask first. A command the core marks as typed in the
   forum's General topic is answered there, each step of a menu too. This needs a core whose OpenCode
   bridge module passes every command, the card-tap flag and the message id to the bridge.
-- What became of a `/resume`, a stuck session (it names `/resume`, there is no button), its waking on its own and the
+- A stuck session is said with a **▶ Resume** button, behind the same checks as `/resume`. With no `resume` in the host the
+  line names `/resume` instead. The button works until it is used, a newer alert replaces it or the bridge restarts.
+- A plain message to a session with an open question is held as in `direct`, with **Answer**, **Skip** and **Send anyway**.
+  It is sent once the last question closes, unless you skipped it. **Answer** posts the question again only if the chat could
+  answer it the first time. A message that starts with `!` (the `!` is dropped) is steered in at once. Held messages are in
+  memory only: a restart loses them.
+- What became of a `/resume`, the waking of a stuck session on its own and the
   night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
   no session and are not sent.
 - `/trace` lists what the core handed over and what was published to it, without the reports of TUI input and the partial texts of a

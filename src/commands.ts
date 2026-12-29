@@ -492,7 +492,7 @@ export class Commands {
     )
   }
 
-  private async gate(root: string, info: Info): Promise<Outcome | undefined> {
+  async gate(root: string, info: Info): Promise<Outcome | undefined> {
     if (!this.d.chatEnabled(root))
       return this.done(
         info,
