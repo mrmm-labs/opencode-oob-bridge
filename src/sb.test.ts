@@ -959,7 +959,9 @@ function assertFits(type: string, data: Record<string, any>) {
     str(data.text, 4000, "text")
     if ("title" in data) str(data.title, 200, "title")
     if (!w) return
-    only(w, ["options", "free_text"])
+    only(w, ["options", "free_text", "long_answer"])
+    if ("long_answer" in w)
+      assert.deepEqual([w.long_answer, w.free_text], [true, true])
     assert.ok(Object.keys(w).length > 0)
     if ("options" in w) {
       list(w.options, 12, 200, "if_whole.options")
@@ -996,6 +998,8 @@ describe("answers of what the chat showed whole", () => {
   type Over = {
     remote?: "off" | "once" | "all"
     state?: () => Promise<unknown>
+    /** The longest answer the module takes, as a newer one says it. */
+    module?: number
     dir?: string
     chats?: () => string[]
     excluded?: (s: string, asked?: boolean) => Promise<boolean>
@@ -1006,7 +1010,10 @@ describe("answers of what the chat showed whole", () => {
     const { actions, calls } = fakeHost()
     const { mod, f } = fakeModule()
     const state = o.state ?? (async () => ({ features: ["if_whole"] }))
-    ;(mod as { socketCore: unknown }).socketCore = () => ({ state })
+    Object.assign(mod, {
+      socketCore: () => ({ state }),
+      LONG_ANSWER: o.module,
+    })
     const cfg = parseConfig({
       ...CH,
       transport: "sb",
@@ -1483,5 +1490,64 @@ describe("answers of what the chat showed whole", () => {
     assert.equal(r.notices().at(-1), `${NOTE}it is over 200 characters`)
     assert.deepEqual(r.calls, [])
     assert.equal(await r.answer("f4", "x".repeat(200)), "ok")
+  })
+
+  const LONG = {
+    state: async () => ({ features: ["if_whole", "long_answer"] }),
+    module: 4096,
+  }
+
+  it("sb if_whole: a long answer", async () => {
+    const r = await rig(LONG)
+    const typed = "x".repeat(4096)
+    assert.deepEqual((await r.question("f1")).if_whole, {
+      options: ["red", "blue"],
+      free_text: true,
+      long_answer: true,
+    })
+    await assert.rejects(r.answer("f1", typed + "x"), refused)
+    assert.equal(r.notices().at(-1), `${NOTE}it is over 4096 characters`)
+    assert.equal(await r.answer("f1", typed), "ok")
+    assert.deepEqual(r.calls, [["replyForm", "root", "f1", { q: typed }]])
+
+    // each field of several
+    await r.question("f2", {}, [
+      { key: "q2", type: "string", title: "Why", custom: true, options: [] },
+    ])
+    const id = () => (r.f.published.at(-1)![1] as { id: string }).id
+    assert.equal(await r.answer(id(), typed), "ok")
+    assert.equal(await r.answer(id(), typed), "ok")
+    assert.deepEqual(r.calls.at(-1), [
+      "replyForm",
+      "root",
+      "f2",
+      { q: typed, q2: typed },
+    ])
+
+    // only where a typed answer is taken, and never for a permission
+    assert.deepEqual((await r.question("f3", { custom: false })).if_whole, {
+      options: ["red", "blue"],
+    })
+    await assert.rejects(r.answer("f3", "x".repeat(201)), refused)
+    assert.equal(r.notices().at(-1), `${NOTE}it is over 200 characters`)
+    await r.permission("p1")
+    await assert.rejects(r.answer("p1", "x".repeat(201)), refused)
+    assert.equal(r.calls.length, 2)
+  })
+
+  it("sb if_whole: a long answer, an older core", async () => {
+    for (const o of [
+      { ...LONG, state: undefined },
+      { ...LONG, module: undefined },
+    ]) {
+      const r = await rig(o)
+      assert.deepEqual((await r.question("f1")).if_whole, {
+        options: ["red", "blue"],
+        free_text: true,
+      })
+      await assert.rejects(r.answer("f1", "x".repeat(201)), refused)
+      assert.equal(r.notices().at(-1), `${NOTE}it is over 200 characters`)
+      assert.deepEqual(r.calls, [])
+    }
   })
 })
