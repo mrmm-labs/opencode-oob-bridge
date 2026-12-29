@@ -2876,7 +2876,7 @@ export class Bridge {
     const held = await message()
     // looked up last: it may have been answered during the wait
     const open = new Set(this.questions.of(root).map((q) => q.form)).size
-    return open ? this.commands.hold(root, held, open) : undefined
+    return open ? this.commands.hold(root, held, open, Infinity) : undefined
   }
 
   private statusSink?: (s: StatusReport) => Promise<void>
