@@ -237,8 +237,22 @@ const CASES: Record<string, Record<string, Case>> = {
     "question, not the operator": {
       run: (r) => answer(r, "f1", "red", "system:chat"),
     },
+    // as direct mode: only a permission needs chat on
     "question, chat is off": {
+      takes: true,
       before: off,
+      run: (r) => answer(r, "f1", "red"),
+    },
+    "question, chat is off, not offered": {
+      before: off,
+      run: (r) => answer(r, "f1", "green"),
+    },
+    "question, chat is off, not the operator": {
+      before: off,
+      run: (r) => answer(r, "f1", "red", "system:chat"),
+    },
+    "question, blocked by chat.deny": {
+      before: ops,
       run: (r) => answer(r, "f1", "red"),
     },
     "question, the host failed": {
@@ -248,6 +262,15 @@ const CASES: Record<string, Record<string, Case>> = {
     "permission taken": { takes: true, run: (r) => answer(r, "p1", "once") },
     "permission rejected": {
       takes: true,
+      run: (r) => answer(r, "p1", "reject"),
+    },
+    "permission, chat is off": {
+      before: off,
+      run: (r) => answer(r, "p1", "once"),
+    },
+    "permission rejected, chat is off": {
+      takes: true,
+      before: off,
       run: (r) => answer(r, "p1", "reject"),
     },
     "permission, not offered": { run: (r) => answer(r, "p1", "always") },
