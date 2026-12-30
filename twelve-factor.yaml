@@ -96,6 +96,7 @@ exceptions:
       factor: 2,
       covers:
         [
+          "src/approval-line.ts: runs command",
           "src/routing.ts: runs cmd",
           "src/station.ts: runs bin",
           "src/token.ts: runs cmd",

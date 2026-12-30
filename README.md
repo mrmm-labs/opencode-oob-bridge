@@ -1275,6 +1275,11 @@ channels, and it runs what the core sends back.
 - What became of a `/resume`, the waking of a stuck session on its own and the
   night's notes go out as a line in the session's topic, only with chat on. The digests and the routing line belong to
   no session and are not sent.
+- With `sb.switchboard` set to the absolute path of the `switchboard` command, a session whose Switchboard access
+  request waits says so in its topic (what is asked, and a button to the approvals page; a core without
+  `notice_link` shows no line). The same line is edited to approved, refused or expired, and the session is woken
+  once, also when its turn had ended, unless it read the decision itself. Requests still waiting are followed again
+  after a restart.
 - `/trace` lists what the core handed over and what was published to it, without the reports of TUI input and the partial texts of a
   reply that went out (a failed one is listed).
 - Files go out when `sb.filesDir` (an absolute path: the spool directory the core's plugin uploads

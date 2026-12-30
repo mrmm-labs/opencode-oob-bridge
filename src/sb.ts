@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 
+import { approvalLines, readWith } from "./approval-line.ts"
 import {
   questionBody,
   toQuestions,
@@ -632,6 +633,8 @@ export type Sb = {
   files: Outlet
   /** The questions asked here, for a message that waits behind one. */
   questions: Questions
+  /** A tool call ended: an access request of Switchboard that still waits is followed from here. */
+  toolDone(tool: string, session: string, result: unknown): Promise<void>
   /** Tells the core chat is on or off for a session (the core persists it, with an expiry). */
   chat(session: string, on: boolean): Promise<void>
   /** Ends the chat reader of a deleted session and tells the core. */
@@ -659,6 +662,10 @@ export type SbDeps = {
   /** Sends what was kept, once no question of the session is open. */
   release?: (session: string) => Promise<void>
   busy?: (session: string) => boolean
+  /** Wakes a session with a fixed sentence, once its access request is decided. */
+  wake?: (session: string, text: string) => Promise<void>
+  /** The session whose topic a subagent speaks in. */
+  root?: (session: string) => string
   /** How a message reaches a busy session: its own choice, or `chat.delivery`. */
   delivery?: (session: string) => Message["mode"]
   log: Log
@@ -985,6 +992,27 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     )
     return p
   }
+  const command = d.cfg.sb.switchboard
+  const waits =
+    command && d.wake
+      ? approvalLines({
+          read: readWith(command),
+          async line(session, data) {
+            const topic = d.root?.(session) ?? session
+            if ((await silent(topic)) || !(await carries("notice_link"))) return
+            await publish("local.opencode.session.notice", {
+              ...data,
+              session: topic,
+              silent: true,
+            })
+          },
+          wake: d.wake,
+          busy: (session) => d.busy?.(session) ?? false,
+          file: d.dir ? join(d.dir, "sb-approvals.json") : undefined,
+          log: d.log,
+        })
+      : undefined
+  void waits?.resume()
   const report = (t: TurnReport) =>
     inOrder(t.session, async () => {
       // The session may be turned off while its turn runs or its text waits here.
@@ -1470,9 +1498,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         if (key === id || (o.kind === "question" && o.step?.form === id))
           await closed(session, key)
     },
+    toolDone: async (tool, session, result) =>
+      waits?.seen(tool, session, result),
     lines: () => viewed,
     refresh,
     async stop() {
+      waits?.stop()
       cancel()
       await Promise.all([...readers.values()].map((r) => r.stop()))
       await client.stop()
