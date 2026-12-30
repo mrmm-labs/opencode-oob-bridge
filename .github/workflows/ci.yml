@@ -45,6 +45,18 @@ jobs:
       - uses: jdx/mise-action@v2
       - run: mise run test
 
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise run build
+      - name: Install the packed archive as the README says
+        run: node scripts/smoke-install.mjs "$(npm pack --silent)"
+      - name: Install the published release as the README says
+        run: node scripts/smoke-install.mjs
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
