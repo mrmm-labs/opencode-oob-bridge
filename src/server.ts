@@ -677,6 +677,15 @@ async function boot(
     hold: (s, message) => bridge.holdBehind(s, message),
     release: (s) => bridge.releaseHeld(s),
     busy: (s) => host.busy(s),
+    root: (s) => host.root(s),
+    wake: async (sessionID, text) => {
+      await ctx.session.synthetic({
+        sessionID,
+        text,
+        description: "Access request decided",
+        resume: true,
+      })
+    },
     delivery: (s) => bridge.delivery(s),
     log,
     dir,
@@ -861,6 +870,7 @@ type Member = {
   ctx: Context
   reg?: Registration
   tool?: { dispose(): Promise<void> }
+  hook?: { dispose(): Promise<void> }
 }
 
 type Held = Extract<Lock, { held: true }>
@@ -1006,6 +1016,29 @@ class Hub {
         log("tool_register_error", { message: err.message })
         return undefined
       })
+    member.hook = await (
+      ctx as unknown as {
+        tool?: {
+          hook?: (
+            name: "execute.after",
+            fn: (e: {
+              tool: string
+              sessionID: string
+              status: string
+              result?: unknown
+            }) => void,
+          ) => Promise<{ dispose(): Promise<void> }>
+        }
+      }
+    ).tool
+      ?.hook?.("execute.after", (e) => {
+        if (e.status === "completed")
+          void this.running?.control.sb?.toolDone(e.tool, e.sessionID, e.result)
+      })
+      .catch((err: Error) => {
+        log("tool_hook_error", { message: err.message })
+        return undefined
+      })
     await this.serial(() => this.elect())
     return () => this.leave(member)
   }
@@ -1065,6 +1098,7 @@ class Hub {
       if (!this.members.delete(member)) return
       await member.reg?.dispose().catch(() => {})
       await member.tool?.dispose().catch(() => {})
+      await member.hook?.dispose().catch(() => {})
       if (this.owner === member) {
         await this.running?.stop()
         this.running = undefined

@@ -167,7 +167,13 @@ export class Control {
   /** The relay link, when `link.url` is set and the server has started it. */
   link: { status(): LinkStatus } | undefined
   /** The message-core transport's lines; set under `transport: "sb"`. A read asks for a fresh view, the answer is the last one. */
-  sb: { lines(): string[]; refresh(): Promise<void> } | undefined
+  sb:
+    | {
+        lines(): string[]
+        refresh(): Promise<void>
+        toolDone(tool: string, session: string, result: unknown): Promise<void>
+      }
+    | undefined
   /** The approvals service, once the server has started it. */
   approvals: ApprovalService | undefined
 

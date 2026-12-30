@@ -37,6 +37,7 @@ async function rig(
     now?: () => number
     messages?: Record<string, unknown>
     filesDir?: string
+    switchboard?: string
   } = {},
 ) {
   const cfg = parseConfig({
@@ -57,6 +58,7 @@ async function rig(
       module: "/m.ts",
       socketDir: "/s",
       ...(more.filesDir && { filesDir: more.filesDir }),
+      ...(more.switchboard && { switchboard: more.switchboard }),
     },
   }) as Config
   const state = {
@@ -185,6 +187,8 @@ async function rig(
     quiet: (kind) => bridge.quietFor(kind),
     busy: (s) => host.busy(s),
     delivery: (s) => bridge.delivery(s),
+    root: (s) => host.root(s),
+    wake: async (s, text) => note("woke", s, text),
     chats: () => bridge.chatSessions(),
     log: (event) => void logs.push(event),
     load: async () => mod,
@@ -1755,5 +1759,45 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
       prompts(r).map(([, text]) => text),
       ["first", "second"],
     )
+  })
+})
+
+describe("bridge: an access request that waits", () => {
+  it("says so in the topic of the root session, then wakes the asker once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sb-wait-"))
+    const cli = join(dir, "switchboard")
+    const url = "https://sb.example/operator/v2/#/approvals/rq_1"
+    // stands for `switchboard api lease.get`: pending until the file is there
+    await writeFile(
+      cli,
+      `#!/bin/sh
+if [ -f "${dir}/decided" ]; then r='{"state":"active"}'
+else r='{"state":"pending","class":"api.read","target":"linear","level":2,"url":"${url}"}'; fi
+case "$3" in *'"wait_seconds":0'*) ;; *) while [ ! -f "${dir}/decided" ]; do sleep 0.05; done; r='{"state":"active"}';; esac
+printf '{"ok":true,"result":%s}' "$r"
+`,
+      { mode: 0o700 },
+    )
+    const r = await rig({ switchboard: cli })
+    r.state.features = ["notice_link"]
+    const said = () =>
+      r.published.filter(([t]) => t === "session.notice").map(([, d]) => d)
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 200 && !ok(); i++) await sleep(25)
+      assert.ok(ok())
+    }
+    await r.sb.toolDone("switchboard_sb_access_request", "sub", {
+      content: [
+        { type: "text", text: '{"state":"pending","request_id":"rq_1"}' },
+      ],
+    })
+    await until(() => said().length === 1)
+    assert.deepEqual([said()[0]!.session, said()[0]!.link], ["root", url])
+    await writeFile(join(dir, "decided"), "")
+    await until(() => r.did.some(([w]) => w === "woke"))
+    assert.equal(said()[1]!.replaces, "rq_1")
+    const woke = r.did.filter(([w]) => w === "woke")
+    assert.deepEqual([woke.length, woke[0]![1]], [1, "sub"])
+    await r.sb.stop()
   })
 })
