@@ -86,7 +86,7 @@ After an upgrade the files on disk change at once, but the server and each TUI k
 
 ## Install
 
-Needs OpenCode 2 and Node 24 to build.
+Needs OpenCode 2.
 
 Needs `sqlite3` (the command-line program, with `-json`) on the `PATH` of the OpenCode server. The
 bridge asks it, read-only, which sessions are suspended with messages waiting. Without it a
@@ -106,16 +106,53 @@ A checkout needs `git` on the `PATH` of OpenCode. The bridge asks it which commi
 `git unknown` next to the installed version, and each cause is logged once as `probe_failed`.
 Everything else works. An installed copy without a `.git` does not use it.
 
+Set `VERSION` to the newest [release](https://github.com/mrmm-labs/opencode-oob-bridge/releases/latest), without the `v`. This
+downloads the release archive, checks it and installs it. It needs `npm`, and nothing is built:
+
+```sh
+VERSION=0.59.0
+DIR="$HOME/.local/share/opencode-plugins"
+NAME="opencode-oob-bridge-$VERSION.tgz"
+URL="https://github.com/mrmm-labs/opencode-oob-bridge/releases/download/v$VERSION"
+
+mkdir -p "$DIR" && cd "$DIR" &&
+  curl -fLO "$URL/$NAME" &&
+  curl -fLO "$URL/$NAME.sha256" &&
+  shasum -a 256 -c "$NAME.sha256" &&
+  npm install --prefix "$DIR" --ignore-scripts "./$NAME"
+```
+
+`shasum` must print `OK`, or the install stops there. Then add the folder to `plugins` in
+`~/.config/opencode/opencode.json`, as an absolute path:
+
+```json
+{
+  "plugins": [
+    "/home/you/.local/share/opencode-plugins/node_modules/opencode-oob-bridge"
+  ]
+}
+```
+
+If the bridge was in `~/.config/opencode/plugins/` before, move that folder away first, so it does not
+load twice.
+
+Then copy [`oob-bridge.example.jsonc`](oob-bridge.example.jsonc) from that folder to
+`~/.config/opencode/oob-bridge.jsonc` and restart OpenCode. **Without a config file the plugin does
+nothing and opens no connection.**
+
+To upgrade, run the same commands with the new version and restart OpenCode. To go back, use the older
+version. The path and the config file stay as they are.
+
+### From a checkout
+
+Needs Node 24.
+
 ```sh
 mise install && mise run build   # or: pnpm install && pnpm run build
 ```
 
 Put the folder in `~/.config/opencode/plugins/`, where OpenCode loads plugins from (OpenCode 2 loads a
 directory through its `index.js`, and its TUI through `tui.tsx`).
-
-Then copy [`oob-bridge.example.jsonc`](oob-bridge.example.jsonc) to
-`~/.config/opencode/oob-bridge.jsonc` and restart OpenCode. **Without a config file the plugin does
-nothing and opens no connection.**
 
 ### Checking the installed files
 
