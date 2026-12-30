@@ -11,7 +11,7 @@ import { fakeServer, noService } from "./fake-server.test-util.ts"
 import plugin from "./index.ts"
 import { formRelay } from "./remote.ts"
 import { RPC_ID, type Snapshot } from "./rpc.ts"
-import { startServer, timings } from "./server.ts"
+import { serverHost, startServer, timings } from "./server.ts"
 import { TimedOut, withTimeout } from "./util.ts"
 
 async function withEnv<T>(
@@ -563,5 +563,31 @@ describe("the server half", () => {
     assert.equal((await status(server)).owner.pid, process.pid)
     await stop!()
     await t.n.close()
+  })
+})
+
+describe("server host: models", () => {
+  it("names a model by its id, so a Fast tier is not the same model twice", async () => {
+    const model = (id: string, name: string) => ({
+      providerID: "p",
+      id,
+      modelID: "m",
+      name,
+      enabled: true,
+      status: "active",
+      variants: [],
+    })
+    const ctx = {
+      model: {
+        list: async () => ({
+          data: [model("m", "M"), model("m-fast", "M Fast")],
+        }),
+      },
+    } as unknown as Parameters<typeof serverHost>[0]
+    const host = serverHost(ctx, {} as never, async () => {})
+    assert.deepEqual(
+      (await host.models()).map((m) => m.ref),
+      ["p/m", "p/m-fast"],
+    )
   })
 })

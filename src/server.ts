@@ -434,7 +434,7 @@ export function serverHost(
     models: async () =>
       list<{
         providerID: string
-        modelID: string
+        id: string
         name: string
         enabled: boolean
         status: string
@@ -448,7 +448,8 @@ export function serverHost(
             (m.type === undefined || m.type === "chat"),
         )
         .map((m) => ({
-          ref: m.providerID + "/" + m.modelID,
+          // `id`, not `modelID`: a Fast tier shares the upstream model of its base
+          ref: m.providerID + "/" + m.id,
           name: m.name,
           variants: m.variants.map((v) => v.id),
         })),

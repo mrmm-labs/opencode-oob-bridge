@@ -523,7 +523,13 @@ export class Commands {
     return {
       ok: true,
       text: title,
-      menu: { id, choices, ...(extra.owner ? { owner: true } : {}) },
+      menu: {
+        id,
+        choices,
+        ...(extra.owner ? { owner: true } : {}),
+        // a model list is long: a few, then the rest
+        ...(kind === "model" || kind === "new-model" ? { first: 6 } : {}),
+      },
     }
   }
 

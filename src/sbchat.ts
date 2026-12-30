@@ -14,6 +14,7 @@ export const SESSIONLESS = "link"
 
 const CARD = new Set(["diff", "continue", "qa", "update", "stop"])
 const MAX_OPTIONS = 12
+const MORE = "More…"
 const MAX_OPTION = 200
 const MAX_TEXT = 4000
 const MAX_ARGS = 4000
@@ -31,6 +32,10 @@ type Menu = {
   kind: "pick" | "reply" | "alert"
   /** The offered label to the value the command knows. */
   choices: Map<string, string>
+  /** The id of the command's own menu, where this one shows a later page of it. */
+  token?: string
+  /** Publishes the page after this one. */
+  more?: () => Promise<void>
   /** The chat message a menu holds back, for its receipt. */
   message?: string
 }
@@ -75,13 +80,15 @@ export function sbChat(d: ChatDeps) {
     place: Place,
     out: Outcome | undefined,
     message?: string,
+    from = 0,
   ) => {
     out ??= { ok: false, text: "This command does not run here." }
     // no topic links here: the session is named
     let text = out.text.replace(/\{topic:([^}]*)\}/g, "$1")
     let options: string[] | undefined
     let freeText = false
-    const id = out.menu?.id ?? out.ask?.id ?? randomUUID()
+    const token = out.menu?.id ?? out.ask?.id ?? randomUUID()
+    const id = from ? randomUUID() : token
     if (out.menu) {
       const { choices } = out.menu
       const twice = (l: string) =>
@@ -95,13 +102,25 @@ export function sbChat(d: ChatDeps) {
           c.value,
         ]),
       )
-      if (offered.size <= MAX_OPTIONS) options = [...offered.keys()]
-      else {
-        // too many for buttons: named here, and a typed reply picks one
+      const all = [...offered]
+      const first = (!from && out.menu.first) || MAX_OPTIONS
+      const room = from ? MAX_OPTIONS : first
+      const paged = all.length - from > room
+      const shown = all.slice(
+        from,
+        paged ? from + Math.min(room, MAX_OPTIONS - 1) : undefined,
+      )
+      options = shown.map(([label]) => label)
+      if (paged) {
+        options.push(MORE)
+        offered.set(MORE, MORE)
+      }
+      // a typed value picks one too, whichever page shows it
+      if (paged || from) {
         freeText = true
-        text += `\n\nReply with one of these, or send /${command} <value>:\n${choices.map((c) => c.value).join("\n")}`
         for (const c of choices) offered.set(c.value, c.value)
       }
+      const next = from + shown.length
       keep(id, {
         session,
         place,
@@ -109,6 +128,10 @@ export function sbChat(d: ChatDeps) {
         kind: "pick",
         choices: offered,
         message,
+        token,
+        ...(paged && {
+          more: () => reply(session, command, place, out, message, next),
+        }),
       })
     } else if (out.ask) {
       freeText = true
@@ -143,6 +166,7 @@ export function sbChat(d: ChatDeps) {
 
   /** Runs a pick or a typed follow-up of a reply this process sent. */
   const follow = async (id: string, menu: Menu, value: string) => {
+    if (value === MORE && menu.more) return menu.more()
     // a value that was not offered is refused, and the menu stays
     if (menu.kind === "reply" || [...menu.choices.values()].includes(value))
       menus.delete(id)
@@ -150,7 +174,10 @@ export function sbChat(d: ChatDeps) {
       menu.session,
       menu.command,
       menu.place,
-      await d.run(inbound(menu.session, menu.kind, value, id), d.ch),
+      await d.run(
+        inbound(menu.session, menu.kind, value, menu.token ?? id),
+        d.ch,
+      ),
     )
   }
 
