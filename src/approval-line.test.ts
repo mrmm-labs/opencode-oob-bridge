@@ -91,6 +91,17 @@ test("asked, then approved, refused or expired: one line, edited, one wake", asy
   }
 })
 
+test("a lease that already ended is not reported as approved", async () => {
+  for (const state of ["expired", "released", "revoked"]) {
+    const g = rig()
+    g.views.set("rq_a1", pending("rq_a1"))
+    await g.ask("rq_a1")
+    await g.decide("rq_a1", { state })
+    assert.match(String(g.lines[1]!.text), /Ended/)
+    assert.match(g.woken[0]![1], /rq_a1 is ended.*do not ask/i)
+  }
+})
+
 test("two requests at once each keep their own line and wake", async () => {
   const g = rig()
   g.views.set("rq_a1", pending("rq_a1"))

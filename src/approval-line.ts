@@ -81,19 +81,22 @@ const clean = (s: unknown) =>
     .slice(0, 200)
 
 const outcome = (v: View) =>
-  v.state !== "denied"
+  v.state === "active"
     ? "approved"
-    : v.reason === "approval_timeout"
-      ? "expired"
-      : v.reason === "approval_declined"
-        ? "refused"
-        : "not granted"
+    : v.state !== "denied"
+      ? "ended"
+      : v.reason === "approval_timeout"
+        ? "expired"
+        : v.reason === "approval_declined"
+          ? "refused"
+          : "not granted"
 
 const MARK: Record<string, string> = {
   approved: "✅ Approved",
   refused: "⛔ Refused",
   expired: "⌛ Expired",
   "not granted": "⛔ Not granted",
+  ended: "⌛ Ended",
 }
 
 export function approvalLines(d: LineDeps) {
