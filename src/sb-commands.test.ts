@@ -27,6 +27,7 @@ type Reply = {
 async function rig(
   more: {
     agents?: number
+    models?: number
     label?: string
     id?: string
     channels?: Connector[]
@@ -81,7 +82,7 @@ async function rig(
   }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
-  const models = Array.from({ length: 2 }, (_, i) => ({
+  const models = Array.from({ length: more.models ?? 2 }, (_, i) => ({
     ref: `p/m${i}`,
     name: `Model ${i}`,
     variants: ["high"],
@@ -792,21 +793,45 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     assert.equal(r.bridge.watchOf("root").mode, "auto")
   })
 
-  it("names a long list in the text instead of cutting it", async () => {
-    const r = await rig({ agents: 12 })
+  it("puts a long list behind More, with no line to type", async () => {
+    const r = await rig({ agents: 24 })
     const menu = (await r.send("agent"))!
-    assert.equal(menu.options, undefined)
-    assert.match(menu.text, /\/agent[\s\S]*\ba11\b/)
-    assert.equal(menu.free_text, true)
-    await r.host.message({
-      session: "root",
-      text: "a11",
-      reply_to: menu.id,
-      by: r.by,
-      files: [],
-      mode: "queue",
-    })
-    assert.deepEqual(r.did, [["agent", "root", "a11"]])
+    assert.equal(menu.options!.length, 12)
+    assert.equal(menu.options!.at(-1), "More…")
+    assert.doesNotMatch(menu.text, /Reply with|\/agent/)
+    const second = (await r.tap(menu, "More…")).reply!
+    assert.equal(second.text, menu.text)
+    assert.equal(second.options!.length, 12)
+    const last = (await r.tap(second, "More…")).reply!
+    assert.ok(!last.options!.includes("More…"))
+    assert.equal((await r.tap(last, "Agent 23")).reply!.ok, true)
+    assert.deepEqual(r.did, [["agent", "root", "a23"]])
+  })
+
+  it("offers default, a few models and the rest at /new's model step", async () => {
+    const r = await rig({ models: 12 })
+    const step = async (
+      of: Awaited<ReturnType<typeof r.send>>,
+      label: string,
+    ) => (await r.tap(of!, label, "link")).reply!
+    await r.host.command({ session: "link", name: "new", args: [], by: r.by })
+    const projects = r.published
+      .filter(([t]) => t === "command.reply")
+      .at(-1)![1] as NonNullable<Awaited<ReturnType<typeof r.send>>>
+    const agents = await step(projects, projects.options![0]!)
+    const first = await step(agents, agents.options![0]!)
+    assert.deepEqual(first.options, [
+      "default (OpenCode's own)",
+      ...[0, 1, 2, 3, 4].map((i) => `Model ${i}`),
+      "More…",
+    ])
+    assert.doesNotMatch(first.text, /Reply with|\/new/)
+    const rest = await step(first, "More…")
+    assert.deepEqual(
+      rest.options,
+      [5, 6, 7, 8, 9, 10, 11].map((i) => `Model ${i}`),
+    )
+    assert.match((await step(rest, "Model 11")).text, /prompt for shop/)
   })
 
   it("answers where the command was typed, each step of it, and sets no place of its own", async () => {
@@ -1076,10 +1101,11 @@ describe("bridge: sb commands go through the direct-mode guards", () => {
     const { reply } = await r.tap(menu, label)
     assert.equal(reply!.ok, true)
     assert.ok(!reply!.text.includes(secret), "the reply holds it")
-    // a long list is named in the text
-    const long = (await (await rig({ agents: 20, id: secret })).send("agent"))!
-    assert.match(long.text, /a19/)
-    assert.ok(!long.text.includes(secret), "the text holds it")
+    // nor does a later page of a long list
+    const many = await rig({ agents: 20, label: `Build ${secret}` })
+    const page = (await many.send("agent"))!
+    const next = (await many.tap(page, "More…")).reply!
+    assert.ok(!JSON.stringify([page, next]).includes(secret), "a page holds it")
   })
 
   it("shows the status card again and lists the topics it keeps", async () => {

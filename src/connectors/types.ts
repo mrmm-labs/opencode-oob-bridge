@@ -255,6 +255,8 @@ export type Menu = {
   owner?: boolean
   id: string
   choices: Array<{ label: string; value: string; current?: boolean }>
+  /** Where buttons are paged (sb): how many the first page shows. */
+  first?: number
 }
 
 export type Outcome = {
