@@ -81,8 +81,11 @@ import {
 import {
   isFinal,
   lastLine,
+  led,
   renderSub,
+  roleIcon,
   subDescription,
+  toolLine,
   type SubStatus,
 } from "./subcards.ts"
 import { traces } from "./trace.ts"
@@ -302,9 +305,16 @@ export type BridgeEvent =
       type:
         | "session.execution.started"
         | "session.execution.succeeded"
-        | "session.execution.failed"
         | "session.execution.interrupted"
       data: { sessionID: string }
+    }
+  | {
+      type: "session.execution.failed"
+      data: { sessionID: string; error?: { message?: string } }
+    }
+  | {
+      type: "session.tool.input.started"
+      data: { sessionID: string; name: string }
     }
   | { type: "session.renamed"; data: { sessionID: string; title: string } }
   | {
@@ -443,6 +453,8 @@ const TOPIC_TICK_MS = 10_000
 const SUB_DEBOUNCE_MS = 2_000
 /** Least time between two edits of one subagent card. */
 const SUB_GAP_MS = 8_000
+/** How often a card the core did not take is sent again by itself; the next change of the card tries anyway. */
+const SUB_SB_TRIES = 5
 /** A card that could not be made (no topic of its own) is tried again no sooner than this. */
 const SUB_RETRY_MS = 30_000
 /** A finished card is forgotten by the bridge, not removed from the chat, after this long. */
@@ -452,12 +464,18 @@ const SUB_KEEP_MS = 60 * 60_000
 type Sub = {
   root: string
   depth: number
+  icon: string
   agent: string
   desc: string
   status: SubStatus
   startedAt: number
   endedAt?: number
+  /** The last line it said: its outcome once it ended. */
   last?: string
+  /** What it does now: the tool it started or the line it said, whichever came later. */
+  doing?: string
+  /** Sends of the card the core did not take in a row. */
+  failed?: number
   refs: Record<string, string>
   shown: Record<string, string>
   /** Connectors whose card could not be edited: left alone, never replaced by a new message. */
@@ -606,6 +624,10 @@ export class Bridge {
   private presenceTimer: ReturnType<typeof setInterval> | undefined
   private topicTimer: ReturnType<typeof setInterval> | undefined
   private readonly subs = new Map<string, Sub>()
+  /** The questions and permissions open under `sb`, with the session that asks. */
+  private readonly subAsks = new Map<string, string>()
+  /** The subagents of one agent in a session, in the order they were seen: the place is the number. */
+  private readonly subNumbers = new Map<string, string[]>()
   /** Tests shorten these. */
   subDebounceMs = SUB_DEBOUNCE_MS
   subGapMs = SUB_GAP_MS
@@ -1172,6 +1194,7 @@ export class Bridge {
 
   async onEvent(e: BridgeEvent): Promise<void> {
     try {
+      this.subAsk(e)
       switch (e.type) {
         case "form.created":
           return await this.onForm(e.data.form)
@@ -1210,16 +1233,25 @@ export class Bridge {
           await this.endTurn(e.data.sessionID)
           await this.onState(e.data.sessionID, "idle")
           return void this.closeIdle(e.data.sessionID, "ended")
+        case "session.tool.input.started":
+          return this.sub(e.data.sessionID, { doing: toolLine(e.data.name) })
         case "session.text.delta":
           return await this.onText(e.data, e.data.delta)
         case "session.text.ended":
           if (e.data.text?.trim())
-            this.sub(e.data.sessionID, { last: lastLine(e.data.text) })
+            this.sub(e.data.sessionID, {
+              last: lastLine(e.data.text),
+              doing: lastLine(e.data.text),
+            })
           return await this.onText(e.data, undefined, e.data.text)
         case "session.execution.succeeded":
         case "session.execution.failed":
           this.sub(e.data.sessionID, {
             status: e.type === "session.execution.failed" ? "error" : "done",
+            last:
+              e.type === "session.execution.failed"
+                ? e.data.error?.message?.trim().split("\n")[0]
+                : undefined,
           })
           void this.release(e.data.sessionID, "free")
           await this.onFinished(
@@ -1572,7 +1604,19 @@ export class Bridge {
       this.cfg.redact.mode === "title"
         ? undefined
         : redact(root?.title ?? "", this.cfg.redact)
-    return { rootID, root, facts, vars, session, to, project, title, kept }
+    const lead = await this.leadOf(sessionID)
+    return {
+      rootID,
+      root,
+      facts,
+      vars,
+      session,
+      to,
+      project,
+      title,
+      kept,
+      lead,
+    }
   }
 
   /**
@@ -1635,7 +1679,10 @@ export class Bridge {
   }
 
   /** Records what happened to a subagent for its card. Never throws; a root session has no card. */
-  private sub(id: string, c: { status?: SubStatus; last?: string }): void {
+  private sub(
+    id: string,
+    c: { status?: SubStatus; last?: string; doing?: string },
+  ): void {
     this.subTouch(id, c).catch((err) =>
       log("subcard_error", {
         session: id,
@@ -1644,16 +1691,42 @@ export class Bridge {
     )
   }
 
-  private async subTouch(
+  /** Icon and name of a subagent. A second one of the same agent in a session gets a number, kept while the bridge runs. */
+  private async who(
     id: string,
-    c: { status?: SubStatus; last?: string },
-  ): Promise<Sub | undefined> {
+  ): Promise<{ icon: string; name: string } | undefined> {
     if (!this.cfg.cards.enabled) return undefined
     const root = this.host.root(id)
     if (root === id) return undefined
+    const info = await this.host.session(id)
+    if (!info?.parentID) return undefined
+    const agent = truncate(visible(info.agent ?? "agent"), 40)
+    const key = `${root}\n${agent}`
+    const ids = this.subNumbers.get(key) ?? []
+    this.subNumbers.set(key, ids)
+    if (!ids.includes(id)) ids.push(id)
+    const n = ids.indexOf(id) + 1
+    return {
+      icon: roleIcon(agent, this.cfg.cards.icons),
+      name: n > 1 ? `${agent} #${n}` : agent,
+    }
+  }
+
+  /** What leads every message about a subagent; undefined for a root session and with cards off. */
+  async leadOf(id: string): Promise<string | undefined> {
+    const w = await this.who(id)
+    return w && filterSecrets(`${w.icon} ${w.name}`)
+  }
+
+  private async subTouch(
+    id: string,
+    c: { status?: SubStatus; last?: string; doing?: string },
+  ): Promise<Sub | undefined> {
+    const root = this.host.root(id)
     let sub = this.subs.get(id)
     if (!sub) {
-      const info = await this.host.session(id)
+      const who = await this.who(id)
+      const info = who && (await this.host.session(id))
       if (!info?.parentID) return undefined
       let depth = 1
       for (
@@ -1665,7 +1738,8 @@ export class Bridge {
       sub = this.subs.get(id) ?? {
         root,
         depth,
-        agent: info.agent ?? "agent",
+        icon: who!.icon,
+        agent: who!.name,
         desc: redact(subDescription(info.title), this.cfg.redact),
         status: "running",
         startedAt: this.now(),
@@ -1683,12 +1757,17 @@ export class Bridge {
       if (isFinal(c.status)) {
         if (!isFinal(sub.status)) sub.endedAt = this.now()
       } else {
-        if (isFinal(sub.status)) sub.startedAt = this.now()
+        if (isFinal(sub.status)) {
+          sub.startedAt = this.now()
+          sub.last = undefined
+          sub.doing = undefined
+        }
         sub.endedAt = undefined
       }
       sub.status = c.status
     }
     if (c.last) sub.last = redact(c.last, this.cfg.redact)
+    if (c.doing) sub.doing = redact(c.doing, this.cfg.redact)
     this.subSchedule(id, sub)
     return sub
   }
@@ -1707,7 +1786,24 @@ export class Bridge {
     sub.timer.unref?.()
   }
 
+  /** Under `sb` what waits is the core's, so it is read from the events. */
+  private subAsk(e: BridgeEvent): void {
+    if (!this.turnSink) return
+    if (e.type === "form.created")
+      this.subAsks.set(e.data.form.id, e.data.form.sessionID)
+    else if (e.type === "permission.asked")
+      this.subAsks.set(e.data.id, e.data.sessionID)
+    else if (e.type === "form.replied" || e.type === "form.cancelled")
+      this.subAsks.delete(e.data.id)
+    else if (e.type === "permission.replied")
+      this.subAsks.delete(e.data.requestID)
+    else return
+    this.subsDirty()
+  }
+
   private subStatus(id: string, sub: Sub): SubStatus {
+    if (!isFinal(sub.status) && [...this.subAsks.values()].includes(id))
+      return "waiting"
     return this.store
       .list()
       .some((p) => p.state === "pending" && p.sessionID === id)
@@ -1726,28 +1822,31 @@ export class Bridge {
         )
           return this.subSchedule(id, sub)
         const r = await this.routed(id)
-        if (!r || this.barred(r)) return
+        const to = r && !this.barred(r) ? r.to : []
+        // under `sb` the core decides away, so the card goes to it routed or not
+        if (to.length === 0 && !this.turnSink) return
         const status = this.subStatus(id, sub)
         const ms =
           (isFinal(status) ? (sub.endedAt ?? this.now()) : this.now()) -
           sub.startedAt
         const view = renderSub({
+          icon: sub.icon,
           agent: sub.agent,
           desc: sub.desc,
           depth: sub.depth,
           status,
           ms,
-          last: sub.last,
+          last: isFinal(status) ? sub.last : sub.doing,
         })
         const text = `${view.title}\n${view.message}`
-        for (const ch of r.to) {
+        for (const ch of to) {
           const cap = ch.capabilities
           if (!cap.threads || !cap.edit || !ch.update) continue
           if (sub.lost.has(ch.id) || sub.shown[ch.id] === text) continue
           const push = {
             title: view.title,
             message: view.message,
-            session: r.session,
+            session: r!.session,
             silent: true,
             own: true,
           }
@@ -1770,6 +1869,7 @@ export class Bridge {
           sub.shown[ch.id] = text
           sub.editedAt = this.now()
         }
+        await this.subReport(id, sub, text)
         sub.waiting = status === "waiting"
         sub.minute = Math.floor(ms / 60_000)
       } catch (err) {
@@ -1781,6 +1881,38 @@ export class Bridge {
     }
     sub.job = (sub.job ?? Promise.resolve()).then(run)
     return sub.job
+  }
+
+  /**
+   * The card under `sb`: one turn of the root session that never ends, so the core edits its message in place and
+   * without a sound. Only while chat is on, the core drops it otherwise.
+   */
+  private async subReport(id: string, sub: Sub, text: string): Promise<void> {
+    if (!this.turnSink) return
+    if (!this.chat.has(sub.root) || (await this.excluded(sub.root))) {
+      // the core forgets the message too
+      delete sub.refs.sb
+      delete sub.shown.sb
+      sub.tried = this.now()
+      return
+    }
+    if (sub.shown.sb === text) return
+    const turn = `sub_${id}`
+    const ok = await this.turnSink({
+      session: sub.root,
+      turn,
+      text: filterSecrets(text),
+      final: false,
+    })
+    sub.editedAt = this.now()
+    sub.refs.sb = turn
+    if (ok === false) {
+      sub.failed = (sub.failed ?? 0) + 1
+      if (sub.failed < SUB_SB_TRIES) this.subSchedule(id, sub)
+      return
+    }
+    sub.shown.sb = text
+    sub.failed = 0
   }
 
   /** The messages of the subagent's card, made now if it has none, so a prompt has something to reply to. */
@@ -2363,7 +2495,11 @@ export class Bridge {
       requestID: form.id,
       sessionID: form.sessionID,
       rootSessionID: r.rootID,
-      title: this.fmt("question", qvars(""), r.facts).title,
+      title: led(
+        r.lead,
+        this.fmt("question", qvars(""), r.facts).title,
+        Infinity,
+      ),
       questions,
       askedAt: this.now(),
       state: "pending",
@@ -2387,6 +2523,10 @@ export class Bridge {
   ) {
     const questions = p.questions ?? []
     const card = await this.subCard(p.sessionID)
+    const text = (hint: string) => {
+      const f = this.fmt("question", qvars(hint), r.facts)
+      return { ...f, title: led(r.lead, f.title, Infinity) }
+    }
     const sent = await this.dispatch(
       "question",
       r.to,
@@ -2395,11 +2535,7 @@ export class Bridge {
           ? { replyTo: card[ch.id] }
           : {}),
         ...this.wholeQuestions(questions),
-        ...this.fmt(
-          "question",
-          qvars(reachable ? ch.hint(p.id, questions) : NO_WINDOW),
-          r.facts,
-        ),
+        ...text(reachable ? ch.hint(p.id, questions) : NO_WINDOW),
         ...this.shape(
           ch,
           r.session,
@@ -2408,6 +2544,7 @@ export class Bridge {
         ...this.card(ch, "question", r.facts, () => ({
           kind: "question",
           agent: r.vars.agent ?? "agent",
+          lead: r.lead,
           project: r.project,
           session: r.title,
           questions: this.cardQuestions(questions),
@@ -2561,7 +2698,7 @@ export class Bridge {
       return no(
         "That question was answered meanwhile: send your message again.",
       )
-    const r = await this.routed(root, undefined, true)
+    const r = await this.routed(p.sessionID, undefined, true)
     if (!r) return no("This session is not routed to a channel.")
     const reachable = (await this.host.canReplyForm?.()) ?? true
     const questions = p.questions ?? []
@@ -2632,6 +2769,7 @@ export class Bridge {
       },
       r.facts,
     )
+    f.title = led(r.lead, f.title, Infinity)
     const p = this.store.put({
       id,
       kind: "permission",
@@ -2643,7 +2781,7 @@ export class Bridge {
       rootSessionID: r.rootID,
       title: f.title,
       action,
-      agent: vars.agent,
+      agent: r.lead ?? vars.agent,
       askedAt: this.now(),
       state: "pending",
     })
@@ -2673,6 +2811,7 @@ export class Bridge {
               ...this.card(ch, "permission", r.facts, () => ({
                 kind: "permission",
                 agent: vars.agent ?? "agent",
+                lead: r.lead,
                 project: visible(r.project),
                 session: r.title && visible(r.title),
                 detail: redact(detail, this.cfg.redact),
@@ -3314,7 +3453,7 @@ export class Bridge {
    * A turn ended. Posts its final assistant text when chat is on, or settles a
    * stream that was cut short (`final` false: nothing is posted unless one ran).
    */
-  private turnSink?: (t: TurnReport) => Promise<void>
+  private turnSink?: (t: TurnReport) => Promise<boolean | void>
   /** Turns running now, only kept while something takes turn reports. */
   private readonly live = new Map<
     string,
@@ -3322,7 +3461,7 @@ export class Bridge {
   >()
 
   /** Hands every finished turn to `fn`, whatever connectors there are (the `sb` transport has none). */
-  onTurn(fn: (t: TurnReport) => Promise<void>): void {
+  onTurn(fn: (t: TurnReport) => Promise<boolean | void>): void {
     this.turnSink = fn
   }
 

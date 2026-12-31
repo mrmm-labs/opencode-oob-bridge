@@ -204,7 +204,7 @@ describe("Bridge routing", () => {
     s.router.set("root", true)
     await s.bridge.onEvent(form("frm_1", "child"))
     const p = s.published[0]
-    assert.equal(p.title, "shop · builder asks")
+    assert.equal(p.title, "🔨 builder · shop · builder asks")
     assert.deepEqual(p.tags, ["question", "builder"])
     assert.match(p.message, /Fix checkout/)
     assert.equal(s.store.list()[0].rootSessionID, "root")
@@ -470,7 +470,7 @@ describe("Bridge permissions (tier 3)", () => {
       },
     })
     const p = s.published[0]
-    assert.equal(p.title, "shop · builder needs permission")
+    assert.equal(p.title, "🔨 builder · shop · builder needs permission")
     assert.match(p.message, /bash: rm -rf build/)
     assert.match(p.message, /Answer in the OpenCode TUI/)
     assert.equal(p.actions, undefined)

@@ -95,11 +95,15 @@ export function fakeServer(
     agent: { list: async () => ({ data: [] }) },
     model: { list: async () => ({ data: [] }) },
     event: {
-      subscribe: async function* (o: { signal?: AbortSignal }) {
+      subscribe: async function* (o: {
+        types?: string[]
+        signal?: AbortSignal
+      }) {
         while (!o.signal?.aborted) {
           const e = queue.shift()
           if (e) {
-            yield e
+            // as the host: only what was asked for
+            if (!o.types || o.types.includes(e.type)) yield e
             continue
           }
           await new Promise<void>((r) => {

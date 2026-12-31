@@ -15,7 +15,14 @@ import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
-import { lastLine, renderSub, subDescription } from "./subcards.ts"
+import {
+  isRoleIcon,
+  lastLine,
+  renderSub,
+  roleIcon,
+  subDescription,
+  toolLine,
+} from "./subcards.ts"
 
 const CHAT = 4242
 const THREAD = 11
@@ -123,7 +130,10 @@ async function rig(
     } as unknown as BridgeEvent)
   const sends = () => tg.of("sendMessage").map((c) => c.body)
   const edits = () => tg.of("editMessageText").map((c) => c.body)
-  const cards = () => sends().filter((b) => /^<b>(↳+ )?🤖/.test(b.text))
+  const cards = () =>
+    sends().filter((b) =>
+      /^<b>(↳+ )?\p{Extended_Pictographic} \w+( #\d+)?: /u.test(b.text),
+    )
   const question = (sessionID: string, text: string, id = "frm_1") =>
     bridge.onEvent({
       type: "form.created",
@@ -163,9 +173,14 @@ async function rig(
 
 describe("the text of a card", () => {
   it("shows agent, description, status, time and the last line", () => {
-    const base = { agent: "explore", desc: "Find it", depth: 1 } as const
+    const base = {
+      icon: "🔎",
+      agent: "explore",
+      desc: "Find it",
+      depth: 1,
+    } as const
     const t = renderSub({ ...base, status: "running", ms: 5_000 })
-    assert.equal(t.title, "🤖 explore: Find it")
+    assert.equal(t.title, "🔎 explore: Find it")
     assert.equal(t.message, "🟢 running · under 1 min")
     assert.match(
       renderSub({ ...base, status: "running", ms: 190_000 }).message,
@@ -193,7 +208,13 @@ describe("the text of a card", () => {
   })
 
   it("leads a grandchild with an arrow, one per level below the first", () => {
-    const v = { agent: "a", desc: "", status: "running", ms: 0 } as const
+    const v = {
+      icon: "🤖",
+      agent: "a",
+      desc: "",
+      status: "running",
+      ms: 0,
+    } as const
     assert.equal(renderSub({ ...v, depth: 1 }).title, "🤖 a")
     assert.equal(renderSub({ ...v, depth: 2 }).title, "↳ 🤖 a")
     assert.equal(renderSub({ ...v, depth: 3 }).title, "↳↳ 🤖 a")
@@ -202,6 +223,7 @@ describe("the text of a card", () => {
   it("trims the description and the last line", () => {
     const long = "x".repeat(300)
     const t = renderSub({
+      icon: "🤖",
       agent: "a",
       desc: long,
       depth: 1,
@@ -377,7 +399,9 @@ describe("the prompts of a subagent", () => {
       },
     } as unknown as BridgeEvent)
     const p = await r.tg.waitFor(() =>
-      r.sends().find((b) => /bash/.test(b.text) && !b.text.startsWith("<b>🤖")),
+      r
+        .sends()
+        .find((b) => /bash/.test(b.text) && !/running|waiting/.test(b.text)),
     )
     const waiting = await r.tg.waitFor(() =>
       r.edits().find((b) => /waiting for an answer/.test(b.text)),
@@ -456,6 +480,145 @@ describe("a parent without a topic of its own", () => {
     assert.equal(q.reply_parameters, undefined)
     assert.equal(r.cards().length, 0)
     assert.equal(r.edits().length, 0)
+    await r.done()
+  })
+})
+
+const MINER = "🔭"
+
+describe("who a subagent is", () => {
+  it("has one icon for each role, whatever the agent is called exactly", () => {
+    const roles: [string, string][] = [
+      ["builder", "🔨"],
+      ["builder-risky", "🔨"],
+      ["reviewer", "🧐"],
+      ["reviewer-security", "👮"],
+      ["Security Reviewer", "👮"],
+      ["explore", "🔎"],
+      ["analyzer", "🔎"],
+      ["investigator", "🔬"],
+      ["scribe", "📝"],
+      ["general", "🤖"],
+    ]
+    for (const [name, icon] of roles) assert.equal(roleIcon(name), icon, name)
+  })
+
+  it("gives an unknown role an icon that depends on its name only", () => {
+    // literal: a changed pool or hash would give known agents another face
+    assert.equal(roleIcon("miner"), MINER)
+    assert.equal(roleIcon("MINER"), MINER)
+    const seen = new Set(
+      Array.from({ length: 200 }, (_, i) => roleIcon(`agent-${i}`)),
+    )
+    assert.ok(seen.size > 10, "spread over the pool")
+    for (const icon of [
+      ...seen,
+      ...["builder", "general"].map((r) => roleIcon(r)),
+    ])
+      assert.ok(isRoleIcon(icon), icon)
+    for (const icon of seen)
+      assert.ok(!["🔨", "🧐", "👮", "🔎", "🔬", "📝", "🤖"].includes(icon))
+  })
+
+  it("takes the icon of the config by exact name first, then by role", () => {
+    const icons = { builder: "🚧", "builder-risky": "🧨", miner: "💎" }
+    assert.equal(roleIcon("builder", icons), "🚧")
+    assert.equal(roleIcon("builder-risky", icons), "🧨")
+    assert.equal(roleIcon("builder-fast", icons), "🚧")
+    assert.equal(roleIcon("miner", icons), "💎")
+    assert.equal(roleIcon("reviewer", icons), "🧐")
+    assert.equal(roleIcon("constructor", icons), roleIcon("constructor"))
+  })
+
+  it("says what a tool does in plain words, never its input", () => {
+    assert.equal(toolLine("shell"), "Running a command")
+    assert.equal(toolLine("read"), "Reading files")
+    assert.equal(toolLine("grep"), "Searching the code")
+    assert.equal(toolLine("constructor"), "Using constructor")
+    assert.equal(toolLine("jira_get\nissue"), "Using jira_get issue")
+  })
+})
+
+describe("two subagents of one role", () => {
+  const TWO = {
+    ...CHILD,
+    id: "ses_c2",
+    title: "Find the logs (@explore subagent)",
+  }
+
+  it("share the icon and differ by number and description", async () => {
+    const r = await rig({ sessions: [ROOT, CHILD, TWO] })
+    await r.ev("session.execution.started", "ses_c1")
+    await r.ev("session.execution.started", "ses_c2")
+    await r.tg.waitFor(() => r.cards()[1])
+    const heads = r.cards().map((c) => c.text.split("\n")[0])
+    assert.ok(
+      heads.some((h) => h.includes("🔎 explore: Find the cache")),
+      heads.join(),
+    )
+    assert.ok(
+      heads.some((h) => h.includes("🔎 explore #2: Find the logs")),
+      heads.join(),
+    )
+    await r.question("ses_c2", "Which log?")
+    const q = await r.tg.waitFor(() =>
+      r.sends().find((b) => /Which log\?/.test(b.text)),
+    )
+    assert.match(q.text, /^<b>🔎 explore #2<\/b> ❓ asks/)
+    await r.done()
+  })
+
+  it("keep their numbers after their cards are forgotten", async () => {
+    const r = await rig({ sessions: [ROOT, CHILD, TWO] })
+    assert.equal(await r.bridge.leadOf("ses_c1"), "🔎 explore")
+    assert.equal(await r.bridge.leadOf("ses_c2"), "🔎 explore #2")
+    assert.equal(await r.bridge.leadOf("ses_c1"), "🔎 explore")
+    assert.equal(await r.bridge.leadOf("ses_root"), undefined)
+    await r.done()
+  })
+})
+
+describe("what a subagent does now", () => {
+  it("is one line while it runs, and gives way to the outcome", async () => {
+    const r = await rig()
+    await r.ev("session.execution.started", "ses_c1")
+    await r.tg.waitFor(() => r.cards()[0])
+    await r.ev("session.tool.input.started", "ses_c1", { name: "shell" })
+    const now = await r.tg.waitFor(() =>
+      r.edits().find((b) => /Running a command/.test(b.text)),
+    )
+    assert.match(now.text, /🟢 running/)
+    await r.ev("session.text.ended", "ses_c1", {
+      assistantMessageID: "m1",
+      ordinal: 0,
+      text: "The cache lives in cache.ts",
+    })
+    await r.ev("session.tool.input.started", "ses_c1", { name: "read" })
+    await r.ev("session.execution.succeeded", "ses_c1")
+    const done = await r.tg.waitFor(() =>
+      r.edits().find((b) => /✅ done/.test(b.text)),
+    )
+    assert.match(done.text, /The cache lives in cache\.ts/)
+    assert.doesNotMatch(done.text, /Reading files/)
+    assert.equal(r.cards().length, 1, "no message per step")
+    await r.done()
+  })
+
+  it("is the masked reason once it failed", async () => {
+    const r = await rig()
+    await r.ev("session.execution.started", "ses_c1")
+    await r.tg.waitFor(() => r.cards()[0])
+    await r.ev("session.execution.failed", "ses_c1", {
+      error: {
+        type: "provider",
+        message: "Refused " + "ghp_" + "a".repeat(36) + "\nstack",
+      },
+    })
+    const bad = await r.tg.waitFor(() =>
+      r.edits().find((b) => /❌ error/.test(b.text)),
+    )
+    assert.match(bad.text, /Refused/)
+    assert.doesNotMatch(bad.text, /ghp_a|stack/)
     await r.done()
   })
 })

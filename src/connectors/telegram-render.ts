@@ -88,13 +88,19 @@ export type RenderOptions = {
   footer?: string
 }
 
+/** A subagent is told by its own icon, so that one comes first. */
+const asker = (mark: string, c: { agent: string; lead?: string }) =>
+  c.lead
+    ? `<b>${fit(clean(c.lead), 60)}</b> ${mark}`
+    : `${mark} <b>${fit(clean(c.agent), 60)}</b>`
+
 function lines(card: Card, o: RenderOptions, st: Stage): string[] {
   const where = (s?: string) =>
     s && !o.inTopic ? [`📌 ${fit(clean(s), 200)}`] : []
   switch (card.kind) {
     case "question": {
       const out = [
-        `❓ <b>${fit(clean(card.agent), 60)}</b> asks · <i>${fit(clean(card.project), 60)}</i>`,
+        `${asker("❓", card)} asks · <i>${fit(clean(card.project), 60)}</i>`,
         ...where(card.session),
       ]
       card.questions.forEach((q, i) => {
@@ -106,7 +112,7 @@ function lines(card: Card, o: RenderOptions, st: Stage): string[] {
     }
     case "permission":
       return [
-        `🔐 <b>${fit(clean(card.agent), 60)}</b> needs permission · <i>${fit(clean(card.project), 60)}</i>`,
+        `${asker("🔐", card)} needs permission · <i>${fit(clean(card.project), 60)}</i>`,
         ...where(card.session),
         "",
         `<pre>${fit(clean(card.detail), st.text)}</pre>`,

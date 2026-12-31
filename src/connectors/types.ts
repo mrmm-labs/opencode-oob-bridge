@@ -94,6 +94,8 @@ export type Card =
   | {
       kind: "question"
       agent: string
+      /** Icon and name of the subagent that asks. */
+      lead?: string
       project: string
       session?: string
       questions: CardQuestion[]
@@ -103,6 +105,7 @@ export type Card =
   | {
       kind: "permission"
       agent: string
+      lead?: string
       project: string
       session?: string
       detail: string

@@ -48,6 +48,7 @@ import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore, topicsBefore } from "./sbopen.ts"
 import type { Look } from "./topiclook.ts"
 import { traces } from "./trace.ts"
+import { led } from "./subcards.ts"
 import { truncate } from "./util.ts"
 
 /** How long a topic is remembered after its last card. */
@@ -622,8 +623,8 @@ export function sbHost(
 
 export type Sb = {
   onEvent(ev: BridgeEvent, root?: string): Promise<void>
-  /** Publishes a finished turn: its text, then its card. */
-  turn(t: TurnReport): Promise<void>
+  /** Publishes a finished turn: its text, then its card. False when the core did not take it. */
+  turn(t: TurnReport): Promise<boolean | void>
   /** Publishes a session's status card, topic name and state, when one of them changed. */
   status(s: StatusReport): Promise<void>
   /** The topics the core keeps, for `/topics` and the idle close. */
@@ -671,6 +672,8 @@ export type SbDeps = {
    * published then. `asked` is for a question or permission, which `chat.deny` does not hold back.
    */
   excluded?: (session: string, asked?: boolean) => Promise<boolean>
+  /** Icon and name of a subagent, which lead what it asks; nothing for any other session. */
+  lead?: (session: string) => Promise<string | undefined>
   /** The sessions chat is on for now. */
   chats?: () => string[]
   /** Whether the approval level of a permission lets a tap allow it. */
@@ -934,6 +937,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         })
     } catch {
       d.log("sb_turn_failed", { session, turn, chars: text?.length ?? 0 })
+      return false
     }
   }
   // One at a time for a session: a partial published late must not replace the text that ended the turn.
@@ -991,7 +995,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (await silent(t.session)) return
       // its buttons are read on the session's own name
       if (t.card) ensure(t.session)
-      await publishTurn(t)
+      return publishTurn(t)
     })
   type Status = {
     text: string
@@ -1352,6 +1356,17 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     )
   }
 
+  /** Puts who asks in front, where the core shows it first. What does not fit goes out without. */
+  const withLead = async (m: Mapped) => {
+    const lead = await d.lead?.(m.open.session).catch(() => undefined)
+    const { title = "", action } = m.data as { title?: string; action: string }
+    if (!lead) return undefined
+    if (m.open.kind === "question") {
+      const all = led(lead, title, MAX.title)
+      if (all) m.data.title = all
+    } else if (remote !== "off") m.data.action = led(lead, action, MAX.action)
+    return lead
+  }
   // A reply can arrive while its question is still being looked at.
   const asking = new Map<string, Promise<void>>()
   const ask = async (session: string, map: (r?: Rules) => Mapped) => {
@@ -1359,6 +1374,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     if (await silent(session, true)) return
     ensure(session)
     const m = map((await carriesIfWhole()) ? await rules(session) : undefined)
+    const lead = await withLead(m)
     // nothing may answer it from here, so it goes out without a button; its last line is the reason
     if (m.open.kind === "permission" && remote === "off") {
       const { action, resources } = m.data as {
@@ -1368,7 +1384,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       await files.notice(
         session,
         [
-          `Needs permission: ${action}`,
+          `${lead ? `${lead} needs` : "Needs"} permission: ${action}`,
           resources.at(-1),
           ...resources.slice(0, -1),
         ].join("\n"),
@@ -1397,6 +1413,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         misfit,
         d.cfg.redact,
       )
+      await withLead(m)
       // the form may have been answered at the terminal during the wait
       if (!open.has(id)) return "gone"
       const fresh = m.data.id as string

@@ -64,6 +64,7 @@ export const EVENTS: BridgeEvent["type"][] = [
   "session.agent.selected",
   "session.text.delta",
   "session.text.ended",
+  "session.tool.input.started",
 ]
 /** Read by the controller only: what leaves a session's inbox, and sessions that are gone. */
 const WATCH = [
@@ -687,6 +688,7 @@ async function boot(
       approvals.gate({ action, decision }).kind === "allow",
     canReply: () => host.canReplyForm?.() ?? true,
     quiet: (kind) => bridge.quietFor(kind),
+    lead: (s) => bridge.leadOf(s),
   })
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))

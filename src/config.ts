@@ -27,6 +27,7 @@ import {
 } from "./messages.ts"
 import type { OtelTarget } from "./otel.ts"
 import { parseScrub, type ScrubTarget } from "./scrub.ts"
+import { isRoleIcon } from "./subcards.ts"
 import { isArgv, isObject, URL_RE } from "./util.ts"
 
 export type Rule = {
@@ -126,7 +127,11 @@ export type Config = {
   /** Approvals for local tools over a unix socket: off unless `enabled`. */
   approvals: ApprovalsConfig
   /** The card of each subagent in its parent's topic. */
-  cards: { enabled: boolean }
+  cards: {
+    enabled: boolean
+    /** Icons by agent name or role, in lower case, over the built-in ones. */
+    icons?: Record<string, string>
+  }
   /** The card posted when a turn ends with changes or after a long turn. */
   turnCard: { enabled: boolean; minSeconds: number }
   /** Whether a permission can be answered from a channel: never, Allow once and Deny, or also Always. */
@@ -362,10 +367,26 @@ function parseCards(raw: unknown): Config["cards"] | { error: string } {
   if (raw === undefined || raw === true) return { enabled: true }
   if (raw === false) return { enabled: false }
   if (!isObject(raw)) return { error: "cards must be a boolean or an object" }
-  const { enabled = true } = raw
+  const { enabled = true, icons } = raw
   if (typeof enabled !== "boolean")
     return { error: "cards.enabled must be true or false" }
-  return { enabled }
+  if (icons === undefined) return { enabled }
+  if (!isObject(icons))
+    return { error: "cards.icons must map agent names to emoji" }
+  for (const [name, icon] of Object.entries(icons))
+    if (!isRoleIcon(icon))
+      return {
+        error: `cards.icons.${name} must be one emoji that is not a status mark`,
+      }
+  return {
+    enabled,
+    icons: Object.fromEntries(
+      Object.entries(icons as Record<string, string>).map(([k, v]) => [
+        k.toLowerCase(),
+        v,
+      ]),
+    ),
+  }
 }
 
 function parseDeadman(raw: unknown): Config["deadman"] | { error: string } {
