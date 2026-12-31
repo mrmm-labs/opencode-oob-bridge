@@ -81,7 +81,6 @@ import {
 import {
   isFinal,
   lastLine,
-  led,
   renderSub,
   roleIcon,
   subDescription,
@@ -2482,6 +2481,7 @@ export class Bridge {
     const id = this.store.newId()
     const qvars = (hint: string): Vars => ({
       ...r.vars,
+      lead: r.lead,
       id,
       thread: r.title ? `${bracketed(truncate(r.title, THREAD_MAX))}\n` : "",
       body: redact(questionBody(questions), this.cfg.redact),
@@ -2495,11 +2495,7 @@ export class Bridge {
       requestID: form.id,
       sessionID: form.sessionID,
       rootSessionID: r.rootID,
-      title: led(
-        r.lead,
-        this.fmt("question", qvars(""), r.facts).title,
-        Infinity,
-      ),
+      title: this.fmt("question", qvars(""), r.facts).title,
       questions,
       askedAt: this.now(),
       state: "pending",
@@ -2523,10 +2519,7 @@ export class Bridge {
   ) {
     const questions = p.questions ?? []
     const card = await this.subCard(p.sessionID)
-    const text = (hint: string) => {
-      const f = this.fmt("question", qvars(hint), r.facts)
-      return { ...f, title: led(r.lead, f.title, Infinity) }
-    }
+    const text = (hint: string) => this.fmt("question", qvars(hint), r.facts)
     const sent = await this.dispatch(
       "question",
       r.to,
@@ -2762,6 +2755,7 @@ export class Bridge {
       "permission",
       {
         ...vars,
+        lead: r.lead,
         id,
         action,
         resources: resources.join(", "),
@@ -2769,7 +2763,6 @@ export class Bridge {
       },
       r.facts,
     )
-    f.title = led(r.lead, f.title, Infinity)
     const p = this.store.put({
       id,
       kind: "permission",

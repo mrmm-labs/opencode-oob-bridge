@@ -53,6 +53,20 @@ describe("messages", () => {
     assert.equal(run("build", "/w/shop").title, "shop!")
   })
 
+  it("puts the lead of a subagent first, and its name only once", () => {
+    const vars = { project: "shop", agent: "builder", lead: "🔨 builder" }
+    const title = (t?: string) =>
+      format("question", vars, t ? { question: { title: t } } : {}).title
+    assert.equal(title(), "🔨 builder · shop · asks")
+    assert.equal(title("{{agent}}: {{project}}"), "🔨 builder · shop")
+    assert.equal(title("{{project}} · {{ agent }}"), "🔨 builder · shop")
+    assert.equal(title("{{agent}}"), "🔨 builder")
+    assert.equal(
+      format("question", { ...vars, lead: undefined }).title,
+      "shop · builder asks",
+    )
+  })
+
   it("rejects bad formats and profiles", () => {
     assert.equal(typeof parseFormats({ bogus: {} }, "messages"), "string")
     assert.equal(
