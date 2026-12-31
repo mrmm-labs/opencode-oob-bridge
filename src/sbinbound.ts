@@ -97,11 +97,15 @@ export async function takeFiles(
       const { path, data } = await read(o.dir, f)
       const mime = f.mime?.split(";")[0].trim().toLowerCase()
       const ref = { kind: "document", fileId: "", mime } as const
-      if (o.transcribe && (mime?.startsWith("audio/") || mime === "application/ogg")) {
+      if (
+        o.transcribe &&
+        (mime?.startsWith("audio/") || mime === "application/ogg")
+      ) {
         const text = await transcript(o.transcribe, path)
         notes.push(`Voice note, transcribed: ${text}`)
         await o.tell(session, `Heard: ${text}`)
-      } else if (takenInline(ref, CFG)) {        files.push({
+      } else if (takenInline(ref, CFG)) {
+        files.push({
           name: f.name,
           mime: verify(ref, data, CFG),
           data: data.toString("base64"),

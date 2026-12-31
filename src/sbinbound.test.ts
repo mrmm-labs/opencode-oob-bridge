@@ -17,7 +17,13 @@ const voice = async (program: string) => {
   const got = await takeFiles(
     { dir, transcribe, tell: async (_s, text) => void told.push(text) },
     "s1",
-    [{ ref: "file/in/s1/1-voice-1.ogg", name: "voice-1.ogg", mime: "application/ogg" }],
+    [
+      {
+        ref: "file/in/s1/1-voice-1.ogg",
+        name: "voice-1.ogg",
+        mime: "application/ogg",
+      },
+    ],
   )
   return { got, told }
 }
@@ -29,7 +35,10 @@ test("a voice note reaches the session as its transcript, and the operator sees 
   assert.equal(got.files.length, 0)
 })
 
-for (const [name, program] of [["fails", "exit 1"], ["hears nothing", "true"]])
+for (const [name, program] of [
+  ["fails", "exit 1"],
+  ["hears nothing", "true"],
+])
   test(`a voice note whose transcription ${name} is said, never dropped`, async () => {
     const { got, told } = await voice(program)
     assert.match(got.notes[0], /^File not received: voice-1\.ogg/)
