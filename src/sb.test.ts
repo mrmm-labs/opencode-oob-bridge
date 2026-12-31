@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, describe, it } from "node:test"
+import { afterEach, describe, it, mock, type TestContext } from "node:test"
 
 import { type BridgeEvent, type Host } from "./bridge.ts"
 import { Actions } from "./core/actions.ts"
@@ -23,7 +23,16 @@ import { instanceLines } from "./menu.ts"
 import { HIDDEN, WHOLE } from "./permission-cases.test-util.ts"
 import { sidebarRows, type SidebarState } from "./sidebar.ts"
 import { startServer } from "./server.ts"
-import { mapEvent, sbHost, startSb, type Open, type SbModule } from "./sb.ts"
+import {
+  mapEvent,
+  PERMISSION_HOLD_MS,
+  sbHost,
+  startSb,
+  STOP_FLUSH_MS,
+  type Open,
+  type Sb,
+  type SbModule,
+} from "./sb.ts"
 import type { Snapshot } from "./rpc.ts"
 import { appliedLog } from "./sbapplied.ts"
 import { openStore } from "./sbopen.ts"
@@ -323,6 +332,7 @@ describe("the host the core commands run against", () => {
 })
 
 type Fake = {
+  flushed?: () => Promise<void>
   published: unknown[][]
   answered: unknown[][]
   readers: Array<Record<string, any>>
@@ -351,6 +361,7 @@ function fakeModule(): { mod: SbModule; f: Fake } {
           void f.published.push([t, data]),
         answered: async (...a: unknown[]) => void f.answered.push(a),
         view: async () => ["bridge: ok", "away: no"],
+        flushed: async () => f.flushed?.(),
         stop: async () => void f.stopped++,
       }
     },
@@ -1057,6 +1068,8 @@ describe("answers of what the chat showed whole", () => {
         return sent(id)
       },
       async permission(id: string, data: object = {}) {
+        // its notice waits
+        if (o.remote === "off") mock.timers.enable({ apis: ["setTimeout"] })
         await sb.onEvent(
           {
             type: "permission.asked",
@@ -1071,6 +1084,10 @@ describe("answers of what the chat showed whole", () => {
           },
           "root",
         )
+        if (o.remote === "off") {
+          mock.timers.tick(PERMISSION_HOLD_MS)
+          mock.timers.reset()
+        }
         return sent(id)
       },
       answer: (id: string, choice: string, session = "root", who = by) =>
@@ -1223,6 +1240,109 @@ describe("answers of what the chat showed whole", () => {
     const q = await (await rig({ canReply: async () => false })).question("f1")
     assert.equal(q.if_whole, undefined)
     assert.deepEqual(r.calls, [])
+  })
+
+  describe("the notice of a permission while remote is off", () => {
+    const asked = (id: string, sessionID = "child") =>
+      ({
+        type: "permission.asked",
+        data: { id, sessionID, action: "shell", resources: ["ls"] },
+      }) as Parameters<Sb["onEvent"]>[0]
+    const replied = (id: string) =>
+      ({
+        type: "permission.replied",
+        data: { sessionID: "child", requestID: id, reply: "once" },
+      }) as Parameters<Sb["onEvent"]>[0]
+    const setup = async (t: TestContext) => {
+      const r = await rig({ remote: "off" })
+      t.mock.timers.enable({ apis: ["setTimeout"] })
+      return { ...r, pass: (ms: number) => t.mock.timers.tick(ms) }
+    }
+
+    it("is not sent when OpenCode approves the request by itself", async (t) => {
+      const r = await setup(t)
+      await r.sb.onEvent(asked("p1"), "root")
+      r.pass(45)
+      await r.sb.onEvent(replied("p1"), "root")
+      r.pass(60_000)
+      await r.sb.stop()
+      assert.deepEqual(r.notices(), [])
+      assert.deepEqual(r.calls, [], "nothing answered it")
+    })
+
+    it("is not sent when the reply comes while the request is still looked at", async (t) => {
+      const r = await setup(t)
+      await Promise.all([
+        r.sb.onEvent(asked("p1"), "root"),
+        r.sb.onEvent(replied("p1"), "root"),
+      ])
+      r.pass(60_000)
+      assert.deepEqual(r.notices(), [])
+    })
+
+    it("is sent once for a request that waits, whatever else is answered or ends", async (t) => {
+      const r = await setup(t)
+      await r.sb.onEvent(asked("p1"), "root")
+      await r.sb.onEvent(asked("p2"), "root")
+      await r.sb.onEvent(replied("p2"), "root")
+      await r.sb.onEvent(
+        {
+          type: "session.execution.interrupted",
+          data: { sessionID: "child" },
+        } as Parameters<Sb["onEvent"]>[0],
+        "root",
+      )
+      r.pass(PERMISSION_HOLD_MS - 1)
+      assert.deepEqual(r.notices(), [])
+      r.pass(1)
+      assert.equal(r.notices().length, 1)
+      assert.match(r.notices()[0], /^Needs permission: shell\n/)
+      await r.sb.stop()
+      assert.equal(r.notices().length, 1)
+      assert.deepEqual(r.calls, [], "nothing answered it")
+    })
+
+    it("is sent before the bridge stops, when it stops within the hold", async (t) => {
+      const r = await setup(t)
+      await r.sb.onEvent(asked("p1"), "root")
+      const late = r.sb.onEvent(asked("p2"), "root")
+      await r.sb.stop()
+      await late
+      assert.equal(r.notices().length, 2)
+      r.pass(60_000)
+      assert.equal(r.notices().length, 2)
+      assert.deepEqual(r.calls, [], "nothing answered it")
+    })
+
+    it("waits at a stop until the notice is handed over, but not for ever", async (t) => {
+      const r = await setup(t)
+      let stopped = -1
+      r.f.flushed = async () => void (stopped = r.f.stopped)
+      await r.sb.onEvent(asked("p1"), "root")
+      await r.sb.stop()
+      assert.equal(r.f.stopped, stopped + 1, "flushed, then stopped")
+      t.mock.timers.reset()
+
+      const down = await setup(t)
+      down.f.flushed = () => new Promise<void>(() => {})
+      await down.sb.onEvent(asked("p1"), "root")
+      const stop = down.sb.stop()
+      while (!down.notices().length) await new Promise(setImmediate)
+      down.pass(STOP_FLUSH_MS)
+      await stop
+      assert.equal(down.notices().length, 1)
+    })
+
+    it("is not sent for a session that is deleted: nobody can answer it", async (t) => {
+      for (const id of ["child", "root"]) {
+        const r = await setup(t)
+        await r.sb.onEvent(asked("p1"), "root")
+        await r.sb.deleted(id)
+        r.pass(60_000)
+        assert.deepEqual(r.notices(), [], id)
+        t.mock.timers.reset()
+      }
+    })
   })
 
   it("sb if_whole: with chat off a question is answered, a permission only denied", async () => {

@@ -10,7 +10,14 @@ import {
 import { parseConfig, type Config } from "./config.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
-import { kindOf, startSb, turnText, type Sb, type SbModule } from "./sb.ts"
+import {
+  kindOf,
+  PERMISSION_HOLD_MS,
+  startSb,
+  turnText,
+  type Sb,
+  type SbModule,
+} from "./sb.ts"
 import { sleep } from "./util.ts"
 
 const SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -407,12 +414,13 @@ describe("sb quiet hours", () => {
     it(name, async () => assert.deepEqual(await sent(at), want))
 
   // A notice carries its own mark in its data, which every core takes: never the envelope's.
-  it("a notice is silent at night unless it is a permission or a failure", async () => {
+  it("a notice is silent at night unless it is a permission or a failure", async (t) => {
     const got: Record<string, unknown>[] = []
     await sent(
       "2026-12-29T03:00:00+01:00",
       [],
       async (sb) => {
+        t.mock.timers.enable({ apis: ["setTimeout"] })
         await sb.onEvent(
           {
             type: "permission.asked",
@@ -420,6 +428,7 @@ describe("sb quiet hours", () => {
           } as never,
           "root",
         )
+        t.mock.timers.tick(PERMISSION_HOLD_MS)
         await sb.files.notice("root", "the session failed", false)
         await sb.files.notice("root", "a reply to a command")
       },

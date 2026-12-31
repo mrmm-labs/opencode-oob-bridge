@@ -48,7 +48,7 @@ import { takeFiles, type SbFileRef, type SbInbound } from "./sbinbound.ts"
 import { openStore, topicsBefore } from "./sbopen.ts"
 import type { Look } from "./topiclook.ts"
 import { traces } from "./trace.ts"
-import { truncate } from "./util.ts"
+import { sleep, truncate } from "./util.ts"
 
 /** How long a topic is remembered after its last card. */
 const TOPIC_AGE_MS = 30 * 24 * 3_600_000
@@ -97,6 +97,8 @@ export type SbClient = {
   ): Promise<unknown>
   answered(session: string, id: string, by?: string): Promise<unknown>
   view(): Promise<string[]>
+  /** Resolves once all that was published is handed over. */
+  flushed?(): Promise<void>
   stop(): Promise<void>
 }
 export type SbHost = {
@@ -682,6 +684,10 @@ export type SbDeps = {
 }
 
 const REFRESH_MS = 2000
+/** How long the notice of a permission waits: OpenCode answers what it approves by itself within 50 ms. */
+export const PERMISSION_HOLD_MS = 1000
+/** The longest a stop waits for the notices it still sends. */
+export const STOP_FLUSH_MS = 2000
 const REPUBLISH_MS = 10 * 60 * 1000
 const CHAT = "local.opencode.session.chat"
 
@@ -1340,6 +1346,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
   const cancel = (d.schedule ?? every)(republish)
 
   const deleted = async (session: string) => {
+    for (const [id, h] of held) if (h.sessions.includes(session)) drop(id)
     shown.delete(session)
     void kept.delete(session)
     const reader = readers.get(session)
@@ -1352,6 +1359,25 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     )
   }
 
+  /** The notices of permissions that wait out `PERMISSION_HOLD_MS`, by request. */
+  const held = new Map<
+    string,
+    {
+      sessions: string[]
+      timer: NodeJS.Timeout
+      send: () => Promise<unknown>
+    }
+  >()
+  const drop = (id: string) => {
+    const h = held.get(id)
+    clearTimeout(h?.timer)
+    held.delete(id)
+    return h
+  }
+  const announce = async (id: string) => {
+    await drop(id)?.send()
+  }
+
   // A reply can arrive while its question is still being looked at.
   const asking = new Map<string, Promise<void>>()
   const ask = async (session: string, map: (r?: Rules) => Mapped) => {
@@ -1361,19 +1387,26 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     const m = map((await carriesIfWhole()) ? await rules(session) : undefined)
     // nothing may answer it from here, so it goes out without a button; its last line is the reason
     if (m.open.kind === "permission" && remote === "off") {
-      const { action, resources } = m.data as {
+      const { id, action, resources } = m.data as {
+        id: string
         action: string
         resources: string[]
       }
-      await files.notice(
-        session,
-        [
-          `Needs permission: ${action}`,
-          resources.at(-1),
-          ...resources.slice(0, -1),
-        ].join("\n"),
-        d.quiet?.("permission") ?? false,
-      )
+      clearTimeout(held.get(id)?.timer)
+      held.set(id, {
+        sessions: [session, m.open.session],
+        timer: setTimeout(() => void announce(id), PERMISSION_HOLD_MS),
+        send: () =>
+          files.notice(
+            session,
+            [
+              `Needs permission: ${action}`,
+              resources.at(-1),
+              ...resources.slice(0, -1),
+            ].join("\n"),
+            d.quiet?.("permission") ?? false,
+          ),
+      })
       return
     }
     await open.set(m.data.id as string, session, m.open)
@@ -1465,6 +1498,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (id !== undefined) await asking.get(id)?.catch(() => {})
       // Only what this process asked and nobody answered yet: a second report of the same answer is dropped.
       if (id === undefined) return
+      drop(id)
       const session = root ?? (ev.data as { sessionID: string }).sessionID
       for (const [key, o] of open.entries())
         if (key === id || (o.kind === "question" && o.step?.form === id))
@@ -1475,6 +1509,19 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     async stop() {
       cancel()
       await Promise.all([...readers.values()].map((r) => r.stop()))
+      // A permission still held waits for a person, so it is told now. The module drops what it has not sent when it stops.
+      const tell = async () => {
+        await Promise.allSettled(asking.values())
+        if (!held.size) return
+        await Promise.all([...held.keys()].map(announce))
+        await client.flushed?.()
+      }
+      const enough = new AbortController()
+      await Promise.race([
+        tell().catch(() => d.log("sb_notice_failed")),
+        sleep(STOP_FLUSH_MS, enough.signal),
+      ])
+      enough.abort()
       await client.stop()
     },
   }
