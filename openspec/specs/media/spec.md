@@ -34,11 +34,25 @@ By default JPEG, PNG, GIF, WebP, PDF, and plain text, Markdown, CSV and JSON SHA
 - **WHEN** a file larger than `media.maxBytes` is sent
 - **THEN** it is refused with the limit in the reply
 
-### Requirement: Voice, video, audio and animations are not supported
+### Requirement: The direct mode does not support voice, video, audio and animations
 
-Voice, video, audio and animations SHALL be answered with "not supported".
+With `transport: "direct"`, voice, video, audio and animations SHALL be answered with "not supported".
 
 #### Scenario: Voice note
 
-- **WHEN** a voice note is sent in a chat-enabled topic
+- **WHEN** a voice note is sent in a chat-enabled topic with `transport: "direct"`
 - **THEN** the bot answers that it is not supported and sends nothing to the session
+
+### Requirement: A voice note through a message core is transcribed by a local program
+
+With `transport: "sb"` and `sb.transcribe` set, an audio file SHALL be given to that program and its text SHALL become part of the prompt. The text SHALL be shown to the operator. With `sb.transcribe` unset, the audio SHALL be handled like any other file.
+
+#### Scenario: Transcribed
+
+- **WHEN** a voice note arrives and the program prints its text
+- **THEN** the session gets the text and the topic shows what was heard
+
+#### Scenario: The transcription fails or hears nothing
+
+- **WHEN** the program fails, takes longer than 120 seconds or prints nothing
+- **THEN** the operator and the session are told that the file was not received
