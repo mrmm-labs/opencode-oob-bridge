@@ -97,6 +97,7 @@ exceptions:
       covers:
         [
           "src/routing.ts: runs cmd",
+          "src/sbinbound.ts: runs program",
           "src/station.ts: runs bin",
           "src/token.ts: runs cmd",
         ],

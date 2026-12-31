@@ -1282,6 +1282,8 @@ channels, and it runs what the core sends back.
   (`out/<id>/<name>`, 0600) and announced to the core, under the same checks, limits and hidden files
   as in `direct`. The tool answers that the file is queued, not delivered. An empty file is refused. A file the
   bridge refuses or cannot write is also said once in the session's topic.
+- Voice notes are transcribed when `sb.transcribe` names a program (absolute path): it gets the audio
+  file as its one argument and prints the text, which becomes the prompt. Unset, the audio is kept as a file.
 - Files sent from the chat are read from `sb.filesDir` (`in/<id>/<name>`), checked against their size and
   hash, and go with the message as one prompt. Images, PDF and text types (the list of direct mode's
   media types) are attached after a content check; any other type is kept 0600 in `inbox/<session>/` and
