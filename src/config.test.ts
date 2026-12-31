@@ -782,6 +782,20 @@ describe("deadman", () => {
 })
 
 describe("cards", () => {
+  it("takes an icon for a role, and refuses what is none", () => {
+    const c = (icons: unknown) =>
+      parseConfig({ ...base, cards: { icons } }) as Config & { error?: string }
+    assert.deepEqual(c({ Builder: "🚧", miner: "⛏️" }).cards, {
+      enabled: true,
+      icons: { builder: "🚧", miner: "⛏️" },
+    })
+    // a status mark is not a role, and text is no icon
+    for (const icon of ["✅", "x", "", "🚧🚧", 1])
+      assert.match(String(c({ builder: icon }).error), /cards\.icons\.builder/)
+    for (const icons of ["🚧", [], null])
+      assert.match(String(c(icons).error), /cards\.icons/)
+  })
+
   it("is on by default, and off with false or enabled: false", () => {
     const c = (cards?: unknown) =>
       (parseConfig({ ...base, cards }) as Config).cards

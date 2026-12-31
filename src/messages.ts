@@ -5,6 +5,7 @@
  * name renders empty, and a tag that renders empty is dropped.
  */
 import { globToRegExp } from "./routing.ts"
+import { led } from "./subcards.ts"
 
 export const KINDS = [
   "question",
@@ -105,8 +106,14 @@ export function format(
 ): Required<Format> {
   const profile = pickProfile(profiles, session)
   const f = { ...DEFAULTS[kind], ...messages[kind], ...profile?.messages[kind] }
+  // the lead of a subagent names it already
+  const title = vars.lead
+    ? f.title
+        .replace(/\{\{\s*agent\s*\}\}[\s:·-]*/g, "")
+        .replace(/[\s:·-]+$/, "")
+    : f.title
   return {
-    title: fill(f.title, vars),
+    title: led(vars.lead, fill(title, vars), Infinity),
     message: fill(f.message, vars),
     tags: f.tags.map((t) => fill(t, vars)).filter(Boolean),
     priority: f.priority,

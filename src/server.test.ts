@@ -591,3 +591,68 @@ describe("server host: models", () => {
     )
   })
 })
+
+describe("a subagent under sb, from the host's events to the core", () => {
+  it("shows the tool it started on its card and leads its question", async () => {
+    const t = await setup()
+    const out: [string, Record<string, unknown>][] = []
+    ;(globalThis as Record<string, unknown>).oobSbTest = out
+    const module = join(t.dir, "sb.mjs")
+    await writeFile(
+      module,
+      `export const socketCore = () => ({})
+export const startBridgeClient = () => ({
+  publish: async (type, data) => void globalThis.oobSbTest.push([type, data]),
+  answered: async () => {}, view: async () => [], stop: async () => {},
+})
+export class BridgeReader { async stop() {} }
+`,
+    )
+    await writeFile(
+      join(t.dir, "c.jsonc"),
+      JSON.stringify({
+        channels: { ntfy: { server: t.n.url, topics: { out: "o", in: "i" } } },
+        transport: "sb",
+        sb: { module, socketDir: t.dir },
+      }),
+    )
+    const { server, stop } = await t.load()
+    server.sessions.kid = {
+      id: "kid",
+      parentID: "root",
+      agent: "explore",
+      location: { directory: "/w/shop" },
+      title: "Find the cache (@explore subagent)",
+    }
+    const chat = await server.call({
+      method: "op",
+      input: { op: "chat", args: { root: "root", on: true } },
+    })
+    assert.match(JSON.stringify(chat), /Chat is on/)
+    server.emit("session.tool.input.started", {
+      sessionID: "kid",
+      assistantMessageID: "m1",
+      id: "c1",
+      name: "shell",
+    })
+    const of = (type: string) => out.find(([x]) => x === type)?.[1]
+    const card = await t.n.waitFor(() => of("local.opencode.turn.text"))
+    assert.equal(card.turn, "sub_kid")
+    assert.match(
+      String(card.text),
+      /^🔎 explore: Find the cache\n.*\nRunning a command$/,
+    )
+    server.emit("form.created", {
+      form: {
+        id: "f1",
+        sessionID: "kid",
+        metadata: { kind: "question" },
+        fields: [{ key: "q0", type: "string", description: "Which?" }],
+      },
+    })
+    const q = await t.n.waitFor(() => of("local.opencode.question.asked"))
+    assert.equal(q.title, "🔎 explore")
+    await stop!()
+    await t.n.close()
+  })
+})
