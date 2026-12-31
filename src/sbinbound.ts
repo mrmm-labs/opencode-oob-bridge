@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { constants, mkdir, open, rm, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
+import { promisify } from "node:util"
 
 import {
   BOT_API_MAX,
@@ -24,12 +26,15 @@ export type SbFileRef = {
 export type SbInbound = {
   /** `sb.filesDir`; unset when the bridge has no spool. */
   dir?: string
+  /** `sb.transcribe`: a program given an audio file, printing its text; unset keeps audio as a file. */
+  transcribe?: string
   /** Says one line to the operator, in the session's topic. */
   tell(session: string, text: string): Promise<void>
 }
 
 // The size limit is the channel plugin's; this is only what a Bot API file can ever be.
 const CFG = { ...DEFAULT_MEDIA, maxBytes: BOT_API_MAX }
+const run = promisify(execFile)
 const REF = /^file\/in\/([^/\\]+)\/([^/\\]+)$/
 
 /** The bytes a ref names, only when they are a plain file of the spool's inbound tree with the announced size and hash. */
@@ -56,6 +61,19 @@ async function read(dir: string, f: SbFileRef) {
   }
 }
 
+async function transcript(program: string, path: string) {
+  const { stdout } = await run(program, [path], { timeout: 120_000 }).catch(
+    (err: { code?: number | string; signal?: string }) => {
+      throw new MediaRejected(
+        `Its transcription failed (${err.code ?? err.signal}).`,
+      )
+    },
+  )
+  const text = stdout.trim()
+  if (!text) throw new MediaRejected("No words were heard in it.")
+  return text
+}
+
 /**
  * The files of one message as one prompt: what the model takes inline is attached, any other type is kept 0600 in
  * `inbox/<session>/` with its path told to the agent. A file that cannot be used is said to the operator and to the
@@ -79,7 +97,14 @@ export async function takeFiles(
       const { path, data } = await read(o.dir, f)
       const mime = f.mime?.split(";")[0].trim().toLowerCase()
       const ref = { kind: "document", fileId: "", mime } as const
-      if (takenInline(ref, CFG)) {
+      if (
+        o.transcribe &&
+        (mime?.startsWith("audio/") || mime === "application/ogg")
+      ) {
+        const text = await transcript(o.transcribe, path)
+        notes.push(`Voice note, transcribed: ${text}`)
+        await o.tell(session, `Heard: ${text}`)
+      } else if (takenInline(ref, CFG)) {
         files.push({
           name: f.name,
           mime: verify(ref, data, CFG),
