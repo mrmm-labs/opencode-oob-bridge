@@ -53,6 +53,8 @@ async function rig(
   const channel = new TelegramConnector({
     token: async () => tg.token,
     chatId: String(CHAT),
+    // who the fake server says typed, when a test names nobody
+    operator: String(CHAT),
     apiBase: tg.url,
     topicsFile: join(dir, "topics.json"),
     offsetFile: join(dir, "offset.json"),

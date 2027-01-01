@@ -31,12 +31,36 @@
 
 ### Requirement: An added action is a session command
 
-An action in the list SHALL be registered under its id with its label as the description, and SHALL be named by `/help`. It SHALL follow the rules of the session commands: who can type a command there can use it, whatever `tap` says.
+An action in the list SHALL be registered under its id with its label as the description, and SHALL be named by `/help`. It SHALL follow the rules of the session commands: who can type a command there can use it, whatever `tap` says, except an action with the control `stop`.
 
 #### Scenario: Help
 
 - **WHEN** `tests` is in the list and `/help` is sent in a session's topic
 - **THEN** the answer names `/tests` with its label
+
+### Requirement: A typed stop follows the Stop button
+
+Who can type `/stop` SHALL be who can tap the action `stop`, and who can type an added command with the control `stop` SHALL be who can tap that action: the paired owner when `tap` does not say `group`. Anyone else SHALL get one refusal, and the turn SHALL go on. When the owner is not known the command SHALL be refused for everyone who is not let in by `tap`, and the refusal SHALL say how to pair. A question that the command asks first SHALL take its answer from the owner only.
+
+#### Scenario: The owner
+
+- **WHEN** the paired owner types `/stop` in the topic of a working session
+- **THEN** the turn is stopped
+
+#### Scenario: Another member
+
+- **WHEN** another member types `/stop`, or `/halt` whose control is `stop`
+- **THEN** one refusal is sent and nothing is stopped
+
+#### Scenario: No owner known
+
+- **WHEN** anyone types `/stop` in a group paired without a known owner
+- **THEN** it is refused with how to pair, and after pairing the owner's `/stop` works
+
+#### Scenario: Stop is open to the group
+
+- **WHEN** `tap` says `group` for `stop` and another member types `/stop`
+- **THEN** the turn is stopped
 
 ### Requirement: An action cannot take the name of another command
 

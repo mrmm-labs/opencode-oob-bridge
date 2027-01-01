@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
+import { parseButtons } from "./buttons.ts"
 import { ALIASES, NAMES } from "./commandmenu.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
@@ -26,8 +27,11 @@ async function rig(
     queued?: () => Promise<number | undefined>
     chatCfg?: Record<string, unknown>
     operator?: string
+    /** The paired chat; a private one without it. */
+    chatId?: number
   } = {},
 ) {
+  const chat = o.chatId ?? CHAT
   const tg = await fakeTelegram()
   tg.forum = true
   const dir = await mkdtemp(join(tmpdir(), "oobb-intr-"))
@@ -59,7 +63,7 @@ async function rig(
   }
   const channel = new TelegramConnector({
     token: async () => tg.token,
-    chatId: String(CHAT),
+    chatId: String(chat),
     operator: o.operator,
     apiBase: tg.url,
     topicsFile: join(dir, "topics.json"),
@@ -108,6 +112,7 @@ async function rig(
       .map((b) => b.callback_data)
   return {
     tg,
+    channel,
     bridge,
     clock,
     state,
@@ -119,9 +124,9 @@ async function rig(
     said,
     buttons,
     say: (text: string, sender?: number) =>
-      tg.message(CHAT, text, undefined, thread, {}, sender),
+      tg.message(chat, text, undefined, thread, {}, sender),
     tap: (data: string, messageID: number, sender?: number) =>
-      tg.callback(CHAT, messageID, data, thread, sender),
+      tg.callback(chat, messageID, data, thread, sender),
     /** The newest message with a yes/no menu, and the callback data of a choice. */
     async menu() {
       const m = await tg.waitFor(() =>
@@ -269,7 +274,7 @@ describe("only the paired owner may interrupt", () => {
       for (const n of [...all, "last"])
         tg.message(CHAT, "/" + n, undefined, undefined, {}, OTHER)
       await tg.waitFor(() => reached.includes("last"))
-      const guarded = ["station", "interrupt", "halt"]
+      const guarded = ["station", "interrupt", "stop", "halt"]
       assert.deepEqual(reached, [
         ...all.filter((n) => !guarded.includes(n.toLowerCase())),
         "last",
@@ -325,6 +330,118 @@ describe("only the paired owner may interrupt", () => {
   })
 })
 
+describe("only the paired owner may type /stop", () => {
+  const GROUP = -1001234567890
+  const STOP = { type: "control", control: "stop", label: "Halt" }
+  const buttons = (tap?: object, halt: object = STOP) => {
+    const p = parseButtons(
+      JSON.stringify({
+        version: 1,
+        actions: { halt },
+        surfaces: { command_list: { items: ["stop", "halt"] } },
+        ...(tap && { tap }),
+      }),
+    )
+    if ("error" in p) throw new Error(p.error)
+    return p.buttons
+  }
+  const group = (operator?: string) => rig({ chatId: GROUP, operator })
+
+  it("stops for the owner in the topic of a group and of a private chat", async () => {
+    for (const r of [await group(String(OWNER)), await rig()]) {
+      r.say("/stop", OWNER)
+      await r.said(/Stopped the running turn/)
+      assert.deepEqual(r.interrupts, ["root"])
+      await r.done()
+    }
+  })
+
+  it("tells the owner in General where it works, and never refuses him", async () => {
+    const r = await group(String(OWNER))
+    r.tg.message(GROUP, "/stop", undefined, undefined, {}, OWNER)
+    await r.said(/send it in that session's topic/)
+    assert.ok(!r.sends().some((b) => /owner/.test(b.text)))
+    await r.done()
+  })
+
+  it("refuses every other member once, and the turn runs on", async () => {
+    const r = await group(String(OWNER))
+    r.bridge.setButtons(buttons())
+    const typed = ["/stop", "/STOP now", "/halt"]
+    for (const text of typed) r.say(text, OTHER)
+    r.say("/status", OTHER)
+    await r.said(/Status card refreshed/)
+    const refused = r
+      .sends()
+      .filter((b) => /Only the paired owner/.test(b.text))
+    assert.equal(refused.length, typed.length)
+    assert.ok(refused.every((b) => b.message_thread_id === r.thread))
+    assert.deepEqual(r.interrupts, [])
+    await r.done()
+  })
+
+  it("refuses everyone while no owner is paired and says how to pair; after pairing it works", async () => {
+    const r = await group()
+    r.say("/stop", OWNER)
+    await r.said(/owner of this chat is not known.*\/oob pair telegram/)
+    assert.deepEqual(r.interrupts, [])
+    const p = await r.channel.pair()
+    r.tg.message(GROUP, p.code, undefined, undefined, { is_forum: true }, OWNER)
+    await p.paired
+    r.say("/stop", OWNER)
+    await r.said(/Stopped the running turn/)
+    r.say("/stop", OTHER)
+    await r.said(/Only the paired owner/)
+    assert.deepEqual(r.interrupts, ["root"])
+    await r.done()
+  })
+
+  it("has no other typed way to the stop for a member", async () => {
+    const r = await group(String(OWNER))
+    r.bridge.setButtons(buttons(undefined, { ...STOP, confirm: true }))
+    r.say("/halt", OWNER)
+    await r.said(/Halt\?/)
+    const card = r.tg.lastMessageId
+    r.tg.message(GROUP, "/stop", card, r.thread, {}, OTHER)
+    for (const text of ["/pick yes", "/reply yes", "/chat stop", "yes"])
+      r.say(text, OTHER)
+    r.say("/status", OTHER)
+    await r.said(/Status card refreshed/)
+    assert.deepEqual(r.interrupts, [])
+    await r.done()
+  })
+
+  it("follows the setting of the Stop button", async () => {
+    const r = await group(String(OWNER))
+    r.bridge.setButtons(buttons({ actions: { stop: "group" } }))
+    r.say("/halt", OTHER)
+    await r.said(/Only the paired owner/)
+    assert.deepEqual(r.interrupts, [])
+    r.say("/stop", OTHER)
+    await r.said(/Stopped the running turn/)
+    assert.deepEqual(r.interrupts, ["root"])
+    await r.done()
+  })
+
+  it("takes the yes of an added stop command from the owner only", async () => {
+    const r = await group(String(OWNER))
+    r.bridge.setButtons(buttons(undefined, { ...STOP, confirm: true }))
+    r.say("/halt", OWNER)
+    const m = await r.said(/Halt\?/)
+    const yes = r.buttons(m)[0]
+    r.tap(yes, r.tg.lastMessageId, OTHER)
+    await r.tg.waitFor(() =>
+      r.tg
+        .of("answerCallbackQuery")
+        .find((c) => /Only the paired owner/.test(c.body.text)),
+    )
+    assert.deepEqual(r.interrupts, [])
+    r.tap(yes, r.tg.lastMessageId, OWNER)
+    await r.said(/Stopped the running turn/)
+    assert.deepEqual(r.interrupts, ["root"])
+    await r.done()
+  })
+})
 describe("what the interrupt says and does", () => {
   const ask = async (r: Rig) => {
     r.say("/interrupt")
