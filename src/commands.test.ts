@@ -1175,6 +1175,35 @@ describe("commands: the list of the button settings", () => {
     await r.done()
   })
 
+  it("takes a digit in an added name, and no other text with one becomes a command", async () => {
+    const r = await rig()
+    const texts = [
+      "/wipe2 first",
+      "/v2 is broken",
+      "/s3",
+      "/h264@work fails",
+      "/wipe3",
+    ]
+    r.say(texts[0]!, THREAD)
+    await r.tg.waitFor(() => r.log.prompts.length === 1)
+    r.bridge.setButtons(
+      set(["wipe2"], {
+        wipe2: { type: "prompt", label: "Wipe", text: "x", confirm: true },
+        wipe3: { type: "prompt", label: "Not in the list", text: "x" },
+      }),
+    )
+    for (const text of texts.slice(1)) r.say(text, THREAD)
+    // each one waits for its reactions
+    await r.tg.waitFor(() => r.log.prompts.length === texts.length, 10_000)
+    r.say("/Wipe2", THREAD)
+    await r.answered(/Wipe\?/)
+    assert.deepEqual(
+      r.log.prompts.map((p) => p.text),
+      texts,
+    )
+    await r.done()
+  })
+
   it("needs chat on, and the action in the list", async () => {
     const r = await rig({ chatOn: false })
     r.bridge.setButtons(set(["tests"]))

@@ -1389,9 +1389,10 @@ export class Bridge {
   }
 
   private async stateLine(): Promise<void> {
-    const kept = this.unsaid
+    const kept = [...this.unsaid]
+    this.unsaid.clear()
     await this.say(`📡 Routing on · ${this.router.why()}`)
-    if (kept) await this.say(kept)
+    for (const text of kept) await this.say(text)
   }
 
   /** What the buttons of the cards are and do now. */
@@ -1410,16 +1411,19 @@ export class Bridge {
     return this.buttons.fields
   }
 
-  /** What was to be said while the person was present; only the last one matters. */
-  private unsaid?: string
+  /** What was to be said while the person was present, oldest first; the same text is kept once, at its last place. */
+  private unsaid = new Set<string>()
 
   /** A line about the bridge itself, in General or the private chat; kept until the person is away. */
   async say(text: string): Promise<void> {
     if (!this.router.away()) {
-      this.unsaid = text
+      this.unsaid.delete(text)
+      this.unsaid.add(text)
       return
     }
-    this.unsaid = undefined
+    const kept = [...this.unsaid]
+    this.unsaid.clear()
+    for (const old of kept) await this.say(old)
     const f = this.fmt("notice", { text })
     await this.dispatch(
       "notice",

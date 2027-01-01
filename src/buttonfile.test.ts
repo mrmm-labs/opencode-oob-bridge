@@ -79,11 +79,12 @@ describe("the button settings file", () => {
     a.w.stop()
     const b = await rig("{ broken", a.dir)
     assert.equal(b.label(), "One")
-    assert.match(b.told[0]!, /not applied/)
+    assert.match(b.told[0]!, /not applied.*The last good ones stay in use\.$/)
     b.w.stop()
     await writeFile(join(a.dir, "oob-buttons.last.jsonc"), '{"version":9}')
     const c = await rig("{ broken", a.dir)
     assert.equal(c.applied.length, 0, "the defaults are never replaced")
+    assert.match(c.told[0]!, /not applied.*The default buttons are in use\.$/)
     c.w.stop()
   })
 
@@ -163,6 +164,13 @@ describe("the button settings file", () => {
           ship: { type: "prompt", label: "One", text },
           squash: { type: "command", label: "Squash", command: "compact" },
           effort: { type: "command", label: "Effort", command: "variant" },
+          max: {
+            type: "command",
+            label: "Max",
+            command: "variant",
+            args: "max",
+          },
+          qa: { type: "command", label: "QA", command: "qa", args: "web" },
         },
         surfaces: { command_list: { items } },
         tap: { actions: tap },
@@ -184,6 +192,10 @@ describe("the button settings file", () => {
         "Everyone in the group can now use: squash (compact).",
       ],
       [more(["squash", "ship"], "y"), undefined],
+      [
+        more(["squash", "ship", "max"], "y", { qa: "group" }),
+        "Everyone in the group can now use: /max (variant with fixed arguments), qa (with fixed arguments).",
+      ],
     ] as const) {
       const n = r.told.length
       await writeFile(r.path, text)

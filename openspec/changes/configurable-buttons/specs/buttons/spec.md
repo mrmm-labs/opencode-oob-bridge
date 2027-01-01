@@ -183,7 +183,7 @@ While chat is on, the status card SHALL have the Stop chat button. When the rows
 
 ### Requirement: A change applies without a restart and an error changes nothing
 
-The bridge SHALL notice a saved change within about 10 seconds and use it without a restart. When the file is refused or cannot be read, the bridge SHALL keep the last good settings, also over a restart, and SHALL keep running. It SHALL tell the chat once for each broken content, and once when a change was applied. With no last good settings it SHALL use the defaults.
+The bridge SHALL notice a saved change within about 10 seconds and use it without a restart. When the file is refused or cannot be read, the bridge SHALL keep the last good settings, also over a restart, and SHALL keep running. It SHALL tell the chat once for each broken content, and once when a change was applied. With no last good settings it SHALL use the defaults, and the message about a refused file SHALL say which of the two are in use.
 
 #### Scenario: Good change
 
@@ -207,7 +207,7 @@ The bridge SHALL notice a saved change within about 10 seconds and use it withou
 
 ### Requirement: Opened actions are named
 
-When new settings let every member use an action, as a button or as a typed command, the message that says they apply SHALL name that action, and the command or control it runs when that has another name.
+When new settings let every member use an action, as a button or as a typed command, the message that says they apply SHALL name that action, the command or control it runs when that has another name, and that it has fixed arguments when it does. Messages that wait while the person is present SHALL all be sent, in order, when the person is away; the same text is sent once.
 
 #### Scenario: One opened
 
@@ -218,6 +218,11 @@ When new settings let every member use an action, as a button or as a typed comm
 
 - **WHEN** a saved change adds the action `squash`, which runs `compact` and is `owner`, to the command list
 - **THEN** the message names `/squash (compact)`
+
+#### Scenario: Two changes while present
+
+- **WHEN** the person is present, one saved change opens `/ship` and the next one only changes a label
+- **THEN** the message that names `/ship` is sent when the person is away, before the message of the second change
 
 ### Requirement: Loading the settings never holds up the bridge
 

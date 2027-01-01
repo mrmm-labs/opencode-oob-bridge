@@ -48,7 +48,11 @@ const opened = (was: Buttons, now: Buttons): string[] => {
   const named = (e: Entry) => {
     const a = e.action
     const does = "command" in a ? a.command : "control" in a ? a.control : e.id
-    return does === e.id ? e.id : `${e.id} (${does})`
+    const more = [
+      ...(does === e.id ? [] : [does]),
+      ...("args" in a && a.args ? ["with fixed arguments"] : []),
+    ].join(" ")
+    return more ? `${e.id} (${more})` : e.id
   }
   return [
     ...[...now.actions.values()]
@@ -107,7 +111,7 @@ export async function watchButtons(o: {
     problem = why
     log("buttons_refused", { reason: why })
     o.tell(
-      `⚠ The button settings were not applied: ${why}. The last good ones stay in use.`,
+      `⚠ The button settings were not applied: ${why}. ${used === DEFAULTS ? "The default buttons are in use." : "The last good ones stay in use."}`,
     )
   }
 
