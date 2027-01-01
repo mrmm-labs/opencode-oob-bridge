@@ -1,0 +1,18 @@
+// actions.review.ask
+{
+  "version": 1,
+  "actions": {
+    "review": {
+      "type": "prompt",
+      "label": "Review",
+      "text": "Review your last change.",
+      "ask": {
+        "question": "Review what?",
+        "choices": [
+          { "label": "Last", "value": "Review your last change." },
+          { "label": "All", "value": "Review the whole branch." },
+        ],
+      },
+    },
+  },
+}

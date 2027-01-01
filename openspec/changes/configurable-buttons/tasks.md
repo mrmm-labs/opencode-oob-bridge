@@ -14,10 +14,8 @@ Each test is written first and seen to fail.
 
 ## 2. Asking first, and the command list (PR 2, about 350 lines)
 
-Until this ships, the parser refuses `ask`, `confirm` and `command_list` with "not available yet".
-
-- [ ] 2.1 `ask` and `confirm` through the connector's menu, checked again at the pick. Verify: `src/card-tap.test.ts`.
-- [ ] 2.2 `command_list`: order, left out, added actions, names that collide; typed actions run with the gates of session commands. Verify: `src/commandmenu.test.ts`, `src/commands.test.ts`.
+- [x] 2.1 `ask` and `confirm` through the connector's menu, checked again at the pick. Verify: `src/card-tap.test.ts`.
+- [x] 2.2 `command_list`: order, left out, added actions, names that collide; typed actions run with the gates of session commands. Verify: `src/commandmenu.test.ts`, `src/commands.test.ts`.
 
 ## 3. The Mini App (PR 3, about 350 lines)
 

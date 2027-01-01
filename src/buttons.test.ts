@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises"
 import { describe, it } from "node:test"
 
 import {
+  asks,
   COMMANDS,
   CONTROLS,
   DEFAULTS,
@@ -71,8 +72,9 @@ describe("button settings: defaults", () => {
   })
 
   it("replaces a default action by its id", () => {
-    const b = ok({ version: 1, actions: { qa: prompt("Ask me") } })
-    assert.deepEqual(labels(b, "status_card")[0], ["Tests", "Update"])
+    const b = ok({ version: 1, actions: { continue: prompt("Go on") } })
+    assert.ok(labels(b, "turn_card")[0].includes("Tests"))
+    assert.ok(!labels(b, "turn_card")[0].includes("Continue"))
   })
 })
 
@@ -201,13 +203,6 @@ describe("button settings: what is refused", () => {
       /^tap\.actions\.nope/,
     ],
     ["41 actions", { version: 1, actions: many(41) }, /^actions: .*40/],
-    ["ask", act({ ...prompt("x"), ask: {} }), /x\.ask: not available yet/],
-    ["confirm", act(prompt("x", { confirm: true })), /not available yet/],
-    [
-      "the command list",
-      { version: 1, surfaces: { command_list: {} } },
-      /command_list: not available yet/,
-    ],
     [
       "the app",
       { version: 1, surfaces: { app_session: {} } },
@@ -437,6 +432,164 @@ describe("button settings: the reference on a card", () => {
     for (const r of ["", "qa", "qa:", "constructor:0", "qa:000000000000"])
       assert.equal(lookup(DEFAULTS, r), undefined)
   })
+})
+
+describe("button settings: asking first", () => {
+  const ask = {
+    question: "Review what?",
+    choices: [
+      { label: "Last", value: "Review your last change." },
+      { label: "All", value: "Review the whole branch." },
+    ],
+  }
+  const review = (more: object = {}) =>
+    act({ type: "prompt", label: "Review", ask, ...more })
+  const entry = (v: unknown) => ok(v).actions.get("x")!
+
+  it("takes ask in place of the text or the argument", () => {
+    assert.deepEqual(entry(review()).action, { type: "prompt", ask })
+    assert.deepEqual(
+      entry(act({ type: "command", command: "qa", label: "QA", ask })).action,
+      { type: "command", command: "qa", ask },
+    )
+  })
+
+  it("changes the fingerprint with the choices and with confirm", () => {
+    const other = { ...ask, choices: [ask.choices[1], ask.choices[0]] }
+    const prints = [
+      review(),
+      review({ ask: other }),
+      act(prompt("x")),
+      act(prompt("x", { confirm: true })),
+    ].map((v) => entry(v).print)
+    assert.equal(new Set(prints).size, 4)
+    // a button that does not ask keeps its fingerprint
+    assert.equal(
+      entry(act(prompt("x", { confirm: false }))).print,
+      entry(act(prompt("x"))).print,
+    )
+  })
+
+  it("leaves interrupt and undo their own question", () => {
+    for (const a of [
+      { type: "control", control: "interrupt", label: "x" },
+      { type: "command", command: "undo", label: "x" },
+    ])
+      for (const confirm of [true, false])
+        assert.equal(asks(entry(act({ ...a, confirm })).action), false)
+    assert.equal(asks(entry(review()).action), true)
+  })
+
+  const choices = (c: unknown) => review({ ask: { question: "q", choices: c } })
+  for (const [name, file, re] of [
+    ["ask with text", review({ text: "x" }), /^actions\.x\.ask: .*text/],
+    [
+      "ask with args",
+      act({ type: "command", command: "qa", label: "x", args: "a", ask }),
+      /^actions\.x\.ask: .*args/,
+    ],
+    ["ask with confirm", review({ confirm: true }), /^actions\.x\.confirm/],
+    [
+      "ask for an agent",
+      act({ type: "command", command: "agent", label: "x", ask }),
+      /^actions\.x\.ask/,
+    ],
+    [
+      "confirm on a link",
+      act({ type: "open", to: "app", label: "x", confirm: true }),
+      /^actions\.x\.confirm/,
+    ],
+    [
+      "confirm on stop_chat",
+      {
+        version: 1,
+        actions: {
+          stop_chat: {
+            type: "control",
+            control: "stop_chat",
+            label: "x",
+            confirm: true,
+          },
+        },
+      },
+      /^actions\.stop_chat\.confirm/,
+    ],
+    ["confirm as text", act(prompt("x", { confirm: "no" })), /x\.confirm/],
+    ["one choice", choices([ask.choices[0]]), /ask\.choices: .*2 to 8/],
+    ["nine", choices(Array(9).fill(ask.choices[0])), /ask\.choices: /],
+    [
+      "a choice without a value",
+      choices([ask.choices[0], { label: "b" }]),
+      /ask\.choices\[1\]\.value/,
+    ],
+    [
+      "an unknown key in a choice",
+      choices([{ ...ask.choices[0], run: "x" }, ask.choices[1]]),
+      /ask\.choices\[0\]\.run: unknown key/,
+    ],
+    [
+      "an argument over two lines",
+      act({
+        type: "command",
+        command: "qa",
+        label: "x",
+        ask: {
+          question: "q",
+          choices: [ask.choices[0], { label: "b", value: "a\nb" }],
+        },
+      }),
+      /choices\[1\]\.value/,
+    ],
+  ] as Array<[string, unknown, RegExp]>)
+    it("refuses " + name, () => assert.match(why(file), re))
+})
+
+describe("button settings: the command list", () => {
+  const list = (items: unknown, actions: object = {}) => ({
+    version: 1,
+    actions,
+    surfaces: { command_list: { items } },
+  })
+  const tests = { tests: { type: "prompt", label: "Run tests", text: "x" } }
+  const link = { board: { type: "open", label: "x", url: "https://e.com" } }
+
+  it("keeps the order, and is not set without the key", () => {
+    assert.deepEqual(ok(list(["status", "tests", "stop"], tests)).commands, [
+      "status",
+      "tests",
+      "stop",
+    ])
+    assert.equal(DEFAULTS.commands, undefined)
+  })
+
+  it("lets an action have the name of the command it runs", () => {
+    const a = {
+      effort: { type: "command", command: "variant", label: "x" },
+      interrupt: { type: "control", control: "interrupt", label: "x" },
+    }
+    assert.ok(ok({ version: 1, actions: a }))
+  })
+
+  for (const [name, file, re] of [
+    ["an unknown name", list(["nope"]), /command_list\.items\[0\]/],
+    ["a name twice", list(["stop", "stop"]), /command_list\.items\[1\]/],
+    ["a link", list(["board"], link), /command_list\.items\[0\]/],
+    ["diff", list(["diff"]), /command_list\.items\[0\]/],
+    ["stop_chat", list(["stop_chat"]), /command_list\.items\[0\]/],
+    ["an internal command", list(["pick"]), /command_list\.items\[0\]/],
+    ["41 items", list(Array(41).fill("stop")), /command_list\.items: .*40/],
+    [
+      "a prompt named like a command",
+      { version: 1, actions: { model: prompt("x") } },
+      /^actions\.model: .*command/,
+    ],
+    [
+      "a prompt named like an alias",
+      { version: 1, actions: { start: prompt("x") } },
+      /^actions\.start: .*command/,
+    ],
+  ] as Array<[string, unknown, RegExp]>)
+    it("refuses " + name, () => assert.match(why(file), re))
 })
 
 describe("docs/buttons", () => {

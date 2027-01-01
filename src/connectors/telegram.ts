@@ -24,6 +24,7 @@ import type {
   Settled,
 } from "../approvals/types.ts"
 import {
+  asks,
   DEFAULTS,
   lookup,
   refOf,
@@ -2398,7 +2399,7 @@ export class TelegramConnector implements Connector {
     const e = cb?.data?.startsWith("b:")
       ? lookup(this.buttons, cb.data.slice(2))
       : undefined
-    const action = e && sends(e.action) ? e.label : old
+    const action = e && sends(e.action) && !asks(e.action) ? e.label : old
     if (!cb?.message || !action || String(cb.message.chat.id) !== this.chatId)
       return
     // who may not tap it is told so by the handler
@@ -3186,9 +3187,14 @@ export class TelegramConnector implements Connector {
       from: { connector: this.id, chat: String(message.chat.id) },
       inline: true,
     }
-    if (e.action.type === "control" && e.action.control !== "interrupt")
+    const first = asks(e.action)
+    if (
+      e.action.type === "control" &&
+      e.action.control !== "interrupt" &&
+      !first
+    )
       return this.answer(cb.id, inbound, message)
-    const send = sends(e.action)
+    const send = sends(e.action) && !first
     await this.toast(
       cb.id,
       send ? tapPending(e.label, await this.topicName(thread)) : undefined,
