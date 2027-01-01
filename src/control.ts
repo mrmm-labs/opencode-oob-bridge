@@ -168,6 +168,8 @@ export class Control {
   link: { status(): LinkStatus } | undefined
   /** The message-core transport's lines; set under `transport: "sb"`. A read asks for a fresh view, the answer is the last one. */
   sb: { lines(): string[]; refresh(): Promise<void> } | undefined
+  /** What is wrong with the button settings, when something is. */
+  buttons: { line(): string | undefined } | undefined
   /** The approvals service, once the server has started it. */
   approvals: ApprovalService | undefined
 
@@ -653,6 +655,7 @@ export class Control {
       },
       link: this.link?.status(),
       sb: this.sb?.lines(),
+      buttons: this.buttons?.line(),
       trace: traces.statLines(),
       sessions,
       stuck: this.stuck(),

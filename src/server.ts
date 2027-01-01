@@ -21,6 +21,8 @@ import { KeychainStore } from "./approvals/keystore.ts"
 import { connectorTypes } from "./connectors/index.ts"
 import type { Connector } from "./connectors/types.ts"
 import { dataDir, loadConfig, type Config } from "./config.ts"
+import { watchButtons } from "./buttonfile.ts"
+import { buttonsPath } from "./paths.ts"
 import { DigestLog } from "./digest.ts"
 import { Control, sqliteProbe } from "./control.ts"
 import { Core } from "./core/index.ts"
@@ -96,6 +98,7 @@ export const timings: {
   sessionGetMs: number
   stallMs?: number
   watchMs?: number
+  buttonsMs?: number
 } = { sessionGetMs: 8_000 }
 
 type Info = {
@@ -687,6 +690,7 @@ async function boot(
       approvals.gate({ action, decision }).kind === "allow",
     canReply: () => host.canReplyForm?.() ?? true,
     quiet: (kind) => bridge.quietFor(kind),
+    fields: () => bridge.cardFields(),
   })
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
@@ -802,6 +806,14 @@ async function boot(
     everyMs: timings.watchMs,
   })
   bridge.start()
+  const buttons = await watchButtons({
+    path: buttonsPath(),
+    dir,
+    apply: (b) => bridge.setButtons(b),
+    tell: (text) => void bridge.say(text),
+    everyMs: timings.buttonsMs,
+  })
+  control.buttons = buttons
   control.start()
   log("server_started", {
     version: RUNNING,
@@ -818,6 +830,7 @@ async function boot(
     sendFile: (sessionID, input) => bridge.sendFile(sessionID, input),
     async stop() {
       unwatch()
+      buttons.stop()
       await deadman?.stop()
       await link?.stop()
       ac.abort()

@@ -4,6 +4,7 @@
  * cut and no text is ever read as markup. A message is at most 4096 characters.
  */
 import type { ApprovalView, Settled } from "../approvals/types.ts"
+import { FIELDS, type Field } from "../buttons.ts"
 import { plainLabel } from "../classify.ts"
 import { filterSecrets } from "../filter.ts"
 import { clock } from "../util.ts"
@@ -248,7 +249,11 @@ const watchLine = (w: NonNullable<SessionState["watch"]>): string =>
       : "🔕 <b>Not watched</b>"
 
 /** The pinned status card of a session topic. `icon` is the topic's emoji, shown with the project. */
-export function renderStatus(s: SessionState, icon?: string): string {
+export function renderStatus(
+  s: SessionState,
+  icon?: string,
+  fields: readonly Field[] = FIELDS,
+): string {
   const at = clock(s.at)
   const state =
     s.state === "working"
@@ -261,20 +266,20 @@ export function renderStatus(s: SessionState, icon?: string): string {
   const head = watchHead(s)
   const model = s.model && s.variant ? `${s.model} (${s.variant})` : s.model
   const agent = [s.agent, model].filter(Boolean).join(" · ")
-  return [
-    head ? `${head} — ${state}` : state,
-    ...(s.title ? [`📌 ${fit(clean(s.title), 200)}`] : []),
-    ...(agent ? [`🤖 ${fit(clean(agent), 120)}`] : []),
-    `📁 ${fit(clean(s.project), 80)}${icon ? ` ${icon}` : ""}`,
-    `🆔 <code>${esc(s.id.slice(-6))}</code>`,
-    ...(s.stuck
-      ? [
-          `⚠ Busy for ${span(s.stuck.busyMs)}, no progress for ${span(s.stuck.quietMs)}`,
-        ]
-      : []),
-    ...(s.watch ? [watchLine(s.watch)] : []),
-    `🕐 ${at}`,
-  ].join("\n")
+  const lines: Record<Field, string | undefined | false> = {
+    title: !!s.title && `📌 ${fit(clean(s.title), 200)}`,
+    agent: !!agent && `🤖 ${fit(clean(agent), 120)}`,
+    project: `📁 ${fit(clean(s.project), 80)}${icon ? ` ${icon}` : ""}`,
+    session: `🆔 <code>${esc(s.id.slice(-6))}</code>`,
+    stuck:
+      s.stuck &&
+      `⚠ Busy for ${span(s.stuck.busyMs)}, no progress for ${span(s.stuck.quietMs)}`,
+    watch: s.watch && watchLine(s.watch),
+    time: `🕐 ${at}`,
+  }
+  return [head ? `${head} — ${state}` : state, ...fields.map((f) => lines[f])]
+    .filter(Boolean)
+    .join("\n")
 }
 
 /** A length of time in words, to the minute: `45 min`, `2 h 5 min`. */

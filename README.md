@@ -669,6 +669,38 @@ When a turn of a mirrored session ends and it changed a file, or ran at least `t
 
 **Card buttons answer at once.** A tap on QA, Update or Continue is answered with a toast ("⏳ QA sent to <topic>") the moment it arrives, before any work. The state then shows as a reaction on the tapped message: sent, steered (the session was working), queued (Continue behind a busy turn) or failed. A failure, or no answer from OpenCode within 12 s, also posts a line in the topic with the reason. Stop, Resume and Diff keep their result toast. Taps of a topic run one after the other and never wait for its messages. Each tap's `telegram_inbound` log line carries `action`, `result` and `ack_ms`.
 
+### Buttons on the cards
+
+The buttons of the status card and of the turn card, and the lines of the status card, can be changed with a file `oob-buttons.jsonc` beside the config file. Without it the cards have the buttons described above. The file is read again every 10 seconds: no restart is needed.
+
+```jsonc
+{
+  "version": 1,
+  "actions": {
+    "ship": {
+      "type": "prompt",
+      "label": "Ship",
+      "icon": "🚀",
+      "text": "Run the tests, then open a pull request.",
+    },
+  },
+  "surfaces": {
+    "status_card": {
+      "fields": ["title", "project", "time"],
+      "rows": [["ship", "update"], ["interrupt"]],
+    },
+  },
+  // who can tap: "owner" (the default) or "group"
+  "tap": { "actions": { "update": "group" } },
+}
+```
+
+- An action is a prompt, a command of the bot, a built-in control or a link. It is never a shell command, and a button never approves a permission or turns chat on. **Stop chat** is added when you leave it out. All the rules, with examples: [docs/buttons](docs/buttons/README.md).
+- **Who can tap.** Only the paired owner, unless the file says `group` for an action (`tap.actions`) or for all (`tap.default`); `group` is every member of the paired chat. Interrupt and choosing the agent are always for the owner. In a group paired by a version that did not store the owner, the buttons for the owner are refused for everybody and say so: pair the chat again. `/chat off` can always be typed.
+- **A tap never does something else than the button you saw.** When the action behind a button changed or is gone, the tap sends nothing, says so, and the card is corrected.
+- **A mistake in the file** is told once in General or the private chat, and in `/oob status`. The last good settings stay in use, also after a restart.
+- When a message core draws the cards, only the lines of the status card follow the file for now.
+
 ### Commands
 
 The bot registers one command list for the paired chat (Telegram has no per-topic menu), so it

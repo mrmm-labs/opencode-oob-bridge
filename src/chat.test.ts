@@ -506,8 +506,8 @@ describe("chat from Telegram: deny list and the Stop button", () => {
     assert.deepEqual(card.reply_markup, {
       inline_keyboard: [
         [
-          { text: "QA", callback_data: "ctl:qa" },
-          { text: "Update", callback_data: "ctl:update" },
+          { text: "QA", callback_data: "b:qa:f91389cc35f2" },
+          { text: "Update", callback_data: "b:update:b3c656eed6f7" },
         ],
         [{ text: "🛑 Stop chat", callback_data: "chatoff" }],
       ],

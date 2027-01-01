@@ -23,6 +23,19 @@ import type {
   ApprovalView,
   Settled,
 } from "../approvals/types.ts"
+import {
+  DEFAULTS,
+  lookup,
+  refOf,
+  rowsOf,
+  sends,
+  STALE,
+  type Buttons,
+  type Entry,
+  type Facts,
+  type Surface,
+  type Tap,
+} from "../buttons.ts"
 import { filterSecrets } from "../filter.ts"
 import { parseReply, type Question } from "../inbound.ts"
 import { log } from "../logger.ts"
@@ -334,6 +347,7 @@ export const REOPEN_DWELL_MS = 10 * 60_000
 const TAG_MAX = 60
 const SHARED_HINT =
   "This topic is shared by agents with no topic of their own. Reply to one agent's message to write to it."
+/** The buttons of cards posted before the button settings, and ▶ Resume of an alert. */
 const CARD_TAP = /^ctl:(resume|diff|continue|qa|update|stop)$/
 /** The buttons that send the session a message: their state shows on the tapped message. */
 const SENDS = /^ctl:(continue|qa|update)$/
@@ -348,6 +362,9 @@ const tapPending = (action: string, name: string) =>
   `⏳ ${TAP_LABEL[action] ?? action} sent to ${name}`
 
 const OWNER_ONLY = "Only the paired owner can interrupt a turn."
+const NOT_OWNER = "Only the paired owner can use this button."
+const NO_OWNER =
+  "The owner of this chat is not known. Pair it again to use this button."
 /** How late a station tap may still run, and how much a poll may overrun before what it brings counts as held. */
 const STATION_FRESH_MS = 30_000
 /** After an update from the paired chat, the connector may answer it while the person counts as present. */
@@ -427,7 +444,7 @@ type Topic = {
   name?: string
   iconId?: string
   icon?: string
-  /** What the card shows now; not kept across restarts. */
+  /** The text and buttons the card shows now; not kept across restarts. */
   cardText?: string
   /** The name in Telegram has the open mark; `name` never does. */
   marked?: boolean
@@ -468,6 +485,7 @@ export class TelegramConnector implements Connector {
   private connected: boolean | undefined
   private lastError: string | undefined
   private onInbound: OnInbound | undefined
+  private buttons: Buttons = DEFAULTS
   private signal: AbortSignal | undefined
   private polling = false
   private pollOkAt: number | undefined
@@ -802,6 +820,10 @@ export class TelegramConnector implements Connector {
     return app.link && id
       ? { text, url: app.link + "?startapp=" + id }
       : undefined
+  }
+
+  setButtons(b: Buttons): void {
+    this.buttons = b
   }
 
   appOpen(): boolean {
@@ -1734,10 +1756,10 @@ export class TelegramConnector implements Connector {
     }
 
     if (this.opts.statusCard !== false) {
-      const text = renderStatus(s, topic.icon)
-      if (topic.cardText !== text && due(live.editedAt, CARD_GAP_MS)) {
+      const c = this.drawn(s, topic.icon)
+      if (topic.cardText !== c.key && due(live.editedAt, CARD_GAP_MS)) {
         live.editedAt = now
-        await this.card(topic, text, !!s.chat, s.id, s.state === "working")
+        await this.card(topic, c, s.id)
       }
     }
     await this.appMessage(key, s.id)
@@ -1857,37 +1879,26 @@ export class TelegramConnector implements Connector {
     log("topic_pin", { thread, outcome })
   }
 
+  /** A status card as it should be now; `key` changes when its text or its buttons do. */
+  private drawn(s: SessionState, icon?: string) {
+    const text = renderStatus(s, icon, this.buttons.fields)
+    const rows = this.cardButtons(
+      "status_card",
+      { chat: !!s.chat, busy: s.state === "working", stuck: !!s.stuck },
+      s.id,
+    )
+    return { text, rows, key: text + "\n" + JSON.stringify(rows) }
+  }
+
   /** Creates, pins or edits the status card of a topic. */
   private async card(
     topic: Topic,
-    text: string,
-    chat: boolean,
+    c: ReturnType<TelegramConnector["drawn"]>,
     sessionID: string,
-    busy = false,
   ): Promise<void> {
+    const { text } = c
     // Always sent: an edit without it would keep the old button.
-    const open = this.openButton(sessionID)
-    const reply_markup = {
-      inline_keyboard: [
-        ...(busy && chat
-          ? [
-              [
-                { text: "⏹ Interrupt", callback_data: "ctl:interrupt" },
-              ] as Button[],
-            ]
-          : []),
-        ...(chat
-          ? [
-              [
-                { text: "QA", callback_data: "ctl:qa" },
-                { text: "Update", callback_data: "ctl:update" },
-              ] as Button[],
-              [{ text: "🛑 Stop chat", callback_data: "chatoff" } as Button],
-            ]
-          : []),
-        ...(open ? [[open]] : []),
-      ],
-    }
+    const reply_markup = { inline_keyboard: c.rows }
     try {
       if (topic.card === undefined) {
         const m = await this.call<{ message_id: number }>("sendMessage", {
@@ -1916,10 +1927,10 @@ export class TelegramConnector implements Connector {
           reply_markup,
         })
       }
-      topic.cardText = text
+      topic.cardText = c.key
     } catch (err) {
       const m = (err as Error).message
-      if (/not modified/i.test(m)) topic.cardText = text
+      if (/not modified/i.test(m)) topic.cardText = c.key
       // Deleted in Telegram: the next change makes a new one.
       else if (/not found/i.test(m)) {
         topic.card = undefined
@@ -2371,8 +2382,15 @@ export class TelegramConnector implements Connector {
   /** A card button is answered the moment it arrives, before it waits in its lane or does any work. */
   private async earlyAck(u: Update): Promise<void> {
     const cb = u.callback_query
-    const action = SENDS.exec(cb?.data ?? "")?.[1]
+    const old = SENDS.exec(cb?.data ?? "")?.[1]
+    const e = cb?.data?.startsWith("b:")
+      ? lookup(this.buttons, cb.data.slice(2))
+      : undefined
+    const action = e && sends(e.action) ? e.label : old
     if (!cb?.message || !action || String(cb.message.chat.id) !== this.chatId)
+      return
+    // who may not tap it is told so by the handler
+    if ((e?.tap ?? this.tapOf(action)) !== "group" && !this.isOwner(cb.from))
       return
     try {
       // An unknown topic is left to the handler, which says so.
@@ -3066,6 +3084,109 @@ export class TelegramConnector implements Connector {
     }
   }
 
+  /** Whether this person may use the button; tells them when not. */
+  private async mayTap(
+    cb: NonNullable<Update["callback_query"]>,
+    tap: Tap,
+    what: string,
+  ): Promise<boolean> {
+    if (tap === "group" || this.isOwner(cb.from)) return true
+    this.note("refused", `${what}: not the owner`)
+    await this.toast(
+      cb.id,
+      this.operator() === undefined ? NO_OWNER : NOT_OWNER,
+    )
+    return false
+  }
+
+  /** Who can tap an older button: the rule of the action with its name. */
+  private tapOf(name: string): Tap {
+    return this.buttons.actions.get(name)?.tap ?? "owner"
+  }
+
+  /** The buttons of a card in this state. */
+  private cardButtons(
+    surface: Surface,
+    f: Facts,
+    sessionID: string,
+  ): Button[][] {
+    const draw = (e: Entry): Button | undefined =>
+      e.action.type === "open"
+        ? e.action.url
+          ? { text: e.label, url: e.action.url }
+          : this.openButton(sessionID, e.label)
+        : {
+            text: e.label,
+            callback_data: e.id === "stop_chat" ? "chatoff" : "b:" + refOf(e),
+          }
+    return rowsOf(this.buttons, surface, f)
+      .map((r) => r.map(draw).filter((b) => b !== undefined))
+      .filter((r) => r.length > 0)
+  }
+
+  /** Buttons that no longer hold: the status card is drawn again, another card loses them. */
+  private async dropButtons(
+    message: NonNullable<NonNullable<Update["callback_query"]>["message"]>,
+    update: string,
+  ): Promise<void> {
+    const sessionKey = await this.sessionAt(message.message_thread_id)
+    const topic = sessionKey && this.topics?.get(this.topicKey(sessionKey))
+    if (!topic || topic.card !== message.message_id)
+      return this.unbutton(String(message.message_id))
+    await this.onInbound?.({
+      kind: "command",
+      id: update,
+      time: Math.floor(Date.now() / 1000),
+      sessionKey,
+      text: "/status",
+      command: { name: "status", args: "" },
+      from: { connector: this.id, chat: String(message.chat.id) },
+      inline: true,
+    })
+  }
+
+  /** A tap on a button of the settings. */
+  private async onButton(
+    cb: NonNullable<Update["callback_query"]>,
+    ref: string,
+  ): Promise<void> {
+    const message = cb.message!
+    const e = lookup(this.buttons, ref)
+    if (!e) {
+      this.note("refused", "button: from older settings")
+      await this.toast(cb.id, STALE)
+      return this.dropButtons(message, "cb" + cb.id)
+    }
+    if (!(await this.mayTap(cb, e.tap, e.id))) return
+    const thread = message.message_thread_id
+    const sessionKey = await this.sessionAt(thread)
+    if (!sessionKey) return this.toast(cb.id, "Unknown session.")
+    const inbound: Inbound = {
+      kind: "control",
+      id: "cb" + cb.id,
+      time: Math.floor(Date.now() / 1000),
+      sessionKey,
+      text: "button",
+      button: ref,
+      from: { connector: this.id, chat: String(message.chat.id) },
+      inline: true,
+    }
+    if (e.action.type === "control" && e.action.control !== "interrupt")
+      return this.answer(cb.id, inbound)
+    const send = sends(e.action)
+    await this.toast(
+      cb.id,
+      send ? tapPending(e.label, await this.topicName(thread)) : undefined,
+    )
+    const out = await this.onInbound?.(inbound)
+    if (send) await this.tapped(cb, e.label, out)
+    else if (out) {
+      if (e.tap === "owner" && out.menu) out.menu.owner = true
+      await this.deliver(thread, out)
+    }
+    if (out?.stale) await this.dropButtons(message, "cb" + cb.id)
+  }
+
   private async onCallback(
     cb: NonNullable<Update["callback_query"]>,
     update: number,
@@ -3077,7 +3198,9 @@ export class TelegramConnector implements Connector {
     }
     if (cb.data?.startsWith("ap:")) return this.toast(cb.id, MOVED)
     if (cb.data?.startsWith(STATION_DATA)) return this.onStationTap(cb, update)
+    if (cb.data?.startsWith("b:")) return this.onButton(cb, cb.data.slice(2))
     if (cb.data === "chatoff") {
+      if (!(await this.mayTap(cb, this.tapOf("stop_chat"), "stop_chat"))) return
       const sessionKey = await this.sessionAt(cb.message.message_thread_id)
       if (!sessionKey) return this.toast(cb.id, "Unknown session.")
       return this.answer(cb.id, {
@@ -3091,10 +3214,7 @@ export class TelegramConnector implements Connector {
       })
     }
     if (cb.data === "ctl:interrupt") {
-      if (!this.isOwner(cb.from)) {
-        this.note("refused", "interrupt: not the owner")
-        return this.toast(cb.id, OWNER_ONLY)
-      }
+      if (!(await this.mayTap(cb, "owner", "interrupt"))) return
       const sessionKey = await this.sessionAt(cb.message.message_thread_id)
       if (!sessionKey) return this.toast(cb.id, "Unknown session.")
       await this.toast(cb.id)
@@ -3113,6 +3233,11 @@ export class TelegramConnector implements Connector {
     }
     const ctl = CARD_TAP.exec(cb.data ?? "")
     if (ctl) {
+      if (
+        ctl[1] !== "resume" &&
+        !(await this.mayTap(cb, this.tapOf(ctl[1]), ctl[1]))
+      )
+        return
       const sessionKey = await this.sessionAt(cb.message.message_thread_id)
       if (!sessionKey) return this.toast(cb.id, "Unknown session.")
       const inbound: Inbound = {
@@ -3322,14 +3447,12 @@ export class TelegramConnector implements Connector {
       const topic = this.topics?.get(key)
       const live = this.live.get(key)
       if (!topic || !live || this.opts.statusCard === false) return false
-      const text = renderStatus(live.want, topic.icon)
+      const c = this.drawn(live.want, topic.icon)
       topic.cardText = undefined
       live.editedAt = this.now()
-      const busy = live.want.state === "working"
-      await this.card(topic, text, !!live.want.chat, sessionID, busy)
+      await this.card(topic, c, sessionID)
       // A card gone from Telegram was made again, and pinned, by the call above.
-      if (topic.card === undefined)
-        await this.card(topic, text, !!live.want.chat, sessionID, busy)
+      if (topic.card === undefined) await this.card(topic, c, sessionID)
       else
         await this.call("pinChatMessage", {
           chat_id: this.chatId,
@@ -3488,10 +3611,7 @@ export class TelegramConnector implements Connector {
       await clear()
       return
     }
-    if (menu.owner && !this.isOwner(cb.from)) {
-      this.note("refused", "interrupt: not the owner")
-      return this.toast(cb.id, OWNER_ONLY)
-    }
+    if (menu.owner && !(await this.mayTap(cb, "owner", "menu"))) return
     if (act === "n") return this.toast(cb.id)
     if (act.startsWith("p")) {
       const page = Number(act.slice(1))
@@ -3522,6 +3642,7 @@ export class TelegramConnector implements Connector {
       from: { connector: this.id, chat: String(message.chat.id) },
       inline: true,
     })
+    if (menu.owner && out?.menu) out.menu.owner = true
     if (out) await this.deliver(message.message_thread_id, out)
   }
 
@@ -4019,7 +4140,7 @@ export class TelegramConnector implements Connector {
   async turnCard(
     session: NonNullable<Push["session"]>,
     card: TurnCard,
-    o: { chat: boolean },
+    o: Facts,
   ): Promise<string | undefined> {
     if (!this.chatId) return undefined
     try {
@@ -4033,19 +4154,7 @@ export class TelegramConnector implements Connector {
         link_preview_options: { is_disabled: true },
         disable_notification: true,
         reply_markup: {
-          inline_keyboard: [
-            [
-              { text: "Diff", callback_data: "ctl:diff" },
-              ...(o.chat
-                ? [
-                    { text: "Continue", callback_data: "ctl:continue" },
-                    { text: "QA", callback_data: "ctl:qa" },
-                    { text: "Update", callback_data: "ctl:update" },
-                  ]
-                : []),
-              { text: "Stop", callback_data: "ctl:stop" },
-            ],
-          ],
+          inline_keyboard: this.cardButtons("turn_card", o, session.id),
         },
       })
       this.remember(m.message_id, session.id)

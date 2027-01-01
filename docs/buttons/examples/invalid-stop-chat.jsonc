@@ -1,0 +1,7 @@
+// actions.stop_chat
+{
+  "version": 1,
+  "actions": {
+    "stop_chat": { "type": "prompt", "label": "Stop chat", "text": "Bye" },
+  },
+}

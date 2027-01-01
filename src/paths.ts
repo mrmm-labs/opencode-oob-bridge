@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 export type Env = NodeJS.ProcessEnv
 
@@ -12,6 +12,11 @@ export const configDir = (env: Env) =>
 
 export function configPath(env: Env = process.env): string {
   return legacy(env, "CONFIG") || join(configDir(env), "oob-bridge.jsonc")
+}
+
+/** The button settings, beside the config file. */
+export function buttonsPath(env: Env = process.env): string {
+  return join(dirname(configPath(env)), "oob-buttons.jsonc")
 }
 
 /** Read when the default config file is missing. */

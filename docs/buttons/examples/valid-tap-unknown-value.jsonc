@@ -1,0 +1,2 @@
+// Accepted with a warning: "everyone" counts as "owner".
+{ "version": 1, "tap": { "default": "everyone" } }

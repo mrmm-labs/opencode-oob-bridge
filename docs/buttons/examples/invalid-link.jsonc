@@ -1,0 +1,7 @@
+// actions.board.url
+{
+  "version": 1,
+  "actions": {
+    "board": { "type": "open", "label": "Board", "url": "http://example.com" },
+  },
+}

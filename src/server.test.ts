@@ -271,6 +271,51 @@ describe("the server half", () => {
     await tg.close()
   })
 
+  it("applies the button settings beside the config, and says in the chat and in the status when they are broken", async () => {
+    const tg = await fakeTelegram("123456:TESTTOKEN")
+    const dir = await mkdtemp(join(tmpdir(), "oobb-buttons-"))
+    const cfg = join(dir, "c.jsonc")
+    await writeFile(
+      cfg,
+      JSON.stringify({
+        channels: {
+          telegram: {
+            token: { env: "OOBB_BUTTONS_TOKEN" },
+            chatId: 7,
+            apiBase: tg.url,
+          },
+        },
+      }),
+    )
+    const path = join(dir, "oob-buttons.jsonc")
+    await writeFile(path, '{"version":1}')
+    const server = fakeServer()
+    timings.buttonsMs = 20
+    try {
+      const stop = await withEnv(
+        {
+          OPENCODE_OOB_BRIDGE_CONFIG: cfg,
+          OPENCODE_OOB_BRIDGE_DATA: dir,
+          OOBB_BUTTONS_TOKEN: "123456:TESTTOKEN",
+        },
+        () => startServer(server.ctx, { service: noService }),
+      )
+      if (stop) running.push(stop)
+      const said = (re: RegExp) =>
+        tg.waitFor(() =>
+          tg.of("sendMessage").find((c) => re.test(String(c.body.text))),
+        )
+      await said(/New button settings are in use/)
+      await writeFile(path, '{"version":1,"surprise":true}')
+      await said(/not applied: .*surprise/)
+      assert.match((await status(server)).buttons ?? "", /surprise/)
+      await stop!()
+    } finally {
+      delete timings.buttonsMs
+      await tg.close()
+    }
+  })
+
   it("two instances in one process: one poller, and both answer", async () => {
     const t = await setup()
     const a = await t.load()

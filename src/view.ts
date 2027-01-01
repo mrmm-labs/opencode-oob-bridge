@@ -122,6 +122,7 @@ export type InstanceView = {
   core?: Snapshot["core"]
   link?: Snapshot["link"]
   sb?: Snapshot["sb"]
+  buttons?: string
   eventsSeen?: number
   lastEventAt?: number
   sessions: Array<{

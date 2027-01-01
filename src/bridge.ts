@@ -25,6 +25,15 @@ import type {
   SessionState,
   TurnCard,
 } from "./connectors/types.ts"
+import {
+  DEFAULTS,
+  lookup,
+  sends,
+  STALE,
+  unmet,
+  type Buttons,
+  type Field,
+} from "./buttons.ts"
 import { buildMenu } from "./commandmenu.ts"
 import { parseDuration, type NightSource } from "./overnight.ts"
 import { DigestLog, digestText } from "./digest.ts"
@@ -1365,7 +1374,36 @@ export class Bridge {
   }
 
   private async stateLine(): Promise<void> {
-    const text = `📡 Routing on · ${this.router.why()}`
+    const kept = this.unsaid
+    await this.say(`📡 Routing on · ${this.router.why()}`)
+    if (kept) await this.say(kept)
+  }
+
+  /** What the buttons of the cards are and do now. */
+  private buttons: Buttons = DEFAULTS
+
+  /** Applies button settings; the cards of sessions with chat on are drawn again when they change. */
+  setButtons(b: Buttons): void {
+    this.buttons = b
+    for (const ch of this.channels) ch.setButtons?.(b)
+    for (const root of this.chat) void this.retrack(root)
+  }
+
+  /** The lines the pinned card shows. */
+  cardFields(): readonly Field[] {
+    return this.buttons.fields
+  }
+
+  /** What was to be said while the person was present; only the last one matters. */
+  private unsaid?: string
+
+  /** A line about the bridge itself, in General or the private chat; kept until the person is away. */
+  async say(text: string): Promise<void> {
+    if (!this.router.away()) {
+      this.unsaid = text
+      return
+    }
+    this.unsaid = undefined
     const f = this.fmt("notice", { text })
     await this.dispatch(
       "notice",
@@ -3929,6 +3967,8 @@ export class Bridge {
               ? await this.safely(c, () =>
                   c.turnCard!(r.session, card, {
                     chat: this.chat.has(r.rootID),
+                    busy: this.host.busy(r.rootID),
+                    stuck: !!this.stuckOf(r.rootID),
                   }),
                 )
               : await this.safely(c, () =>
@@ -3983,6 +4023,24 @@ export class Bridge {
     if (!said && !(what === "diff" && r.ok)) await out.notice(root, r.text)
   }
 
+  /** Sends the text of a button as a new message of the session; it never answers an open question. */
+  private async sendPrompt(
+    root: string,
+    text: string,
+    delivery = this.delivery(root),
+  ): Promise<Outcome> {
+    if (!this.chat.has(root)) return no("Chat is off for this session.")
+    const busy = this.host.busy(root)
+    await this.actions.prompt(root, text, delivery)
+    return {
+      ...yes(`Sent: ${truncate(text, 60)}.`),
+      sent: true,
+      delivered: {
+        how: busy ? (delivery === "steer" ? "steered" : "queued") : "sent",
+      },
+    }
+  }
+
   /** A turn card's button: Diff, Continue, QA, Update or Stop. */
   private async cardButton(
     ch: Connector | Outlet,
@@ -3995,19 +4053,7 @@ export class Bridge {
         return (await this.actions.stop(root))
           ? yes("⏹ Stopped the running turn.")
           : no("Nothing is running.")
-      if (what === "continue") {
-        if (!this.chat.has(root)) return no("Chat is off for this session.")
-        const busy = this.host.busy(root)
-        const delivery = this.delivery(root)
-        await this.actions.prompt(root, "continue", delivery)
-        return {
-          ...yes("Sent: continue."),
-          sent: true,
-          delivered: {
-            how: busy ? (delivery === "steer" ? "steered" : "queued") : "sent",
-          },
-        }
-      }
+      if (what === "continue") return await this.sendPrompt(root, "continue")
       if (what === "qa" || what === "update") {
         const busy = this.host.busy(root)
         const r = await this.actions.run(what, root, {})
@@ -4506,6 +4552,11 @@ export class Bridge {
   ): Promise<Outcome | undefined> {
     const root = m.sessionKey
     if (!ch.capabilities.inboundPrompt || !root) return undefined
+    if (m.text === "button") {
+      info.root = root
+      info.outcome = "applied"
+      return this.button(ch, m, root, info)
+    }
     if (m.text === "resume") {
       info.root = root
       info.outcome = "applied"
@@ -4526,6 +4577,44 @@ export class Bridge {
     info.root = root
     info.outcome = "applied"
     return this.setChat(root, false)
+  }
+
+  /** A button of the settings: looked up and checked again, then run as what it stands for. */
+  private async button(
+    ch: Connector,
+    m: Inbound,
+    root: string,
+    info: { outcome: string; root?: string },
+  ): Promise<Outcome | undefined> {
+    const e = lookup(this.buttons, m.button ?? "")
+    const why = e
+      ? unmet(e, {
+          chat: this.chat.has(root),
+          busy: this.host.busy(root),
+          stuck: !!this.stuckOf(root),
+        })
+      : STALE
+    if (!e || why) {
+      info.outcome = "invalid"
+      return { ...no(why ?? STALE), stale: true }
+    }
+    const a = e.action
+    const command = (name: string, args = "") =>
+      this.commands.run(
+        ch,
+        { ...m, kind: "command", command: { name, args } },
+        info,
+      )
+    if (a.type === "open") return undefined
+    if (a.type === "prompt")
+      return this.within(this.sendPrompt(root, a.text, a.delivery))
+    if (a.type === "command")
+      return sends(a) && !a.args
+        ? this.within(this.cardButton(ch, root, a.command))
+        : command(a.command, a.args)
+    if (a.control === "interrupt") return command("interrupt")
+    if (a.control === "stop_chat") return this.setChat(root, false)
+    return this.within(this.cardButton(ch, root, a.control))
   }
 
   /** How long a card button's work may take before the tap is reported as unanswered. */
