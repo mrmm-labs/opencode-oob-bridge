@@ -219,6 +219,101 @@ describe("the server half", () => {
     })
   })
 
+  describe("a permission request", () => {
+    const keep = timings.permissionHoldMs
+    afterEach(() => void (timings.permissionHoldMs = keep))
+    const asked = (id: string) => ({
+      id,
+      sessionID: "root",
+      action: "shell",
+      resources: [id],
+    })
+    const on = (s: ReturnType<typeof fakeServer>) =>
+      s.call({ method: "op", input: { op: "afk", args: { mode: "on" } } })
+    const told = (t: Awaited<ReturnType<typeof setup>>) =>
+      JSON.stringify(t.n.published.map((p) => p.body))
+
+    it("is told when it waits, and not when it is answered at once", async () => {
+      timings.permissionHoldMs = 50
+      const t = await setup()
+      const { server, stop } = await t.load()
+      await on(server)
+      server.emit("permission.asked", asked("settled"))
+      server.emit("permission.replied", {
+        requestID: "settled",
+        sessionID: "root",
+        reply: "once",
+      })
+      server.emit("permission.asked", asked("waiting"))
+      await t.n.waitFor(() => told(t).includes("waiting") || undefined)
+      assert.ok(!told(t).includes("settled"))
+      await stop!()
+      await t.n.close()
+    })
+
+    it("is told after a restart during the hold", async () => {
+      timings.permissionHoldMs = 60_000
+      const t = await setup()
+      const a = await t.load()
+      await on(a.server)
+      a.server.emit("permission.asked", asked("waiting"))
+      const held = join(t.dir, "held-permissions.json")
+      await t.n.waitFor(
+        () =>
+          (existsSync(held) &&
+            readFileSync(held, "utf8").includes("waiting")) ||
+          undefined,
+      )
+      await a.stop!()
+      assert.ok(!told(t).includes("waiting"))
+      timings.permissionHoldMs = 500
+      const b = await t.load()
+      await on(b.server)
+      await t.n.waitFor(() => told(t).includes("waiting") || undefined)
+      await b.stop!()
+      await t.n.close()
+    })
+
+    it("is held with transport sb too", async () => {
+      timings.permissionHoldMs = 50
+      const t = await setup()
+      const module = join(t.dir, "sb.mjs")
+      const sent: Array<[string, { text?: string }]> = []
+      ;(globalThis as Record<string, unknown>).oobbSent = sent
+      await writeFile(
+        module,
+        `export const socketCore = () => ({ state: async () => ({ features: [] }) })
+export const startBridgeClient = () => ({
+  publish: async (t, x) => void globalThis.oobbSent.push([t, x]),
+  answered: async () => {}, view: async () => [], stop: async () => {},
+})
+export class BridgeReader { async stop() {} }
+`,
+      )
+      await writeFile(
+        t.env.OPENCODE_OOB_BRIDGE_CONFIG,
+        JSON.stringify({ transport: "sb", sb: { module, socketDir: t.dir } }),
+      )
+      const { server, stop } = await t.load()
+      const notices = () =>
+        sent
+          .filter(([type]) => type === "local.opencode.session.notice")
+          .map(([, d]) => d.text ?? "")
+      server.emit("permission.asked", asked("settled"))
+      server.emit("permission.replied", {
+        requestID: "settled",
+        sessionID: "root",
+        reply: "once",
+      })
+      server.emit("permission.asked", asked("waiting"))
+      await t.n.waitFor(() => notices().length || undefined)
+      assert.equal(notices().length, 1)
+      assert.match(notices()[0], /waiting/)
+      await stop!()
+      await t.n.close()
+    })
+  })
+
   it("offers the oob_send_file tool in each instance, and says why it cannot send", async () => {
     const t = await setup()
     const { server, stop } = await t.load()

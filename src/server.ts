@@ -39,6 +39,7 @@ import { serviceClient, type ServiceClient } from "./serviceclient.ts"
 import { fileTool, type FileOutcome } from "./sendfile.ts"
 import { traces } from "./trace.ts"
 import { PendingStore } from "./pending.ts"
+import { PERMISSION_HOLD_MS, permissionHold } from "./permhold.ts"
 import { watchLock } from "./screenlock.ts"
 import { definition, type FormRelay } from "./rpc.ts"
 import { Router } from "./routing.ts"
@@ -99,7 +100,8 @@ export const timings: {
   stallMs?: number
   watchMs?: number
   buttonsMs?: number
-} = { sessionGetMs: 8_000 }
+  permissionHoldMs: number
+} = { sessionGetMs: 8_000, permissionHoldMs: PERMISSION_HOLD_MS }
 
 type Info = {
   id: string
@@ -757,6 +759,13 @@ async function boot(
       })
     lanes.set(id, next)
   }
+  // Before both transports, so that neither knows of a permission that is answered at once.
+  const permissions = await permissionHold({
+    ms: timings.permissionHoldMs,
+    file: join(dir, "held-permissions.json"),
+    open: (sessionID) => service.open("permission", sessionID),
+    tell: (e) => dispatch(e, e.data.sessionID),
+  })
   const feed = async () => {
     while (!ac.signal.aborted) {
       const opened = Date.now()
@@ -787,7 +796,8 @@ async function boot(
               .catch(() => {})
           if ((ACTIVITY as string[]).includes(ev.type)) continue
           control.onEvent(ev)
-          dispatch(ev, id || undefined)
+          if (!permissions.take(ev as unknown as BridgeEvent))
+            dispatch(ev, id || undefined)
         }
         if (!ac.signal.aborted)
           log("event_stream_ended", { events: seen, ms: Date.now() - opened })
@@ -806,6 +816,7 @@ async function boot(
     everyMs: timings.watchMs,
   })
   bridge.start()
+  permissions.resume()
   const buttons = await watchButtons({
     path: buttonsPath(),
     dir,
@@ -834,6 +845,7 @@ async function boot(
       await deadman?.stop()
       await link?.stop()
       ac.abort()
+      await permissions.stop()
       await sb?.stop()
       await approvals.stop()
       await core.stop()

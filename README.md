@@ -961,7 +961,10 @@ never affects a session.
   you how to answer with the prompt's short id. Up to three options also become buttons; with
   more options, multiple choice or several questions you reply by number. A subagent's question
   carries its agent name as a tag.
-- **Permission**: title `<project> · <agent> needs permission`, the action and its resources.
+- **Permission**: title `<project> · <agent> needs permission`, the action and its resources. It is sent
+  15 seconds after OpenCode asked, and only when the request still waits: a TUI set to accept permissions
+  answers them by itself. Until then it is kept in `held-permissions.json` in the state directory (private
+  to the user), so a restart of the bridge does not lose it.
 - **Session finished / failed**: one low-priority push each time a mirrored top-level session
   stops working. A session woken up again (for example by a background subagent reporting back)
   sends another.
