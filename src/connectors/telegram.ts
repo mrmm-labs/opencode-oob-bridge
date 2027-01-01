@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path"
 
 import {
   buildMenu,
+  ALIASES,
   menuHash,
   validMenu,
   type MenuCommand,
@@ -3411,9 +3412,11 @@ export class TelegramConnector implements Connector {
   ): Promise<void> {
     // "/cmd@otherbot" is for another bot sharing the group.
     if (to && !(await this.isMe(to))) return
-    if (name.toLowerCase() === "station") return this.stationCommand(m)
+    const typed = name.toLowerCase()
+    const known = ALIASES[typed] ?? typed
+    if (known === "station") return this.stationCommand(m)
     if (
-      name.toLowerCase() === "topics" &&
+      known === "topics" &&
       /\bapply\b/i.test(args) &&
       !this.isOwner(m.from)
     ) {
@@ -3424,7 +3427,7 @@ export class TelegramConnector implements Connector {
       })
       return
     }
-    if (name.toLowerCase() === "interrupt" && !this.isOwner(m.from)) {
+    if (known === "interrupt" && !this.isOwner(m.from)) {
       this.note("refused", "interrupt: not the owner")
       await this.deliver(m.message_thread_id, { ok: false, text: OWNER_ONLY })
       return

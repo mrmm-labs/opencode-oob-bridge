@@ -155,4 +155,46 @@ describe("the button settings file", () => {
     assert.doesNotMatch(r.told[2]!, /group/, "nothing more was opened")
     r.w.stop()
   })
+
+  it("names the commands that the new settings open, and what they run", async () => {
+    const more = (items: string[], text = "x", tap: object = {}) =>
+      file("One", {
+        actions: {
+          ship: { type: "prompt", label: "One", text },
+          squash: { type: "command", label: "Squash", command: "compact" },
+          effort: { type: "command", label: "Effort", command: "variant" },
+        },
+        surfaces: { command_list: { items } },
+        tap: { actions: tap },
+      })
+    const r = await rig(more(["status"]))
+    for (const [text, line] of [
+      // the built-in names could be typed by everyone before
+      [
+        more(["status", "ship", "squash", "effort"]),
+        "Everyone in the group can now use: /ship, /squash (compact).",
+      ],
+      [more(["squash", "ship"]), undefined],
+      [
+        more(["squash", "ship"], "y"),
+        "Everyone in the group can now use: /ship.",
+      ],
+      [
+        more(["squash", "ship"], "y", { squash: "group" }),
+        "Everyone in the group can now use: squash (compact).",
+      ],
+      [more(["squash", "ship"], "y"), undefined],
+    ] as const) {
+      const n = r.told.length
+      await writeFile(r.path, text)
+      await until(() => r.told.length > n)
+      assert.equal(
+        r.told[n],
+        ["🔘 New button settings are in use.", ...(line ? [line] : [])].join(
+          "\n⚠ ",
+        ),
+      )
+    }
+    r.w.stop()
+  })
 })

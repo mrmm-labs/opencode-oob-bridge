@@ -570,6 +570,28 @@ describe("button settings: the command list", () => {
     assert.ok(ok({ version: 1, actions: a }))
   })
 
+  // who may type a command is decided by its name, so a guarded one has no second name
+  const targets = [
+    ...COMMANDS.map((command) => ({ type: "command", command })),
+    ...CONTROLS.filter((c) => c !== "stop_chat").map((control) => ({
+      type: "control",
+      control,
+    })),
+  ]
+  for (const a of targets) {
+    const name = "control" in a ? a.control : a.command
+    const refused = name === "interrupt" || name === "diff"
+    it(`${refused ? "refuses" : "takes"} another name for the ${a.type} ${name}`, () => {
+      const file = list(["halt"], { halt: { ...a, label: "x" } })
+      if (refused)
+        assert.equal(
+          why(file),
+          'surfaces.command_list.items[0]: "halt" cannot be a command',
+        )
+      else assert.deepEqual(ok(file).commands, ["halt"])
+    })
+  }
+
   for (const [name, file, re] of [
     ["an unknown name", list(["nope"]), /command_list\.items\[0\]/],
     ["a name twice", list(["stop", "stop"]), /command_list\.items\[1\]/],
