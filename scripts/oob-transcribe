@@ -1,0 +1,16 @@
+#!/bin/sh
+# Prints the text of an audio file, locally: nothing leaves this Mac. Prints nothing when nobody speaks in it.
+set -eu
+tmp=$(mktemp -d)
+pid=
+trap 'rm -rf "$tmp"' EXIT
+# The caller ends this script at its time limit. A shell waits for a foreground child first, so the children run behind.
+trap 'trap - TERM INT HUP; [ -z "$pid" ] || kill -9 "$pid" 2>/dev/null || :; exit 143' TERM INT HUP
+/opt/homebrew/bin/ffmpeg -nostdin -loglevel error -i "$1" -ar 16000 -ac 1 "$tmp/a.wav" & pid=$!
+wait "$pid"
+models=$HOME/.local/share/whisper
+/opt/homebrew/bin/whisper-cli -m "$models/ggml-large-v3-turbo-q5_0.bin" --vad -vm "$models/ggml-silero-v5.1.2.bin" -sns \
+  -l auto -nt -np -f "$tmp/a.wav" >"$tmp/text" 2>/dev/null & pid=$!
+wait "$pid"
+LC_ALL=en_US.UTF-8 grep -q '[[:alnum:]]' "$tmp/text" || { echo "no speech" >&2; exit 0; }
+cat "$tmp/text"
