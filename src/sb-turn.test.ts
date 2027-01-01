@@ -165,6 +165,43 @@ describe("sb streams and attaches long replies", () => {
     assert.deepEqual(r.out, [])
     await r.bridge.stop()
   })
+  it("rewrites tables for a phone, and holds one back until it is whole", async () => {
+    const r = await rig({ stream: true })
+    const head =
+      "| Lines changed | Week of 14 Dec | Week of 21 Dec |\n|---|---|---|\n"
+    const row = "| up to 30 | 8 min | 15 min |"
+    const shown =
+      "Lines changed:\n\n**up to 30**\nWeek of 14 Dec: 8 min\nWeek of 21 Dec: 15 min"
+    await r.ev("session.execution.started")
+    await r.delta(head.slice(0, 20))
+    assert.deepEqual(said(r.out), [], "nothing to show yet")
+    r.state.now += 2000
+    await r.delta(head.slice(20) + row)
+    assert.deepEqual(said(r.out), [])
+    r.state.now += 2000
+    await r.delta("\n\nDone.")
+    assert.deepEqual(said(r.out), [
+      { turn: "m1", text: `${shown}\n\nDone.`, final: false },
+    ])
+    await r.delta("Next", "m2")
+    assert.equal(r.out[1].text, `${shown}\n\nDone.`)
+    await r.bridge.stop()
+
+    const whole = await rig()
+    await whole.turn({ text: head + row, ms: 60_000 })
+    const last = whole.out.at(-1)!
+    assert.equal(last.text, shown)
+    assert.ok(!last.card?.summary?.includes("|"), last.card?.summary)
+    await whole.bridge.stop()
+  })
+
+  it("sends a table as it was when its blocks would pass what a turn can carry", async () => {
+    const r = await rig()
+    const text = `| ${"h".repeat(500)} | ${"g".repeat(500)} |\n|---|---|\n${"| 1 | 2 |\n".repeat(900)}`
+    await r.turn({ text })
+    assert.equal(r.out.at(-1)!.text, text.trim())
+    await r.bridge.stop()
+  })
 })
 
 describe("turn reports for the core", () => {

@@ -25,6 +25,7 @@ import type {
   SessionState,
   TurnCard,
 } from "./connectors/types.ts"
+import { phoneTables } from "./connectors/telegram-markdown.ts"
 import {
   asks,
   DEFAULTS,
@@ -545,6 +546,15 @@ export type Questions = {
 const PARTIAL_MS = 2000
 /** What a partial may hold: one chat message, so nothing is split or made into a file while the reply still grows. */
 const PARTIAL_MAX = 3000
+
+/** The schema's bound of `turn.text`, in characters (code points, as the core counts them). */
+export const TURN_MAX = 100_000
+
+/** A reply with its tables made readable on a phone, unless that makes it too long to be sent whole. */
+const forPhone = (text: string) => {
+  const t = phoneTables(text)
+  return t.length > TURN_MAX ? text : t
+}
 
 const oneMessage = (text: string) => {
   const chars = Array.from(text)
@@ -3468,11 +3478,16 @@ export class Bridge {
       if (this.partials.get(root) !== st || !this.chat.has(root)) return
       // The core alone decides away; only an excluded session stays silent.
       if (excluded || !buf?.msg || !text) return
+      const shown = phoneTables(
+        redact(text, this.cfg.chat.redact),
+        true,
+      ).trimEnd()
+      if (!shown) return
       st.msg = buf.msg
       void this.turnSink!({
         session: root,
         turn: buf.msg,
-        text: oneMessage(redact(text, this.cfg.chat.redact)),
+        text: oneMessage(shown),
         final: false,
       })
     } catch (err) {
@@ -3491,7 +3506,7 @@ export class Bridge {
     void this.turnSink!({
       session: root,
       turn: st.msg,
-      text: redact(text, this.cfg.chat.redact),
+      text: forPhone(redact(text, this.cfg.chat.redact)),
       final: true,
     })
   }
@@ -3537,7 +3552,7 @@ export class Bridge {
       (!failed || streamed) &&
       text &&
       (this.cfg.chat.mirror !== "remote-only" || remote)
-        ? redact(text, this.cfg.chat.redact)
+        ? forPhone(redact(text, this.cfg.chat.redact))
         : undefined
     let card: TurnReport["card"]
     const cfg = this.cfg.turnCard
@@ -3565,7 +3580,7 @@ export class Bridge {
           ...(text
             ? {
                 summary: redact(
-                  lastParagraph(text, MAX_SUMMARY),
+                  lastParagraph(forPhone(text), MAX_SUMMARY),
                   this.cfg.chat.redact,
                 ),
               }

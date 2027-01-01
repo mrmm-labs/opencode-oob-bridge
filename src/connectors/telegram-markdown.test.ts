@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { closeFences, markdownToHtml, splitReply } from "./telegram-markdown.ts"
+import {
+  closeFences,
+  markdownToHtml,
+  phoneTables,
+  splitReply,
+} from "./telegram-markdown.ts"
 
 const wellFormed = (html: string) => {
   const stack: string[] = []
@@ -130,10 +135,9 @@ describe("splitReply", () => {
 })
 
 describe("tables", () => {
-  const narrow =
-    "| Name | Qty |\n| --- | ---: |\n| apples | 3 |\n| **figs** | 12 |"
+  const narrow = "| Name | Qty |\n| --- | ---: |\n| apples | 3 |\n| figs | 12 |"
 
-  it("renders a narrow table as an aligned grid without inline markdown", () => {
+  it("renders a narrow table as an aligned grid", () => {
     const html = markdownToHtml(narrow)
     assert.equal(
       html,
@@ -153,6 +157,8 @@ describe("tables", () => {
     assert.equal(
       html,
       [
+        "Service:",
+        "",
         "<b><code>api</code></b>",
         "Status: <b>up</b>",
         "Notes: answers on the public edge and the private one",
@@ -226,5 +232,177 @@ describe("tables", () => {
       assert.ok(m.length <= 4096)
       assert.match(m, /^<pre>n +v\n/)
     }
+  })
+})
+
+/** The same numbers each run, so a failure can be repeated. */
+const seeded = (seed: number) => () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0
+  return seed / 2 ** 32
+}
+
+describe("phoneTables", () => {
+  const sizes = [
+    "| Lines changed | Week of 14 Dec | Week of 21 Dec | Week of 28 Dec | |",
+    "|---|---|---|---|---|",
+    "| up to 30 | 8 min | 15 min | 26 min | 🔺 |",
+    "| 31 to 300 | 9 min | 22 min | 51 min | 🔺 |",
+  ].join("\n")
+
+  it("makes a wide table one block per row, with no pipe and no cell lost", () => {
+    assert.equal(
+      phoneTables(`Times:\n${sizes}\nDone.`),
+      [
+        "Times:",
+        "",
+        "Lines changed:",
+        "",
+        "**up to 30**",
+        "Week of 14 Dec: 8 min",
+        "Week of 21 Dec: 15 min",
+        "Week of 28 Dec: 26 min",
+        "🔺",
+        "",
+        "**31 to 300**",
+        "Week of 14 Dec: 9 min",
+        "Week of 21 Dec: 22 min",
+        "Week of 28 Dec: 51 min",
+        "🔺",
+        "",
+        "Done.",
+      ].join("\n"),
+    )
+  })
+
+  it("keeps a table of at most 26 columns aligned, in a code block", () => {
+    assert.equal(
+      phoneTables("| Job | Time |\n|---|---:|\n| build | 8 s |\n| 🔺 | 12 s |"),
+      "```\nJob    Time\n─────  ────\nbuild   8 s\n🔺     12 s\n```",
+    )
+    const at = (n: number) =>
+      phoneTables(`| a | b |\n|---|---|\n| ${"x".repeat(n)} | yy |`)
+    assert.match(at(22), /^```\n/)
+    assert.match(at(23), /^a:\n\n\*\*x{23}\*\*\nb: yy$/)
+  })
+
+  it("keeps links, bold, code and escaped pipes of a cell", () => {
+    const out = phoneTables(
+      [
+        "| PR | State |",
+        "|---|---|",
+        "| [one](https://example.com/1) | **ok** |",
+        "| `a | b` | x \\| y |",
+        "| `c \\| d` | it` |",
+        "| ``e ` f`` | g |",
+      ].join("\n"),
+    )
+    assert.equal(
+      out,
+      "PR:\n\n[one](https://example.com/1)\nState: **ok**\n\n`a | b`\nState: x | y\n\n`c | d`\nState: it`\n\n``e ` f``\nState: g",
+    )
+  })
+
+  it("shows cells past the header, and an empty cell as a dash", () => {
+    const wide = "a value that is too wide for a grid"
+    assert.equal(
+      phoneTables(`| a | b |\n|---|---|\n| 1 | | ${wide} |\n| | 2 |`),
+      `a:\n\n**1**\nb: –\n${wide}\n\nb: 2`,
+    )
+  })
+
+  it("leaves code fences, broken tables and plain text as they are", () => {
+    for (const s of [
+      "```\n" + sizes + "\n```",
+      "  ```text title=x\n" + sizes + "\n  ```",
+      "~~~\n" + sizes + "\n~~~",
+      "````\n```\n" + sizes + "\n````",
+      "```\n" + sizes,
+      "| a | b |\n| 1 | 2 |",
+      "| a | b |\n|---|\n| 1 | 2 |",
+      "a | b",
+      "one\r\ntwo  \n\n\n- three\n",
+      // its first cell would open a fence, or be read as a table line again
+      "| a | b |\n|---|---|\n| ```x | " + "y".repeat(30) + " |",
+      "| a | b |\n|---|---|\n| \\| `x` | " + "y".repeat(30) + " |",
+    ])
+      assert.equal(phoneTables(s), s)
+  })
+
+  it("holds back a table that is still being written", () => {
+    const md = `Times:\n\n${sizes}\n\nDone.`
+    const from = md.indexOf("|")
+    const end = from + sizes.length
+    for (let i = from + 1; i <= end; i++)
+      assert.equal(phoneTables(md.slice(0, i).trim(), true), "Times:\n")
+    assert.equal(phoneTables(md, true), phoneTables(md))
+    assert.equal(phoneTables("a | b", true), "a | b")
+  })
+
+  it("leaves a table alone that would grow without bound", () => {
+    for (const s of [
+      `| ${"h".repeat(40_000)} | b |\n|---|---|\n${"| 1 | 2 |\n".repeat(6000)}`,
+      `| a |\n|---|\n|${" 1 |".repeat(10_000)}\n${"| 1 |\n".repeat(6000)}`,
+    ])
+      assert.ok(phoneTables(s) === s)
+  })
+
+  it("loses no cell and keeps every limit, for any table", () => {
+    const rnd = seeded(7)
+    const pick = <T>(a: T[]): T => a[Math.floor(rnd() * a.length)]
+    const bits = [
+      "x", "min", "🔺", "<b>", "&", "\\|", "`c|d`", "**b**", "_i_", "`", "*",
+      "[l](https://e.io/a_b)", "#", "-", ">", "1.", "a_b", "é", "漢字", ":", "~~s~~",
+      "w".repeat(40), "```",
+    ] // prettier-ignore
+    let n = 0
+    const cell = () => {
+      if (rnd() < 0.15) return ""
+      const more = Array.from({ length: Math.floor(rnd() * 3) }, () =>
+        pick(bits),
+      )
+      return [`k${n++}k`, ...more].sort(() => rnd() - 0.5).join(" ")
+    }
+    let changed = 0
+    for (let round = 0; round < 3000; round++) {
+      const cols = 1 + Math.floor(rnd() * 5)
+      const row = (k = cols) =>
+        `| ${Array.from({ length: k }, cell).join(" | ")} |`
+      const table = [
+        row(),
+        `|${Array.from({ length: cols }, () => pick(["---", ":-:", "--:"])).join("|")}|`,
+        ...Array.from({ length: Math.floor(rnd() * 5) }, () =>
+          row(Math.max(1, cols + Math.floor(rnd() * 3) - 1)),
+        ),
+      ].join("\n")
+      const md = `before\n\n${table}\n\nafter`
+      const ids = (s: string) => s.match(/k\d+k/g) ?? []
+      const out = phoneTables(md)
+      for (const id of ids(table))
+        assert.ok(ids(out).includes(id), `${id} lost\n${md}\n=>\n${out}`)
+      for (const url of table.match(/https:\S+?\)/g) ?? [])
+        assert.ok(out.includes(url), md)
+      assert.ok(out.startsWith("before\n\n") && out.endsWith("\n\nafter"), md)
+      if (out !== md) {
+        changed++
+        const at = 9 + Math.floor(rnd() * table.length)
+        assert.equal(phoneTables(md.slice(0, at).trim(), true).trim(), "before")
+        assert.doesNotMatch(out.replace(/```[^]*```/, ""), /^\s*\|/m)
+        assert.equal(phoneTables(out), out, "a second pass changes nothing")
+        const fences = out.match(/^\s*```/gm)?.length ?? 0
+        assert.ok(fences === 0 || fences === 2, out)
+        if (fences)
+          for (const l of out.split("```")[1].split("\n"))
+            assert.ok([...l].length <= 26, l)
+      }
+      const sent = splitReply(md, 50, 300)
+      assert.equal(sent.rest, undefined)
+      for (const id of ids(table))
+        assert.ok(sent.messages.join("").includes(id), `${id} not sent\n${md}`)
+      for (const m of sent.messages) {
+        assert.ok(m.length <= 300, `${m.length}\n${m}`)
+        wellFormed(m)
+      }
+    }
+    assert.ok(changed > 1500, `${changed} tables were changed`)
   })
 })
