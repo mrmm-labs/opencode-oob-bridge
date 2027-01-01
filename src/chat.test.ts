@@ -18,6 +18,7 @@ import { Router } from "./routing.ts"
 import { flushLog } from "./logger.ts"
 import { traces } from "./trace.ts"
 import { sleep } from "./util.ts"
+import { instructionText } from "./qa.ts"
 
 const CHAT = 4242
 const SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -536,7 +537,7 @@ describe("chat from Telegram: deny list and the Stop button", () => {
     )
     r.tg.callback(CHAT, 502, "ctl:update", 9001)
     await r.tg.waitFor(() => r.prompts[1])
-    assert.match(r.prompts[1].text, /^Give a short progress update now:/)
+    assert.equal(r.prompts[1].text, instructionText("update"))
     await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[1])
     const toasts = r.tg.of("answerCallbackQuery").map((c) => c.body.text)
     assert.match(toasts[0], /^⏳ QA sent to /)

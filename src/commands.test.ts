@@ -375,7 +375,7 @@ describe("commands: in a session topic", () => {
     const text = r.log.prompts[0].text as string
     assert.equal(
       text,
-      "Give a short progress update now: what is done, what is running, what needs me. Plain short lists, no tables, at most 12 lines.",
+      'Give a short progress update now: what is live, what is running, what is planned, what needs me. If my rules or instructions define a "Progress update format", follow it and its template exactly: it sets the shape and the length. Check live facts first, never answer from memory. Without such a format: a bold headline with the time, then one code block with lines of at most 26 characters, short indented details and the groups live, now, agents and planned (leave out empty ones), then below the block what needs me, or "Nothing needed".',
     )
     assert.deepEqual(r.log.deliveries, ["steer"])
     r.state.running = true

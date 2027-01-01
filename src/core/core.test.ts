@@ -10,6 +10,7 @@ import { Actions } from "./actions.ts"
 import { EventRing, startApi, type Api } from "./api.ts"
 import { TokenStore } from "./auth.ts"
 import { folderOf, ladder, Views, type Sources } from "./views.ts"
+import { instructionText } from "../qa.ts"
 
 const cfg = (over: Partial<Config["chat"]> = {}) =>
   ({
@@ -168,10 +169,7 @@ describe("qa and update actions", () => {
     const busy = rig({ busy: true })
     const up = await busy.a.run("update", "ses_1", { topic: "the  api\nlayer" })
     assert.equal(up.text, "⚡ steered in")
-    assert.match(
-      busy.sent[0].text,
-      /^Give a short progress update now:.* Focus: the api layer$/,
-    )
+    assert.equal(busy.sent[0].text, instructionText("update", "the api layer"))
   })
 
   it("are refused with chat off or for a denied session, and send nothing", async () => {
@@ -541,10 +539,7 @@ describe("http api", () => {
       assert.equal(up.status, 200)
       assert.equal(r.calls.length, 2)
       assert.match(r.calls[0], /^prompt:Run an interactive Q&A/)
-      assert.match(
-        r.calls[1],
-        /^prompt:Give a short progress update now:.* Focus: the api$/,
-      )
+      assert.equal(r.calls[1], `prompt:${instructionText("update", "the api")}`)
     } finally {
       await r.api.close()
     }

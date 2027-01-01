@@ -35,7 +35,7 @@
 
 ### Requirement: /update asks the session for a progress update
 
-`/update [topic]` SHALL be a session command that sends the session a fixed instruction to give a short progress update, with the delivery, the reply, the topic rules and the gates of `/qa`.
+`/update [topic]` SHALL be a session command that sends the session a fixed instruction to give a short progress update, with the delivery, the reply, the topic rules and the gates of `/qa`. The instruction SHALL ask for the "Progress update format" of the user's rules, and SHALL give a short generic shape for a user without one. The command, the buttons and the app SHALL send the same instruction.
 
 #### Scenario: Idle session
 
