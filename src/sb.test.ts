@@ -338,6 +338,8 @@ type Fake = {
   readers: Array<Record<string, any>>
   cores: unknown[]
   stopped: number
+  /** What a reader waits for when it stops. */
+  busy?: Promise<void>
 }
 
 function fakeModule(): { mod: SbModule; f: Fake } {
@@ -369,7 +371,10 @@ function fakeModule(): { mod: SbModule; f: Fake } {
       constructor(c: Record<string, any>) {
         f.readers.push(c)
       }
-      stop = async () => void f.stopped++
+      stop = async () => {
+        await f.busy
+        f.stopped++
+      }
     },
   } as unknown as SbModule
   return { mod, f }
@@ -1314,13 +1319,29 @@ describe("answers of what the chat showed whole", () => {
       assert.deepEqual(r.calls, [], "nothing answered it")
     })
 
+    it("is sent before a reader that is still busy has stopped", async (t) => {
+      const r = await setup(t)
+      await r.sb.onEvent(asked("p1"), "root")
+      let free = () => {}
+      r.f.busy = new Promise<void>((done) => (free = done))
+      const stop = r.sb.stop()
+      await new Promise(setImmediate)
+      const before = r.notices().length
+      // asked while the reader is busy: told too
+      await r.sb.onEvent(asked("p2"), "root")
+      free()
+      await stop
+      assert.equal(before, 1, "told while the reader is busy")
+      assert.equal(r.notices().length, 2)
+    })
+
     it("waits at a stop until the notice is handed over, but not for ever", async (t) => {
       const r = await setup(t)
       let stopped = -1
       r.f.flushed = async () => void (stopped = r.f.stopped)
       await r.sb.onEvent(asked("p1"), "root")
       await r.sb.stop()
-      assert.equal(r.f.stopped, stopped + 1, "flushed, then stopped")
+      assert.equal(stopped, 0, "flushed before anything is stopped")
       t.mock.timers.reset()
 
       const down = await setup(t)

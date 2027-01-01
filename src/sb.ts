@@ -1526,7 +1526,6 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     refresh,
     async stop() {
       cancel()
-      await Promise.all([...readers.values()].map((r) => r.stop()))
       // A permission still held waits for a person, so it is told now. The module drops what it has not sent when it stops.
       const tell = async () => {
         await Promise.allSettled(asking.values())
@@ -1534,12 +1533,18 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         await Promise.all([...held.keys()].map(announce))
         await client.flushed?.()
       }
-      const enough = new AbortController()
-      await Promise.race([
-        tell().catch(() => d.log("sb_notice_failed")),
-        sleep(STOP_FLUSH_MS, enough.signal),
-      ])
-      enough.abort()
+      const tellInTime = async () => {
+        const enough = new AbortController()
+        await Promise.race([
+          tell().catch(() => d.log("sb_notice_failed")),
+          sleep(STOP_FLUSH_MS, enough.signal),
+        ])
+        enough.abort()
+      }
+      // First, because a reader may be busy for longer than OpenCode waits. Again for what was asked meanwhile.
+      await tellInTime()
+      await Promise.all([...readers.values()].map((r) => r.stop()))
+      await tellInTime()
       await client.stop()
     },
   }
