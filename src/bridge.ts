@@ -2570,8 +2570,10 @@ export class Bridge {
   }
 
   /** Sends what waited behind a question that is no longer open, and says so on its messages. */
-  async releaseHeld(root: string): Promise<void> {
-    for (const { id, held } of this.commands.takeHeld(root)) {
+  async releaseHeld(root: string, answered: boolean): Promise<void> {
+    const waiting = this.commands.takeHeld(root)
+    for (const { id } of waiting) this.sbChannel?.heldSending?.(id)
+    for (const { id, held } of waiting) {
       const busy = this.host.busy(root)
       const delivery: Delivery =
         busy && this.delivery(root) === "steer" ? "steer" : "queue"
@@ -2582,7 +2584,7 @@ export class Bridge {
         shown = {
           how: !busy ? "sent" : delivery === "steer" ? "steered" : "queued",
           agent: (await this.host.session(root))?.agent,
-          text: "✅ That question is no longer open: your message was sent.",
+          text: `✅ Question ${answered ? "answered" : "closed"}, your message was sent.`,
         }
       } catch (err) {
         log("held_send_error", {
@@ -2919,19 +2921,23 @@ export class Bridge {
 
   /**
    * Keeps a message for a session that waits on a question, as `prompt` does for a channel, and returns the menu to
-   * show. Undefined when it is not held: nothing is open, or the session takes no message from the chat.
+   * show. Undefined when it is not held: nothing is open, or the session takes no message from the chat. A reply to the
+   * menu of a message that is still kept, `onto`, is added to that message and gets no menu of its own.
    */
   async holdBehind(
     root: string,
     message: () => Promise<{ text: string; files?: InboundFile[] }>,
-  ): Promise<Outcome | undefined> {
+    onto?: string,
+  ): Promise<Outcome | "added" | undefined> {
     if (!this.questions?.of(root).length) return undefined
     if (this.denied(await this.host.session(root))) return undefined
     if (!(await this.asking(root))) return undefined
     const held = await message()
     // looked up last: it may have been answered during the wait
     const open = new Set(this.questions.of(root).map((q) => q.form)).size
-    return open ? this.commands.hold(root, held, open, Infinity) : undefined
+    if (!open) return undefined
+    if (onto && this.commands.addHeld(root, onto, held)) return "added"
+    return this.commands.hold(root, held, open, Infinity)
   }
 
   private statusSink?: (s: StatusReport) => Promise<void>
@@ -4296,7 +4302,7 @@ export class Bridge {
       p.kind === "question" &&
       !this.openPromptList(p.rootSessionID).some((x) => x.kind === "question")
     )
-      await this.releaseHeld(p.rootSessionID)
+      await this.releaseHeld(p.rootSessionID, o.outcome === "answered")
   }
 
   private fmt(kind: Kind, vars: Vars, facts?: SessionFacts) {

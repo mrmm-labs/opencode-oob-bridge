@@ -22,6 +22,7 @@ type Reply = {
   options?: string[]
   free_text?: boolean
   place?: string
+  edit_of?: string
 }
 
 async function rig(
@@ -79,6 +80,8 @@ async function rig(
     features: [] as string[],
     /** OpenCode holds no question any more. */
     gone: false,
+    /** What a prompt waits for before it is sent. */
+    slow: undefined as Promise<void> | undefined,
   }
   const did: unknown[][] = []
   const note = (...a: unknown[]) => void did.push(a)
@@ -102,6 +105,7 @@ async function rig(
     replyForm: async (_session, id, answer) => note("form", id, answer),
     prompt: async (id, text, delivery) => {
       if (text === "boom") throw new Error("no")
+      await state.slow
       note("prompt", id, text, delivery)
     },
     interrupt: async (id) => (note("interrupt", id), true),
@@ -145,7 +149,10 @@ async function rig(
   /** The ids of the events that asked for no sound. */
   const silent: unknown[] = []
   let chatHost!: SbHost
+  /** The events that say a prompt was answered. */
+  const answered: string[] = []
   const mod = {
+    CARD_CLOSE: true,
     socketCore: () => ({ state: async () => ({ features: state.features }) }),
     startBridgeClient: () => ({
       publish: async (
@@ -159,9 +166,10 @@ async function rig(
         published.push([type.slice(15), data])
         if (o?.silent) silent.push(data.id)
       },
-      answered: async () => {
+      answered: async (_session: string, id: string) => {
         if (state.refuse === "question.answered")
           throw new Error("core is down")
+        answered.push(id)
       },
       view: async () => [],
       stop: async () => {},
@@ -181,8 +189,8 @@ async function rig(
       note("card", s, what)
     },
     command: (m, ch) => bridge.sbCommand(m, ch),
-    hold: (s, message) => bridge.holdBehind(s, message),
-    release: (s) => bridge.releaseHeld(s),
+    hold: (s, message, onto) => bridge.holdBehind(s, message, onto),
+    release: (s, answered) => bridge.releaseHeld(s, answered),
     quiet: (kind) => bridge.quietFor(kind),
     busy: (s) => host.busy(s),
     delivery: (s) => bridge.delivery(s),
@@ -242,6 +250,7 @@ async function rig(
     did,
     logs,
     published,
+    answered,
     silent,
     notices,
     replies,
@@ -1451,7 +1460,7 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
   const asked = (r: Rig) =>
     r.published.filter(([t]) => t === "question.asked").map(([, d]) => d)
   const ANSWER = "Answer: show the question again"
-  const SKIP = "Skip: do not send my message"
+  const SKIP = "Dismiss: do not send my message"
   const SEND = "Send anyway: steer it in"
 
   it("a stuck session has a Resume button that wakes it, once", async () => {
@@ -1515,7 +1524,7 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     assert.deepEqual(loud.silent, [])
   })
 
-  it("a message behind a question is held, with Answer, Skip and Send anyway", async () => {
+  it("a message behind a question is held, with Answer, Dismiss and Send anyway", async () => {
     const cases: [string, unknown[][], RegExp][] = [
       [SKIP, [], /was not sent/],
       [SEND, [["root", "hello", "steer"]], /Sent anyway/],
@@ -1598,7 +1607,10 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     await closed(r)
     assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
     assert.deepEqual(receipts(r), [["msg_1", "sent"]])
-    assert.match(r.notices().at(-1)!, /no longer open: your message was sent/)
+    assert.match(
+      r.notices().at(-1)!,
+      /^✅ Question answered, your message was sent/,
+    )
     assert.equal((await r.tap(menu, SEND)).res, "gone")
     assert.equal(prompts(r).length, 1)
 
@@ -1769,17 +1781,179 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
     ])
   })
 
-  it("text typed as a reply to the menu is a message of its own, held too", async () => {
+  it("text typed as a reply to the card waits with the first, on the same card", async () => {
     const r = await rig()
     await ask(r)
     await say(r, "first")
     await say(r, "second", { id: "msg_2", reply_to: last(r).id })
-    assert.equal(r.replies().length, 2)
-    assert.deepEqual(receipts(r), [])
+    assert.equal(r.replies().length, 1, "no second card")
+    assert.deepEqual(receipts(r), [["msg_2", "queued"]])
     await closed(r)
-    assert.deepEqual(
-      prompts(r).map(([, text]) => text),
-      ["first", "second"],
-    )
+    assert.deepEqual(prompts(r), [["root", "first\n\nsecond", "queue"]])
+    assert.deepEqual(receipts(r).slice(1), [
+      ["msg_1", "sent"],
+      ["msg_2", "sent"],
+    ])
+  })
+
+  describe("with a core that closes cards", () => {
+    const held = async (features = ["card_close"]) => {
+      const r = await rig()
+      r.state.features = features
+      await ask(r)
+      await say(r, "hello")
+      return { r, card: last(r) }
+    }
+    const edits = (r: Rig) =>
+      r.replies().map((x) => [x.edit_of, x.text, x.options])
+    const SENT = "✅ Question answered, your message was sent."
+
+    it("the card of a held message is edited once its question is answered, and nothing new is said", async () => {
+      const { r, card } = await held(["card_close", "if_whole"])
+      const [q] = r.published.filter(([t]) => t === "question.asked")
+      await r.host.answer({
+        session: "root",
+        id: String(q![1].id),
+        choice: "blue",
+        by: r.by,
+      })
+      await closed(r)
+      assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
+      assert.deepEqual(edits(r).slice(1), [[card.id, SENT, undefined]])
+      assert.deepEqual(r.notices(), [])
+      assert.equal(r.answered.length, 1, "closed once")
+      // a late tap shows the same line again, and neither sends nor says anything
+      for (const choice of [SEND, SKIP, ANSWER]) {
+        const { res, reply } = await r.tap(card, choice)
+        assert.deepEqual([res, reply!.edit_of], ["ok", card.id])
+        assert.equal(reply!.text, SENT)
+      }
+      assert.equal(prompts(r).length, 1)
+      assert.deepEqual(r.notices(), [])
+    })
+
+    it("a question that was withdrawn is not called answered", async () => {
+      const { r, card } = await held()
+      const data = { id: "frm_1", sessionID: "root" }
+      await r.sb.onEvent({ type: "form.cancelled", data } as never, "root")
+      assert.deepEqual(edits(r).slice(1), [
+        [card.id, "✅ Question closed, your message was sent.", undefined],
+      ])
+    })
+
+    it("Dismiss, tapped or typed, closes the card and leaves the question open", async () => {
+      for (const typed of ["", "dismiss", "Skip"]) {
+        const { r, card } = await held()
+        if (typed) await say(r, typed, { id: "msg_2", reply_to: card.id })
+        else await r.tap(card, SKIP)
+        assert.equal(edits(r).length, 2, typed)
+        assert.equal(last(r).edit_of, card.id)
+        assert.match(last(r).text, /^Dismissed: your message was not sent/)
+        assert.deepEqual(r.answered, [], "the question stays open")
+        await closed(r)
+        assert.deepEqual(prompts(r), [])
+        assert.equal(edits(r).length, 2, "not shown again")
+      }
+    })
+
+    it("a menu is edited to what its pick did, and to the pick when another menu follows", async () => {
+      const r = await rig()
+      r.state.features = ["card_close"]
+      const menu = (await r.send("agent"))!
+      await r.tap(menu, "Ops")
+      assert.equal(r.replies().length, 2)
+      assert.equal(last(r).edit_of, menu.id)
+      assert.match(last(r).text, /ops/i)
+      const from = { session: "link", by: r.by }
+      await r.host.command({ ...from, name: "new", args: [] })
+      const first = last(r)
+      const at = r.replies().length
+      await r.tap(first, first.options![0]!, "link")
+      const [done, next] = r.replies().slice(at)
+      assert.deepEqual(
+        [done!.edit_of, done!.text, next!.edit_of],
+        [first.id, `✅ ${first.options![0]}`, undefined],
+      )
+    })
+
+    it("a tap on a card of before a restart closes it, and is not taken: the text it held is lost", async () => {
+      const r = await rig()
+      r.state.features = ["card_close"]
+      const tap = { session: "root", id: "before_a_restart", choice: SEND }
+      // the reader says of "gone" that it was not applied, and asks to send it again
+      assert.equal(await r.host.answer({ ...tap, by: r.by }), "gone")
+      assert.deepEqual(edits(r), [
+        ["before_a_restart", "✅ Closed. This tap did nothing.", undefined],
+      ])
+      assert.equal(await r.host.answer({ ...tap, by: "peer:1" }), "gone")
+      assert.equal(edits(r).length, 1)
+    })
+
+    it("a late tap on a question that is over is quiet", async () => {
+      const { r } = await held(["card_close", "if_whole"])
+      const [q] = r.published.filter(([t]) => t === "question.asked")
+      await closed(r)
+      const { res, reply } = await r.tap({ id: q![1].id } as Reply, "blue")
+      assert.deepEqual([res, reply!.edit_of], ["ok", q![1].id])
+      assert.deepEqual(r.notices(), [])
+    })
+
+    it("a message that could not be sent is always said, for the edit may be ignored", async () => {
+      const waits = async () => {
+        const r = await rig()
+        r.state.features = ["card_close"]
+        await ask(r)
+        await say(r, "boom")
+        return { r, card: last(r) }
+      }
+      const freed = await waits()
+      await closed(freed.r)
+      assert.match(last(freed.r).text, /^⚠ Could not send/)
+      assert.match(freed.r.notices().join(), /^⚠ Could not send/)
+
+      const tapped = await waits()
+      await tapped.r.tap(tapped.card, SEND)
+      const [, edit, below] = tapped.r.replies()
+      assert.deepEqual(
+        [edit!.edit_of, edit!.ok, below!.edit_of, below!.ok],
+        [tapped.card.id, false, undefined, false],
+      )
+      assert.equal(below!.text, edit!.text)
+    })
+
+    it("when the core does not take the edit, the line goes out as a notice", async () => {
+      const { r } = await held()
+      r.state.refuse = "command.reply"
+      await closed(r)
+      assert.deepEqual(r.notices(), [SENT])
+    })
+
+    it("a reply that names the held card of another session is not added to it", async () => {
+      const { r, card } = await held()
+      const more = async () => ({ text: "not for root" })
+      const open = r.bridge.questions!.of("root")
+      r.bridge.questions!.of = () => open
+      assert.notEqual(
+        await r.bridge.holdBehind("other", more, String(card.id)),
+        "added",
+      )
+      await closed(r)
+      assert.deepEqual(prompts(r), [["root", "hello", "queue"]])
+    })
+
+    it("a tap while the held message is being sent does nothing", async () => {
+      const { r, card } = await held()
+      let sent = () => {}
+      r.state.slow = new Promise((ok) => (sent = ok))
+      const over = closed(r)
+      await sleep(5)
+      const { res, reply } = await r.tap(card, SEND)
+      assert.deepEqual([res, reply], ["ok", undefined])
+      sent()
+      await over
+      assert.equal(prompts(r).length, 1)
+      assert.deepEqual(edits(r).slice(1), [[card.id, SENT, undefined]])
+      assert.equal((await r.tap(card, SEND)).reply!.text, SENT)
+    })
   })
 })

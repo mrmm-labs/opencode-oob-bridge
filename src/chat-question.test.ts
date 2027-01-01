@@ -184,7 +184,7 @@ describe("a message for a session that waits on a question", () => {
     await second.done()
   })
 
-  it("is held, not sent and not dropped: the topic offers answer, skip and send anyway", async () => {
+  it("is held, not sent and not dropped: the topic offers answer, dismiss and send anyway", async () => {
     const r = await rig()
     const menu = await r.gate()
     assert.equal(menu.message_thread_id, 9001)
@@ -192,7 +192,7 @@ describe("a message for a session that waits on a question", () => {
       menu.reply_markup.inline_keyboard.flat().map((b: any) => b.text),
       [
         "Answer: show the question again",
-        "Skip: do not send my message",
+        "Dismiss: do not send my message",
         "Send anyway: steer it in",
       ],
     )
@@ -231,9 +231,9 @@ describe("a message for a session that waits on a question", () => {
     await r.done()
   })
 
-  it("Skip sends nothing and says so", async () => {
+  it("Dismiss sends nothing and says so", async () => {
     const r = await rig()
-    r.tap(await r.gate(), /Skip/)
+    r.tap(await r.gate(), /Dismiss/)
     await r.tg.waitFor(() =>
       r.sends().find((b) => /your message was not sent/.test(b.text)),
     )
@@ -342,7 +342,7 @@ describe("a question OpenCode no longer holds", () => {
     assert.deepEqual(r.prompts, [{ text: "run the tests", delivery: "queue" }])
     await r.tg.waitFor(() =>
       edits(r).find((b) =>
-        /no longer open: your message was sent/.test(b.text),
+        /Question (answered|closed), your message was sent/.test(b.text),
       ),
     )
     const emojis = () =>
@@ -386,7 +386,9 @@ describe("a question OpenCode no longer holds", () => {
     await r.tg.waitFor(() =>
       r
         .sends()
-        .find((b) => /no longer open: your message was sent/.test(b.text)),
+        .find((b) =>
+          /Question (answered|closed), your message was sent/.test(b.text),
+        ),
     )
     assert.equal(r.sends().filter((b) => /Go?/.test(b.text)).length, before)
     await r.done()

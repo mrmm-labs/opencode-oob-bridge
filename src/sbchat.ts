@@ -19,6 +19,8 @@ const MAX_OPTION = 200
 const MAX_TEXT = 4000
 const MAX_ARGS = 4000
 const MAX_MENUS = 100
+/** The last line of a card that has none of its own. */
+const CLOSED = { ok: true, text: "✅ Closed. This tap did nothing." }
 
 /** The one place outside a session's topic that a reply can name; any other value is ignored. */
 type Place = "general" | undefined
@@ -36,8 +38,10 @@ type Menu = {
   token?: string
   /** Publishes the page after this one. */
   more?: () => Promise<void>
-  /** The chat message a menu holds back, for its receipt. */
-  message?: string
+  /** The chat messages a menu holds back, for their receipts. */
+  messages?: string[]
+  /** The message it holds back is on its way, so nothing is left to choose. */
+  sending?: boolean
 }
 
 export type ChatDeps = {
@@ -49,6 +53,8 @@ export type ChatDeps = {
     data: Record<string, unknown>,
     silent?: boolean,
   ) => Promise<unknown>
+  /** Whether the core takes a reply that closes an earlier card in place. */
+  closes: () => Promise<boolean>
   log: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -57,6 +63,48 @@ const cut = (s: string, max: number) =>
 
 export function sbChat(d: ChatDeps) {
   const menus = new Map<string, Menu>()
+  /** The last line of the cards that are over, for a late tap on one. */
+  const lines = new Map<string, { ok: boolean; text: string }>()
+
+  // no topic links here: the session is named
+  const shown = (out: { ok: boolean; text: string }) =>
+    cut(
+      filterSecrets(out.text.replace(/\{topic:([^}]*)\}/g, "$1")) ||
+        (out.ok ? "Done." : "That did not work."),
+      MAX_TEXT,
+    )
+
+  const ended = (id: string, line = CLOSED) => {
+    lines.delete(id)
+    lines.set(id, line)
+    if (lines.size > MAX_MENUS) lines.delete(lines.keys().next().value!)
+  }
+
+  /** Turns a card into its last line, without buttons. False when the core cannot or did not take it. */
+  const settle = async (
+    id: string,
+    card: Pick<Menu, "session" | "command" | "place">,
+    out: { ok: boolean; text: string },
+  ) => {
+    if (!(await d.closes())) return false
+    const { session, command, place } = card
+    ended(id, { ok: out.ok, text: out.text })
+    try {
+      await d.publish("local.opencode.command.reply", {
+        ...(session && session !== SESSIONLESS ? { session } : {}),
+        id: randomUUID(),
+        command,
+        ok: out.ok,
+        text: shown(out),
+        edit_of: id,
+        ...(place ? { place } : {}),
+      })
+    } catch {
+      d.log("sb_reply_failed", { session, command })
+      return false
+    }
+    return true
+  }
 
   const inbound = (
     session: string,
@@ -83,8 +131,6 @@ export function sbChat(d: ChatDeps) {
     from = 0,
   ) => {
     out ??= { ok: false, text: "This command does not run here." }
-    // no topic links here: the session is named
-    let text = out.text.replace(/\{topic:([^}]*)\}/g, "$1")
     let options: string[] | undefined
     let freeText = false
     const token = out.menu?.id ?? out.ask?.id ?? randomUUID()
@@ -127,7 +173,7 @@ export function sbChat(d: ChatDeps) {
         command,
         kind: "pick",
         choices: offered,
-        message,
+        messages: message ? [message] : undefined,
         token,
         ...(paged && {
           more: () => reply(session, command, place, out, message, next),
@@ -143,10 +189,7 @@ export function sbChat(d: ChatDeps) {
         id,
         command,
         ok: out.ok,
-        text: cut(
-          filterSecrets(text) || (out.ok ? "Done." : "That did not work."),
-          MAX_TEXT,
-        ),
+        text: shown(out),
         ...(options ? { options } : {}),
         ...(freeText ? { free_text: true } : {}),
         ...(place ? { place } : {}),
@@ -166,19 +209,40 @@ export function sbChat(d: ChatDeps) {
 
   /** Runs a pick or a typed follow-up of a reply this process sent. */
   const follow = async (id: string, menu: Menu, value: string) => {
+    if (menu.sending) return
     if (value === MORE && menu.more) return menu.more()
     // a value that was not offered is refused, and the menu stays
     if (menu.kind === "reply" || [...menu.choices.values()].includes(value))
       menus.delete(id)
-    await reply(
-      menu.session,
-      menu.command,
-      menu.place,
+    await result(
+      id,
+      menu,
+      value,
       await d.run(
         inbound(menu.session, menu.kind, value, menu.token ?? id),
         d.ch,
       ),
     )
+  }
+
+  /** Says what a pick did: on its own card, or below it when something more is asked. */
+  const result = async (
+    id: string,
+    menu: Menu,
+    value: string,
+    out: Outcome | undefined,
+  ) => {
+    // a card that stays keeps its buttons, and one that took typed text has none
+    if (!menus.has(id) && menu.kind !== "reply" && out) {
+      const more = out.menu ?? out.ask
+      const label = [...menu.choices].find(([, v]) => v === value)?.[0]
+      const line = more ? { ok: true, text: `✅ ${label}` } : out
+      const closed = await settle(id, menu, line)
+      // the edit may be ignored, and a lost message has to be said
+      const lost = menu.command === "message" && !out.ok
+      if (closed && !more && !lost) return
+    }
+    await reply(menu.session, menu.command, menu.place, out)
   }
 
   return {
@@ -218,6 +282,34 @@ export function sbChat(d: ChatDeps) {
       const menu = menus.get(id)
       menus.delete(id)
       return menu
+    },
+    settle,
+    /** A card the core closes itself, such as a question's. */
+    ended: (id: string) => ended(id),
+    /** The message a menu holds back is being sent: a tap has nothing to do until `end`. */
+    sending(id: string) {
+      const menu = menus.get(id)
+      if (menu) menu.sending = true
+    },
+    /**
+     * A tap on a card that is over shows its last line again. False for a live one, when the core cannot, and for a card
+     * of before a restart: that one is closed too, but what it held is lost.
+     */
+    async over(session: string, id: string) {
+      if (menus.has(id)) return false
+      const line = lines.get(id)
+      const closed = await settle(
+        id,
+        { session, command: "message", place: undefined },
+        line ?? CLOSED,
+      )
+      if (!line) lines.delete(id)
+      return closed && !!line
+    },
+    /** One more message waits with the one a menu holds back. */
+    async added(session: string, id: string, message: string) {
+      menus.get(id)?.messages?.push(message)
+      await this.receipt(session, message, "queued")
     },
     async command(c: {
       session: string
@@ -262,10 +354,10 @@ export function sbChat(d: ChatDeps) {
         if (!value) return false
         menus.delete(id)
         const { command: _, ...tap } = inbound(session, "", "")
-        await reply(
-          session,
-          menu.command,
-          menu.place,
+        await result(
+          id,
+          menu,
+          value,
           await d.run({ ...tap, kind: "control", text: value }, d.ch),
         )
         return true
@@ -278,8 +370,17 @@ export function sbChat(d: ChatDeps) {
       const menu = menus.get(to)
       if (!menu || menu.session !== session || menu.kind === "alert")
         return false
-      const choice = menu.choices.get(text.trim())
-      // the menu of a held message: other text is the next message to the session
+      const typed = text.trim().toLowerCase()
+      // a held message's choices have long labels: the word before the colon, or its value, is enough
+      const choice =
+        menu.choices.get(text.trim()) ??
+        (menu.command === "message"
+          ? [...menu.choices].find(
+              ([label, v]) =>
+                v === typed || label.split(":")[0]!.toLowerCase() === typed,
+            )?.[1]
+          : undefined)
+      // other text is a message to the session
       if (menu.command === "message" && !choice) return false
       await follow(to, menu, choice ?? text)
       return true

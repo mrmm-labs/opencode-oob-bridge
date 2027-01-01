@@ -220,11 +220,25 @@ export class Commands {
         "Answer it first (reply to its message, or use its buttons), or choose:",
       [
         { label: "Answer: show the question again", value: "answer" },
-        { label: "Skip: do not send my message", value: "skip" },
+        { label: "Dismiss: do not send my message", value: "skip" },
         { label: "Send anyway: steer it in", value: "send" },
       ],
       { root, held, ...(exp && { exp }) },
     )
+  }
+
+  /** Adds to a message that is still kept, so one menu decides both. False when it is not kept any more. */
+  addHeld(
+    root: string,
+    id: string,
+    more: { text: string; files?: InboundFile[] },
+  ): boolean {
+    const f = this.flows.get(id)
+    const held = f?.held
+    if (!held || f.root !== root) return false
+    held.text += `\n\n${more.text}`
+    if (more.files) held.files = [...(held.files ?? []), ...more.files]
+    return true
   }
 
   /** What a button of the settings asks before it runs; the pick runs it, after the settings are checked again. */
@@ -285,14 +299,16 @@ export class Commands {
       return this.done(
         info,
         "applied",
-        yes("✅ That question is no longer open: your message was sent."),
+        yes("✅ Question closed, your message was sent."),
       )
     }
     if (value === "skip")
       return this.done(
         info,
         "cancelled",
-        yes("Skipped: your message was not sent."),
+        yes(
+          "Dismissed: your message was not sent. The question is still open.",
+        ),
       )
     try {
       await this.d.actions.prompt(root, f.held!.text, "steer", f.held!.files)
