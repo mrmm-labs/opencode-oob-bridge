@@ -125,6 +125,22 @@ describe("telegram render", () => {
     )
   })
 
+  it("has only the chosen lines, in the chosen order; a line without a value is left out", () => {
+    const s = {
+      id: "ses_abcdef123456",
+      name: "shop · Fix",
+      project: "shop",
+      title: "Fix",
+      state: "idle" as const,
+      at: new Date(2026, 0, 1, 9, 5).getTime(),
+    }
+    assert.equal(
+      renderStatus(s, undefined, ["session", "agent", "title"]),
+      "💤 <b>Idle</b> 09:05\n🆔 <code>123456</code>\n📌 Fix",
+    )
+    assert.equal(renderStatus(s, undefined, []), "💤 <b>Idle</b> 09:05")
+  })
+
   it("the first line of the card, all a pinned bar shows, says how the session is watched and whether chat is on", () => {
     const base = {
       id: "s",

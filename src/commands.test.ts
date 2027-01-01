@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
+import { parseButtons } from "./buttons.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
@@ -1111,6 +1112,85 @@ describe("commands: the menu and /undo /resume /afk /digest", () => {
     const r = await rig()
     r.say("/digest")
     await r.answered(/digest is not enabled/)
+    await r.done()
+  })
+})
+
+describe("commands: the list of the button settings", () => {
+  const set = (items?: string[], more: object = {}) => {
+    const p = parseButtons(
+      JSON.stringify({
+        version: 1,
+        actions: {
+          tests: { type: "prompt", label: "Run tests", text: "Run them." },
+          wipe: { type: "prompt", label: "Wipe", text: "x", confirm: true },
+          ...more,
+        },
+        ...(items && { surfaces: { command_list: { items } } }),
+      }),
+    )
+    if ("error" in p) throw new Error(p.error)
+    return p.buttons
+  }
+  const listed = (c: { body: any }) =>
+    c.body.commands.map((x: { command: string }) => x.command) as string[]
+
+  it("is registered in its order, and again when it changes", async () => {
+    const r = await rig()
+    await r.tg.waitFor(() => r.tg.of("setMyCommands")[0])
+    r.bridge.setButtons(set(["status", "tests", "stop"]))
+    const c = await r.tg.waitFor(() => r.tg.of("setMyCommands")[1])
+    assert.deepEqual(listed(c), ["status", "tests", "stop"])
+    assert.equal(c.body.commands[1].description, "Run tests")
+    r.bridge.setButtons(set())
+    const back = await r.tg.waitFor(() => r.tg.of("setMyCommands")[2])
+    assert.ok(listed(back).length > 20)
+    await r.done()
+  })
+
+  it("adds a command that acts on the session, and only there", async () => {
+    const r = await rig()
+    r.bridge.setButtons(set(["tests"]))
+    r.say("/tests")
+    await r.answered(/\/tests acts on a session/)
+    r.say("/tests now", THREAD)
+    await r.answered(/\/tests takes no text/)
+    assert.deepEqual(r.log.prompts, [])
+    r.say("/tests", THREAD)
+    await r.tg.waitFor(() => r.log.prompts[0])
+    assert.deepEqual(r.log.prompts, [{ sessionID: "root", text: "Run them." }])
+    r.say("/help", THREAD)
+    await r.answered(/\/tests: Run tests/)
+    await r.done()
+  })
+
+  it("asks first when the action does", async () => {
+    const r = await rig()
+    r.bridge.setButtons(set(["wipe"]))
+    r.say("/wipe", THREAD)
+    await r.answered(/Wipe\?/)
+    assert.deepEqual(r.log.prompts, [])
+    tap(r, "yes", THREAD)
+    await r.tg.waitFor(() => r.log.prompts[0])
+    await r.done()
+  })
+
+  it("needs chat on, and the action in the list", async () => {
+    const r = await rig({ chatOn: false })
+    r.bridge.setButtons(set(["tests"]))
+    r.say("/tests", THREAD)
+    await r.answered(/Chat is off for this session/)
+    r.say("/wipe", THREAD)
+    await r.answered(/Unknown command/)
+    assert.deepEqual(r.log.prompts, [])
+    await r.done()
+  })
+
+  it("does not take a built-in command away when it is left out", async () => {
+    const r = await rig()
+    r.bridge.setButtons(set(["tests"]))
+    r.say("/compact", THREAD)
+    await r.tg.waitFor(() => r.log.compacts[0])
     await r.done()
   })
 })

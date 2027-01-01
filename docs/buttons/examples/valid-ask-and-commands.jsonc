@@ -1,0 +1,27 @@
+// Review asks what to review, Ship asks yes or no, and both are in the list after "/".
+{
+  "version": 1,
+  "actions": {
+    "review": {
+      "type": "prompt",
+      "label": "Review",
+      "ask": {
+        "question": "Review what?",
+        "choices": [
+          { "label": "Last change", "value": "Review your last change." },
+          { "label": "Whole branch", "value": "Review the whole branch." },
+        ],
+      },
+    },
+    "ship": {
+      "type": "prompt",
+      "label": "Ship",
+      "text": "Open a pull request.",
+      "confirm": true,
+    },
+  },
+  "surfaces": {
+    "status_card": { "rows": [["review", "ship"], ["interrupt"]] },
+    "command_list": { "items": ["status", "review", "ship", "stop", "help"] },
+  },
+}

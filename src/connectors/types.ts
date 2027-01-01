@@ -11,6 +11,7 @@ import type {
   ChannelCaps,
   Settled,
 } from "../approvals/types.ts"
+import type { Buttons, Facts } from "../buttons.ts"
 import type { Question } from "../inbound.ts"
 import type { FileJob } from "../sendfile.ts"
 import type { Telemetry } from "../otel.ts"
@@ -239,6 +240,8 @@ export type Inbound = {
   /** For `command`: the name without the slash, and the rest of the line. `pick` and `reply` are not typed: `token` names the menu or question they answer. */
   command?: { name: string; args: string }
   token?: string
+  /** For a `control` with the text "button": the action and its fingerprint, as the card carried them. */
+  button?: string
 }
 
 /** Choices to tap. The connector pages them; what comes back is always one of `choices`. */
@@ -273,6 +276,8 @@ export type Outcome = {
   retry?: boolean
   /** With `sent`: which agent got it, and whether it went in at once, waited or was steered in. */
   delivered?: { agent?: string; how: "sent" | "queued" | "steered" }
+  /** The button no longer holds: the card it is on is drawn again, or loses its buttons. */
+  stale?: boolean
 }
 
 /** Resolves undefined for input that is silently ignored. */
@@ -356,7 +361,7 @@ export interface Connector {
   turnCard?(
     session: NonNullable<Push["session"]>,
     card: TurnCard,
-    o: { chat: boolean },
+    o: Facts,
   ): Promise<string | undefined>
   /** The message a menu holds back is being sent; `heldReleased` follows. */
   heldSending?(menuId: string): void
@@ -421,6 +426,8 @@ export interface Connector {
    * chat; receiving goes on.
    */
   mute?(isMuted: () => boolean): void
+  /** The buttons and lines its cards have from now on. */
+  setButtons?(b: Buttons): void
   /** The person came back: drops queued sends and typing indicators at once. Never throws. */
   hush?(): void
   /** Sets the commands the chat offers after "/". Registered when it differs from the last list. */

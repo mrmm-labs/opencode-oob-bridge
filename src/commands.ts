@@ -14,6 +14,8 @@ import { resolveAgent, type AgentOption } from "./agents.ts"
 import type { Host, ModelOption } from "./bridge.ts"
 import { Refused, type Actions } from "./core/actions.ts"
 import { instructionText, isInstruction } from "./qa.ts"
+import { refOf, type Entry } from "./buttons.ts"
+import { ALIASES, RESERVED } from "./commandmenu.ts"
 import type { Config } from "./config.ts"
 import type {
   Connector,
@@ -53,15 +55,6 @@ const ANYWHERE_COMMANDS = [
   "trace",
   "topics",
 ] as const
-const ALIASES: Record<string, string> = { effort: "variant", start: "help" }
-const KNOWN = new Set<string>([
-  ...SESSION_COMMANDS,
-  ...GENERAL_COMMANDS,
-  ...ANYWHERE_COMMANDS,
-  "help",
-  "pick",
-  "reply",
-])
 
 const FLOW_TTL_MS = 10 * 60_000
 const MAX_FLOWS = 100
@@ -117,6 +110,17 @@ export type CommandDeps = {
   resume(root: string): Promise<Outcome>
   /** A prompt was sent from a chat, so its turn is a remote one. */
   remote(root: string): void
+  /** The actions that the button settings add to the command list. */
+  listed(): Entry[]
+  /** Runs a button of the settings in a session, with the answer when it asked first. */
+  press(
+    ch: Connector,
+    m: Inbound,
+    root: string,
+    ref: string,
+    info: Info,
+    picked?: string,
+  ): Promise<Outcome>
   /** Posts the session's oldest open question again, at the bottom of its topic. */
   repost(root: string): Promise<Outcome>
   /** Whether the session still has an open question, checked with OpenCode first. */
@@ -137,6 +141,7 @@ type Flow = {
     | "resume"
     | "auto"
     | "held"
+    | "button"
   exp: number
   /** The session a model, agent or variant pick is for. */
   root?: string
@@ -147,6 +152,8 @@ type Flow = {
   project?: string
   agent?: string
   model?: string
+  /** The button that asked, with what it did then. */
+  button?: string
   /** A message kept while its session waits on a question. */
   held?: { text: string; files?: InboundFile[] }
 }
@@ -181,7 +188,7 @@ export class Commands {
     const span = this.d.tel.begin("oob.command", {
       session: m.sessionKey,
       attrs: {
-        name: KNOWN.has(name) ? name : "unknown",
+        name: RESERVED.has(name) ? name : "unknown",
         "connector.type": ch.type,
       },
     })
@@ -232,6 +239,25 @@ export class Commands {
     held.text += `\n\n${more.text}`
     if (more.files) held.files = [...(held.files ?? []), ...more.files]
     return true
+  }
+
+  /** What a button of the settings asks before it runs; the pick runs it, after the settings are checked again. */
+  askFirst(root: string, e: Entry, info: Info): Outcome {
+    const ask = "ask" in e.action ? e.action.ask : undefined
+    return this.done(
+      info,
+      "applied",
+      this.menu(
+        "button",
+        ask?.question ?? `${e.label}?`,
+        // the texts stay here: a menu holds the place of the choice
+        ask?.choices.map((c, i) => ({ label: c.label, value: String(i) })) ?? [
+          { label: "yes", value: "yes" },
+          { label: "no", value: "no" },
+        ],
+        { root, button: refOf(e) },
+      ),
+    )
   }
 
   /** Takes the messages kept for a session that waited on a question, so they can be sent. */
@@ -338,6 +364,25 @@ export class Commands {
           ),
         )
       return this.general(ch, m, name, args, info)
+    }
+    const own = this.d.listed().find((e) => e.id === name)
+    if (own) {
+      if (!inSession)
+        return this.done(
+          info,
+          "scope",
+          no(`/${name} acts on a session: send it in that session's topic.`),
+        )
+      const blocked = await this.gate(m.sessionKey!, info)
+      if (blocked) return blocked
+      if (args)
+        return this.done(
+          info,
+          "invalid",
+          no(`/${name} takes no text: nothing was sent.`),
+        )
+      info.outcome = "applied"
+      return this.d.press(ch, m, m.sessionKey!, refOf(own), info)
     }
     return this.done(info, "unknown", no("Unknown command. /help lists them."))
   }
@@ -467,6 +512,7 @@ export class Commands {
   }
 
   private help(m: Inbound): Outcome {
+    const own = this.d.listed()
     if (m.sessionKey)
       return yes(
         [
@@ -490,6 +536,7 @@ export class Commands {
           "/compact: compact the session",
           "/rename <title>: rename the session",
           "/chat off: stop chatting with this session",
+          ...own.map((e) => `/${e.id}: ${e.label}`),
           "Chat is switched on in the TUI: /oob chat on.",
         ].join("\n"),
       )
@@ -505,6 +552,9 @@ export class Commands {
         "/trace [n]: the last n updates and sends, with their path and outcome",
         "/night: the overnight plan; /night end ends it",
         "Inside a session's topic: /model, /agent, /variant, /status, /stop, /steer, /qa, /update, /compact, /rename, /chat off.",
+        ...(own.length
+          ? [`Also there: ${own.map((e) => "/" + e.id).join(", ")}.`]
+          : []),
       ].join("\n"),
     )
   }
@@ -929,6 +979,12 @@ export class Commands {
       return this.done(info, "invalid", no("That is not one of the choices."))
     this.flows.delete(m.token!)
 
+    if (f.kind === "button") {
+      info.root = f.root
+      if (value === "no") return this.done(info, "cancelled", yes("Cancelled."))
+      info.outcome = "applied"
+      return this.d.press(ch, m, f.root!, f.button!, info, value)
+    }
     if (f.root) {
       info.root = f.root
       const blocked = await this.gate(f.root, info)

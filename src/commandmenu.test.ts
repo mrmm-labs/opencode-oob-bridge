@@ -37,6 +37,20 @@ describe("the command menu", () => {
       assert.ok(names.includes(n), n)
   })
 
+  it("follows the items of the button settings", () => {
+    assert.deepEqual(
+      buildMenu(
+        { ...all, undo: false },
+        ["stop", "undo", "tests", "status"],
+        (id) => (id === "tests" ? "Run tests" : undefined),
+      ),
+      [
+        { command: "stop", description: "Stop the running turn" },
+        { command: "tests", description: "Run tests" },
+        { command: "status", description: "Refresh and pin the status card" },
+      ],
+    )
+  })
   it("is valid for Telegram as built", () => {
     assert.deepEqual(validMenu(buildMenu(all)).problems, [])
   })

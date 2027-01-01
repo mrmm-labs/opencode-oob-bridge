@@ -147,6 +147,8 @@ export type Snapshot = {
   }
   /** The message-core transport's lines (transport `sb` only): what the bridge and the core's router say. */
   sb?: string[]
+  /** What is wrong with the button settings; absent when nothing is. */
+  buttons?: string
   /** Telegram counters and the last error, as lines for `/oob status`. */
   trace?: string[]
   defaultSidebar: "full" | "compact" | "off"

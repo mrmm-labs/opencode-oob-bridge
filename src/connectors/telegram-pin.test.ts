@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 
+import { parseButtons } from "../buttons.ts"
 import { flushLog } from "../logger.ts"
 import { sleep } from "../util.ts"
 import { fakeTelegram } from "./fake-telegram.test-util.ts"
@@ -273,5 +274,30 @@ describe("Telegram: the pinned app message of a topic", () => {
       ["edited"],
     )
     await second.done()
+  })
+})
+
+describe("Telegram: the buttons of the status card", () => {
+  it("are drawn again when only they changed, and not when nothing did", async () => {
+    let clock = Date.now()
+    const r = await rig({ now: () => clock })
+    const edits = () => r.tg.of("editMessageText").map((c) => c.body)
+    await r.channel.track(state({ chat: true }))
+    clock += 60_000
+    await r.channel.track(state({ chat: true }))
+    assert.equal(edits().length, 0)
+    const b = parseButtons(
+      '{"version":1,"surfaces":{"status_card":{"rows":[["update"]]}}}',
+    )
+    assert.ok("buttons" in b)
+    r.channel.setButtons(b.buttons)
+    clock += 60_000
+    await r.channel.track(state({ chat: true }))
+    const e = await r.tg.waitFor(() => edits()[0])
+    assert.deepEqual(
+      e.reply_markup.inline_keyboard.flat().map((x: any) => x.text),
+      ["Update", "🛑 Stop chat"],
+    )
+    await r.done()
   })
 })

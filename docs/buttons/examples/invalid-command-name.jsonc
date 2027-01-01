@@ -1,0 +1,7 @@
+// actions.model
+{
+  "version": 1,
+  "actions": {
+    "model": { "type": "prompt", "label": "Model", "text": "Which model?" },
+  },
+}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
+import { parseButtons } from "./buttons.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
@@ -67,6 +68,7 @@ async function rig(more: Record<string, unknown> = {}, ...watch: [boolean?]) {
     cfg,
     actions: bridge.actions,
     card: (s, what) => bridge.cardCommand(s, what),
+    fields: () => bridge.cardFields(),
     log: (event) => void logged.push(event),
     load: async () => mod,
     excluded: async (s) => {
@@ -203,6 +205,20 @@ describe("bridge: sb card buttons run", () => {
     await r.tap("continue")
     assert.equal(r.prompts.length, 1)
     assert.match(String(r.of("session.notice")[0]!.text), /Chat is off/)
+    await r.stop()
+  })
+
+  it("publishes the lines of the card that the button settings name", async () => {
+    const r = await rig()
+    const b = parseButtons(
+      '{"version":1,"surfaces":{"status_card":{"fields":["session"]}}}',
+    )
+    assert.ok("buttons" in b)
+    r.bridge.setButtons(b.buttons)
+    await r.ev("session.execution.started")
+    const text = String(r.of("session.status").at(-1)!.text)
+    assert.match(text, /🆔/)
+    assert.doesNotMatch(text, /📌|📁|🕐/)
     await r.stop()
   })
 

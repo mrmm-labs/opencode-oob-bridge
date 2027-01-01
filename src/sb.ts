@@ -15,6 +15,7 @@ import {
   type TurnReport,
 } from "./bridge.ts"
 import type { Config } from "./config.ts"
+import type { Field } from "./buttons.ts"
 import type { Kind } from "./messages.ts"
 import { filterSecrets, redact, type Redact } from "./filter.ts"
 import { renderStatus } from "./connectors/telegram-render.ts"
@@ -648,6 +649,8 @@ export type Sb = {
 }
 
 export type SbDeps = {
+  /** The lines of the pinned card. */
+  fields?: () => readonly Field[]
   /** True when a push of this kind makes no sound now. */
   quiet?: (kind: Kind) => boolean
   cfg: Config
@@ -1054,7 +1057,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       asked && switches?.closeHeadless === false ? undefined : asked
     if (gone.has(session)) return Promise.resolve()
     const next: Status = {
-      text: plain(renderStatus({ ...state, watch: undefined })).slice(0, 1000),
+      text: plain(
+        renderStatus({ ...state, watch: undefined }, undefined, d.fields?.()),
+      ).slice(0, 1000),
       title,
       ...(closed === undefined ? {} : { closed }),
       busy: state.state === "working",

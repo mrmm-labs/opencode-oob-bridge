@@ -63,11 +63,35 @@ const ALL: Array<MenuCommand & { needs?: keyof Features }> = [
   { command: "help", description: "What the commands do here" },
 ]
 
-/** The list in its fixed order, without the commands whose feature is off. */
-export function buildMenu(f: Features): MenuCommand[] {
-  return ALL.filter((c) => !c.needs || f[c.needs]).map(
-    ({ command, description }) => ({ command, description }),
-  )
+/** Another name of a command. */
+export const ALIASES: Record<string, string> = {
+  effort: "variant",
+  start: "help",
+}
+/** The names a list can hold. */
+export const NAMES: ReadonlySet<string> = new Set(ALL.map((c) => c.command))
+/** The names an action of the button settings cannot take for something else. */
+export const RESERVED: ReadonlySet<string> = new Set([
+  ...NAMES,
+  ...Object.keys(ALIASES),
+  "pick",
+  "reply",
+])
+
+/** The commands in their fixed order, or the ones of `items` in theirs, without those whose feature is off. */
+export function buildMenu(
+  f: Features,
+  items: readonly string[] = [...NAMES],
+  /** What an item that is no command of its own says. */
+  label: (id: string) => string | undefined = () => undefined,
+): MenuCommand[] {
+  return items.flatMap((command) => {
+    const c = ALL.find((x) => x.command === command)
+    const description = c ? c.description : label(command)
+    return !description || (c?.needs && !f[c.needs])
+      ? []
+      : [{ command, description }]
+  })
 }
 
 /** The commands Telegram would accept, and a reason for each it would refuse. */
