@@ -277,7 +277,7 @@ export function sbChat(d: ChatDeps) {
       return settle(
         id,
         { session, command: "message", place: undefined },
-        lines.get(id) ?? { ok: true, text: "✅ Already closed." },
+        lines.get(id) ?? { ok: true, text: "✅ Closed. This tap did nothing." },
       )
     },
     /** One more message waits with the one a menu holds back. */

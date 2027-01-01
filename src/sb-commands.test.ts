@@ -1884,7 +1884,7 @@ describe("bridge: buttons on a stuck session and on a message behind a question"
       })
       assert.equal(res, "ok")
       assert.deepEqual(edits(r), [
-        ["before_a_restart", "✅ Already closed.", undefined],
+        ["before_a_restart", "✅ Closed. This tap did nothing.", undefined],
       ])
       const peer = { session: "root", id: "x", choice: SEND, by: "peer:1" }
       assert.equal(await r.host.answer(peer), "gone")
