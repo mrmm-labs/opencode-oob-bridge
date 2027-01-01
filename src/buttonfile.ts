@@ -1,6 +1,7 @@
 /** Keeps the button settings of `oob-buttons.jsonc` current while the bridge runs, and the last good copy of them. */
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import {
   DEFAULTS,
@@ -8,7 +9,9 @@ import {
   parseButtons,
   TOO_BIG,
   type Buttons,
+  type Entry,
 } from "./buttons.ts"
+import { RESERVED } from "./commandmenu.ts"
 import { log } from "./logger.ts"
 
 const EVERY_MS = 10_000
@@ -35,17 +38,38 @@ async function read(path: string): Promise<Read> {
   }
 }
 
-/** The actions that every member can use now and could not before, or that do something else now. */
-const opened = (was: Buttons, now: Buttons): string[] =>
-  [...now.actions.values()]
-    .filter(
-      (e) =>
-        e.tap === "group" &&
-        e.action.type !== "open" &&
-        was.actions.get(e.id)?.print !== e.print,
-    )
-    .map((e) => e.id)
-    .sort()
+/** What every member can use now and could not before, or what does something else now: buttons by their id, commands by what is typed. */
+const opened = (was: Buttons, now: Buttons): string[] => {
+  const typed = (b: Buttons) =>
+    (b.commands ?? [])
+      .filter((id) => !RESERVED.has(id))
+      .map((id) => b.actions.get(id)!)
+  const before = typed(was)
+  const named = (e: Entry) => {
+    const a = e.action
+    const does = "command" in a ? a.command : "control" in a ? a.control : e.id
+    return does === e.id ? e.id : `${e.id} (${does})`
+  }
+  return [
+    ...[...now.actions.values()]
+      .filter(
+        (e) =>
+          e.tap === "group" &&
+          e.action.type !== "open" &&
+          was.actions.get(e.id)?.print !== e.print,
+      )
+      .map(named),
+    // who can type it does not depend on `tap`
+    ...typed(now)
+      .filter(
+        (e) =>
+          !before.some(
+            (x) => x.id === e.id && isDeepStrictEqual(x.action, e.action),
+          ),
+      )
+      .map((e) => "/" + named(e)),
+  ].sort()
+}
 
 /** Applies the file now, then again after every change of its content. */
 export async function watchButtons(o: {

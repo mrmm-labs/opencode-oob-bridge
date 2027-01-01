@@ -207,12 +207,17 @@ The bridge SHALL notice a saved change within about 10 seconds and use it withou
 
 ### Requirement: Opened actions are named
 
-When new settings let every member use an action, the message that says they apply SHALL name that action.
+When new settings let every member use an action, as a button or as a typed command, the message that says they apply SHALL name that action, and the command or control it runs when that has another name.
 
 #### Scenario: One opened
 
 - **WHEN** a saved change sets `tap.actions.qa` to `group`
 - **THEN** the message names `qa`, and the message of a later change of a label does not
+
+#### Scenario: A command added
+
+- **WHEN** a saved change adds the action `squash`, which runs `compact` and is `owner`, to the command list
+- **THEN** the message names `/squash (compact)`
 
 ### Requirement: Loading the settings never holds up the bridge
 

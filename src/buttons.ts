@@ -335,9 +335,8 @@ function commandList(
     if (!a) return bad(at, `no command or action "${id}"`)
     if (
       a.type === "open" ||
-      (a.type === "control" &&
-        a.control !== "stop" &&
-        a.control !== "interrupt")
+      // interrupt keeps its own name, which only the owner can type
+      (a.type === "control" && a.control !== "stop")
     )
       return bad(at, `"${id}" cannot be a command`)
     return id

@@ -16,7 +16,7 @@ How to use the file is in the [README](../../README.md#buttons-on-the-cards).
 - `ask` stands in place of `text` or `args`: the value picked is the whole text or argument. A value for `args` is one line of at most 200 characters. `confirm: true` with `ask` is refused.
 - `confirm` changes nothing on `interrupt` and `undo`, which always ask, and is refused on `stop_chat`.
 - An id that is a command or another name of one (`start`, `effort`, `pick`, `reply`) must run that command.
-- `command_list.items` holds commands of the bot and ids of actions, each once. A link, `diff` and `stop_chat` cannot be in it. A name that is both is the command of the bot.
+- `command_list.items` holds commands of the bot and ids of actions, each once. A link, `diff`, `stop_chat` and an action with the control `interrupt` under another id cannot be in it: only the owner can type `/interrupt`, and it has no second name. A name that is both is the command of the bot.
 - `tap.default: group` also opens `stop`.
 - A link that the channel refuses is left out of the cards until the file changes; the other buttons stay.
 - `url` holds no user or password.

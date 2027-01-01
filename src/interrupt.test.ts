@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
+import { ALIASES, NAMES } from "./commandmenu.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
@@ -238,6 +239,46 @@ describe("only the paired owner may interrupt", () => {
     )
     assert.deepEqual(r.interrupts, [])
     await r.done()
+  })
+
+  it("and every other command and alias reaches the bridge, however it is written", async () => {
+    // no alias of a guarded command exists today: this one proves that the guard would see it
+    ALIASES.halt = "interrupt"
+    const tg = await fakeTelegram()
+    const dir = await mkdtemp(join(tmpdir(), "oobb-intr-"))
+    const channel = new TelegramConnector({
+      token: async () => tg.token,
+      chatId: String(CHAT),
+      apiBase: tg.url,
+      offsetFile: join(dir, "offset.json"),
+      pollSeconds: 1,
+      backoff: { min: 10, max: 40 },
+      rate: { gapMs: 0, perMinute: 600 },
+    })
+    const stop = new AbortController()
+    const reached: string[] = []
+    channel.start(async (m) => {
+      reached.push(m.command!.name)
+      return undefined
+    }, stop.signal)
+    try {
+      const all = [...NAMES, ...Object.keys(ALIASES)].flatMap((n) => [
+        n,
+        n.toUpperCase(),
+      ])
+      for (const n of [...all, "last"])
+        tg.message(CHAT, "/" + n, undefined, undefined, {}, OTHER)
+      await tg.waitFor(() => reached.includes("last"))
+      const guarded = ["station", "interrupt", "halt"]
+      assert.deepEqual(reached, [
+        ...all.filter((n) => !guarded.includes(n.toLowerCase())),
+        "last",
+      ])
+    } finally {
+      delete ALIASES.halt
+      stop.abort()
+      await tg.close()
+    }
   })
 
   it("refuses the button of another member", async () => {

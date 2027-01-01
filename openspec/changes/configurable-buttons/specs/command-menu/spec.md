@@ -46,3 +46,12 @@ An action id that is also the name or alias of a command SHALL be refused, unles
 
 - **WHEN** an action with the id `model` is a `prompt`
 - **THEN** the button file is refused and the error says the name is a command
+
+### Requirement: Interrupt has one name
+
+Only the paired owner SHALL be able to type `/interrupt`. An action with that control and another id SHALL be refused in the command list, and an alias SHALL be resolved before it is checked who may type the command.
+
+#### Scenario: Another name
+
+- **WHEN** the action `halt` has the control `interrupt` and is in the items
+- **THEN** the button file is refused and the error names the place of `halt`

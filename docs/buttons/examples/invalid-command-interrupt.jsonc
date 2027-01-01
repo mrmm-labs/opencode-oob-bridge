@@ -1,0 +1,8 @@
+// surfaces.command_list.items[1]
+{
+  "version": 1,
+  "actions": {
+    "halt": { "type": "control", "control": "interrupt", "label": "Halt" },
+  },
+  "surfaces": { "command_list": { "items": ["interrupt", "halt"] } },
+}
