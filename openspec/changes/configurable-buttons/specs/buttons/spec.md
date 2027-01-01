@@ -2,7 +2,7 @@
 
 ### Requirement: One versioned file declares the buttons
 
-The bridge SHALL read button settings from `oob-buttons.jsonc` in the directory of its config file. The file SHALL have `version: 1`, MAY declare actions, and MAY place them on the surfaces `status_card`, `turn_card`, `app_session` and `command_list`. A surface or key that is left out SHALL keep its default, and an action with the id of a default action SHALL replace it.
+The bridge SHALL read button settings from `oob-buttons.jsonc` in the directory of its config file. The file SHALL have `version: 1`, MAY declare actions, MAY say who can tap, and MAY place them on the surfaces `status_card`, `turn_card`, `app_session` and `command_list`. A surface or key that is left out SHALL keep its default, and an action with the id of a default action SHALL replace it.
 
 #### Scenario: No file
 
@@ -16,7 +16,7 @@ The bridge SHALL read button settings from `oob-buttons.jsonc` in the directory 
 
 ### Requirement: A wrong file is refused as a whole
 
-An unknown version, key or value, an id that is not declared, and a value over its limit SHALL refuse the whole file. The error SHALL name the path and the rule, and SHALL repeat no prompt text, argument or link.
+An unknown version, key or value, an id that is not declared, and a value over its limit SHALL refuse the whole file, except a value of `tap`. The error SHALL name the path and the rule, and SHALL repeat no prompt text, argument or link.
 
 #### Scenario: Unknown key
 
@@ -71,19 +71,48 @@ No settings SHALL make a button decide a permission or an approval, answer a que
 - **WHEN** chat is off and the owner taps a `prompt` action on an old card
 - **THEN** nothing is sent and the bot says chat is off
 
-### Requirement: Only the paired owner can tap
+### Requirement: The settings say who can tap
 
-The bridge SHALL run a card button, a choice or a confirmation only for the paired owner. When the sender is another person, or the owner is not known, it SHALL run nothing and say why. A link has no tap to check: it SHALL carry nothing of the session.
+By default only the paired owner SHALL be able to use a card button. `tap.default` SHALL change this for every button and `tap.actions` for one action, with the values `owner` and `group` (every member of the paired chat). The control `interrupt` and the command `agent` SHALL stay `owner`. An unknown value, and `group` on one of those two, SHALL count as `owner` and be reported in the chat; it SHALL NOT refuse the file. A link has no tap to check: it SHALL carry nothing of the session.
 
 #### Scenario: Another member
 
-- **WHEN** another member of a paired group taps QA
-- **THEN** nothing is sent to the session and that person is told only the owner can use the buttons
+- **WHEN** there is no button file and another member of a paired group taps QA
+- **THEN** nothing is sent to the session and that person is told only the owner can use the button
+
+#### Scenario: One action opened
+
+- **WHEN** `tap.actions.qa` is `group` and another member taps QA and then Update
+- **THEN** QA runs and Update is refused
+
+#### Scenario: Interrupt stays closed
+
+- **WHEN** `tap.default` is `group` and another member taps Interrupt
+- **THEN** nothing is interrupted and that person is told only the owner can do it
+
+#### Scenario: Unknown value
+
+- **WHEN** `tap.default` is `everyone` and the settings before it said `group`
+- **THEN** the file applies, only the owner can tap, and the chat names the value's path
+
+#### Scenario: Menu of an owner button
+
+- **WHEN** the owner taps a button that opens a menu and another member taps a choice
+- **THEN** nothing is changed
+
+### Requirement: Without a known owner only group buttons work
+
+In a group that was paired without a known owner nobody SHALL count as the owner. Buttons that are `owner` SHALL then run nothing and say to pair again; buttons that are `group` SHALL work. The README SHALL say this.
 
 #### Scenario: Owner not known
 
-- **WHEN** the group was paired without a known owner and someone taps a button
-- **THEN** nothing runs, and the answer says to pair again and that `/chat off` can be typed
+- **WHEN** the owner is not known and someone taps a button that is `owner`
+- **THEN** nothing runs, and the answer says to pair again
+
+#### Scenario: Owner not known, group button
+
+- **WHEN** the owner is not known, `tap.actions.qa` is `group` and someone taps QA
+- **THEN** QA runs
 
 ### Requirement: An old card never runs a different action
 
@@ -179,3 +208,31 @@ The format SHALL hold no term, limit or markup of one channel. The repository SH
 
 - **WHEN** another program reads a valid example file
 - **THEN** the schema and the rules are enough to draw its surfaces without the bridge's code
+
+### Requirement: Cards drawn by the message core follow the settings
+
+When the message core names the feature `button_rows`, the bridge SHALL send the resolved rows with the status card and the turn card. A button SHALL be a label with the action's id and fingerprint and who can tap it, or a label with a link or the app. It SHALL NOT hold the prompt text, command or arguments. A core without the feature SHALL get what it gets today, and the chat SHALL be told once that its buttons do not follow the file.
+
+#### Scenario: Same rows
+
+- **WHEN** the file places the action `tests` on the turn card and the core names the feature
+- **THEN** the event of the turn card has that button in the row and place the file gives it, and no prompt text
+
+#### Scenario: Core without the feature
+
+- **WHEN** the core does not name the feature
+- **THEN** the events are as before this change
+
+### Requirement: A tap that comes from the message core is checked again
+
+The bridge SHALL accept a tap from the message core as an action id with a fingerprint, and SHALL check it as a tap on its own card. Who can tap SHALL be part of the fingerprint. The core SHALL check who taps, SHALL refuse an action that it did not draw on that message, and SHALL read any value other than `group` as `owner`.
+
+#### Scenario: Older rule
+
+- **WHEN** a card was drawn while `qa` was `group`, `qa` is then set to `owner`, and the old button is tapped
+- **THEN** nothing runs and the chat says the button is from older settings
+
+#### Scenario: Not an action
+
+- **WHEN** a tap names an action that is not in the settings
+- **THEN** nothing runs

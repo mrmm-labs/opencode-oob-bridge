@@ -53,6 +53,7 @@ The other surfaces keep their defaults. Stop chat was left out of the rows, so i
 | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `version`               | `1`. Any other value refuses the file.                                                                        |
 | `actions.<id>`          | An action. The id matches `[a-z][a-z0-9_]{0,23}`. An id of a default action replaces that action. At most 40. |
+| `tap`                   | Who can tap: `default` and `actions`, see "Who can tap"                                                       |
 | `surfaces.status_card`  | `rows` and `fields`, each optional                                                                            |
 | `surfaces.turn_card`    | `rows`                                                                                                        |
 | `surfaces.app_session`  | `rows`. The first row is always visible, the others are under Controls.                                       |
@@ -128,32 +129,61 @@ Labels and icons are today's (the app button reads "📱 Open"). The danger and 
 - **Reload.** The bridge reads the file every 10 seconds and compares the content. A file watcher is not used: many editors replace the file, which ends a watch. A file that is missing in one read counts as removed only if the next read misses it too. Status cards of sessions with chat on are then redrawn within the existing edit limits; others at their next change or `/status`. The comparison that skips an unchanged card covers its buttons as well as its text.
 - **Errors.** The parser reports the first error as a path and a rule, for example `surfaces.status_card.rows[1][0]: no action "test"`. It never repeats prompt text, arguments or links. The last good content is kept in the data directory, so a restart with a broken file also keeps it; it is checked again when read, and the defaults are used if it is refused. The chat gets one message per broken content, and one line when a change was applied. That line also shows an edit the owner did not make. The message goes to General or the private chat; where the bridge has no such place, `/oob` status and the log show it.
 
+## Who can tap
+
+```jsonc
+"tap": { "default": "owner", "actions": { "qa": "group", "update": "group" } }
+```
+
+- `owner` is the paired owner. `group` is every member of the paired chat. `default` covers every button; `actions` overrides it for one id. Without `tap`, every button is `owner`.
+- **Never wider than today.** The control `interrupt` and the command `agent` (an agent can have looser permissions) stay `owner` whatever the file says. Permissions, questions and approvals are not buttons of this file, so no setting reaches them.
+- **An unknown value means owner.** This is the one value that does not refuse the file: refusing would keep the last good settings, which may be wider. The file applies, that entry counts as `owner`, and the chat says so. The same holds for `group` on a locked action. An unknown key, or an id that is not declared, still refuses the file.
+- The rule is read at the tap. It is also part of the fingerprint, so a card drawn by the message core with an older rule is refused.
+- A menu opened by an `owner` button takes its pick from the owner only.
+- **A group paired without a known owner.** Nobody counts as owner there. `owner` buttons are refused for everybody, with a toast that says to pair again. Buttons set to `group` work. `/chat off` can always be typed.
+- Buttons posted before the upgrade follow the rule of the action with their name, for example `qa`.
+
 ## For another program that draws cards
 
 `docs/buttons/` holds `schema.json`, this table of rules in words, and example files, valid and invalid, each with the expected result. The bridge's own tests run on them. Another program reads the same file, draws `rows` with what its platform has, and may drop `icon`. Telegram's limits (64 bytes, one emoji size, edit rate) are only in the Telegram connector.
 
-With `transport: "sb"` the message core draws the cards. There the card's `fields` and the app's rows apply from this change; the core's buttons stay as they are until the core reads the format. A core that wants the bridge to run an action sends back its id, fingerprint and choice; that message is its own change.
+## Cards drawn by the message core
+
+With `transport: "sb"` the message core draws the cards. The change is finished only when those cards follow the file too: the bridge's pull requests may merge earlier, but the change is archived and announced only after the last part.
+
+The smallest contract found: **the bridge resolves, the core draws.** The core never reads the file, and no second program has to agree on defaults, conditions or fingerprints.
+
+| Step               | What is sent                                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| The core can do it | `button_rows` in the features of `chat.state`. Without it the bridge sends the fixed `commands` it sends today.        |
+| Status card        | `rows` in `session.status`. The lines are already in its `text`, so `fields` needs nothing new.                        |
+| Turn card          | `rows` in `turn.card`, instead of `commands`                                                                           |
+| A button           | `{ "label", "action": "<id>:<fingerprint>", "tap"? }`, or `{ "label", "url" }`, or `{ "label", "app": true }`          |
+| A tap              | the existing `command.in` with `name: "button"`, `args: ["<id>:<fingerprint>"]`, `card: true`. Nothing new comes back. |
+
+What the core does with rows, which it treats as untrusted input:
+
+- At most 6 rows of 5 buttons, labels of 1 to 32 characters drawn as plain text, `action` matching `[a-z][a-z0-9_]{0,23}:[0-9a-f]{12}`, `url` only `https` without credentials, each action once. If one rule fails, all rows are dropped and the card is sent without buttons; the message is never lost.
+- It keeps the actions and their `tap` with the message it sent. A tap on an action that is not kept for that message is refused.
+- It checks `tap` where it authenticates the person. Anything but `group` means owner. It knows no action by meaning; the bridge never sends `group` for a locked one.
+
+The bridge then checks the fingerprint, the conditions and `chat.deny` as for its own cards, and sends the status again when the button was from older settings.
+
+Not chosen: the core reading the file (two parsers, and the core may run on another machine), and sending the action itself with the button (prompt texts would leave the bridge, and a tap could carry one back).
 
 ## Risks
 
-- **An owner that is not known.** A group paired without a sender id has no known owner, and every card button is then refused. The toast says to pair again, and that `/chat off` can be typed.
+- **An owner that is not known.** See "Who can tap": only buttons set to `group` work there until the group is paired again.
+- **`group` lets any member send the session a message.** The same members can already type one. The README says so next to the setting.
 - **An agent edits the file.** It can only build buttons that do what a typed message does, and the chat says that the settings changed.
 - **An upgrade adds a command with the name of an action.** The file is refused with that reason and the defaults are used until the action is renamed.
 
-## Decisions for the operator
+## Decisions of the operator
 
-The specs are written for the first option of each.
-
-1. **Where do the button settings live?**
-   - a. In their own small file. A save shows up in about 10 seconds. (Recommended)
-   - b. Inside the main config file. One file, but each change needs a restart, and a typo needs special care so that it does not stop the bridge.
-2. **Who can tap the buttons, also when you have no settings file?**
-   - a. Only you, on every card button. Other people in a paired group lose the buttons they can tap today. (Recommended)
-   - b. Only you for buttons that come from a settings file. Without a file it stays as now: any member of the group can tap all but Interrupt.
-3. **When should cards drawn by the separate message core follow the same settings?**
-   - a. Later. Ship this for the bridge's own Telegram cards and the app, and publish the format. (Recommended)
-   - b. Together. Nothing ships until the core can draw and send back the same buttons.
+1. The settings live in their own small file, applied without a restart.
+2. Only the owner can tap by default. The file can change this for all buttons and per action.
+3. Cards drawn by the message core follow the settings in this change, not later.
 
 ## Size
 
-About 1,500 lines in 3 pull requests: about 700 of code, 650 of tests, 150 of schema, examples and README. An estimate from the files listed in the proposal, not a measurement.
+About 1,700 lines in 4 pull requests of this repository (about 800, 350, 350, 200), and about 250 and 300 lines in the message core and in its chat plugin. Estimates from the files listed in the tasks, not measurements.
