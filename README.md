@@ -1321,6 +1321,10 @@ channels, and it runs what the core sends back.
   bridge refuses or cannot write is also said once in the session's topic.
 - Voice notes are transcribed when `sb.transcribe` names a program (absolute path): it gets the audio
   file as its one argument and prints the text, which becomes the prompt. Unset, the audio is kept as a file.
+  [`scripts/oob-transcribe`](scripts/oob-transcribe) is such a program for a Mac with Homebrew. It works locally: no
+  audio leaves the machine. It is not in the npm package: copy it, make it executable and name its path. It needs
+  `ffmpeg` and `whisper-cli` in `/opt/homebrew/bin` (`brew install ffmpeg whisper-cpp`), and the models
+  `ggml-large-v3-turbo-q5_0.bin` and `ggml-silero-v5.1.2.bin` in `~/.local/share/whisper`.
 - Files sent from the chat are read from `sb.filesDir` (`in/<id>/<name>`), checked against their size and
   hash, and go with the message as one prompt. Images, PDF and text types (the list of direct mode's
   media types) are attached after a content check; any other type is kept 0600 in `inbox/<session>/` and
