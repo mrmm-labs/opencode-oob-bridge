@@ -1,6 +1,7 @@
 /** The button settings: what the file `oob-buttons.jsonc` may say, its defaults, and which buttons a card has now. */
 import { createHash } from "node:crypto"
 
+import { ALIASES, NAMES, RESERVED } from "./commandmenu.ts"
 import { parseJsonc } from "./jsonc.ts"
 import { isObject } from "./util.ts"
 
@@ -37,11 +38,21 @@ export type Field = (typeof FIELDS)[number]
 export type Surface = "status_card" | "turn_card"
 /** `group` is every member of the paired chat. */
 export type Tap = "owner" | "group"
+export type Ask = {
+  question: string
+  choices: Array<{ label: string; value: string }>
+}
+/** What runs only after an answer: a choice, or yes. */
+type First = { ask?: Ask; confirm?: true }
 export type Action =
-  | { type: "prompt"; text: string; delivery?: "steer" | "queue" }
-  | { type: "command"; command: (typeof COMMANDS)[number]; args?: string }
+  | ({ type: "prompt"; text?: string; delivery?: "steer" | "queue" } & First)
+  | ({
+      type: "command"
+      command: (typeof COMMANDS)[number]
+      args?: string
+    } & First)
   | { type: "open"; to?: "app"; url?: string }
-  | { type: "control"; control: (typeof CONTROLS)[number] }
+  | { type: "control"; control: (typeof CONTROLS)[number]; confirm?: true }
 export type Entry = {
   id: string
   /** What the button shows: the icon, when it has one, and the label. */
@@ -56,6 +67,8 @@ export type Buttons = {
   actions: ReadonlyMap<string, Entry>
   rows: Record<Surface, readonly string[][]>
   fields: readonly Field[]
+  /** The list after "/"; without it the built-in one. */
+  commands?: readonly string[]
 }
 export type Facts = { chat: boolean; busy: boolean; stuck: boolean }
 
@@ -64,10 +77,10 @@ export const TOO_BIG = "the file is over 256 KB"
 const ID = /^[a-z][a-z0-9_]{0,23}$/
 const ID_RULE = "an id is a to z, 0 to 9 and _, at most 24, a letter first"
 const OPTIONS: Record<Action["type"], string[]> = {
-  prompt: ["text", "delivery"],
-  command: ["command", "args"],
+  prompt: ["text", "ask", "delivery", "confirm"],
+  command: ["command", "args", "ask", "confirm"],
   open: ["to", "url"],
-  control: ["control"],
+  control: ["control", "confirm"],
 }
 /** What a tap on a button that is gone, or does something else now, is told. */
 export const STALE = "This button is from older settings. Nothing was sent."
@@ -171,34 +184,94 @@ const isLink = (v: unknown) => {
   return u.protocol === "https:" && !u.username && !u.password
 }
 
+/** Fixed choices: the value of the one picked is the whole text or argument. */
+function askOf(
+  v: unknown,
+  path: string,
+  value: (v: unknown, path: string) => string,
+): Ask {
+  const o = object(v, path)
+  keys(o, path, ["question", "choices"])
+  const at = path + ".choices"
+  const list = o.choices
+  if (!Array.isArray(list) || list.length < 2 || list.length > 8)
+    return bad(at, "must be a list of 2 to 8 choices")
+  return {
+    question: line(o.question, path + ".question", 200),
+    choices: list.map((c: unknown, i) => {
+      const p = `${at}[${i}]`
+      const x = object(c, p)
+      keys(x, p, ["label", "value"])
+      return {
+        label: line(x.label, p + ".label", 24),
+        value: value(x.value, p + ".value"),
+      }
+    }),
+  }
+}
+
+const textOf = (v: unknown, path: string): string =>
+  typeof v === "string" && v.trim() && v.length <= 2000
+    ? v
+    : bad(path, "must be 1 to 2000 characters")
+
+/** `confirm: true`, left out where it changes nothing: a fingerprint holds only what the action does. */
+function confirmOf(
+  o: Record<string, unknown>,
+  path: string,
+  own: boolean,
+): { confirm?: true } {
+  const v = o.confirm
+  if (v === undefined) return {}
+  if (typeof v !== "boolean") return bad(path + ".confirm", "true or false")
+  if (v && o.ask !== undefined)
+    return bad(path + ".confirm", "ask already asks first")
+  return v && !own ? { confirm: true } : {}
+}
+
 function options(
   o: Record<string, unknown>,
   path: string,
   type: Action["type"],
 ): Action {
   if (type === "prompt") {
-    const { text, delivery } = o
-    if (typeof text !== "string" || !text.trim() || text.length > 2000)
-      return bad(path + ".text", "must be 1 to 2000 characters")
+    const { text, ask, delivery } = o
+    if (ask !== undefined && text !== undefined)
+      bad(path + ".ask", "goes in place of text, not with it")
     return {
       type,
-      text,
+      ...(ask === undefined
+        ? { text: textOf(text, path + ".text") }
+        : { ask: askOf(ask, path + ".ask", textOf) }),
       ...(delivery === undefined
         ? {}
         : {
             delivery: oneOf(delivery, path + ".delivery", ["steer", "queue"]),
           }),
+      ...confirmOf(o, path, false),
     }
   }
   if (type === "command") {
     const command = oneOf(o.command, path + ".command", COMMANDS)
-    if (o.args === undefined) return { type, command }
-    // an agent can have looser permissions, so its list is always shown
-    if (command === "agent") bad(path + ".args", "agent takes no argument")
-    return { type, command, args: line(o.args, path + ".args", 200) }
+    const arg = (v: unknown, p: string) => line(v, p, 200)
+    for (const k of ["args", "ask"])
+      // an agent can have looser permissions, so its list is always shown
+      if (command === "agent" && o[k] !== undefined)
+        bad(`${path}.${k}`, "agent takes no argument")
+    if (o.ask !== undefined && o.args !== undefined)
+      bad(path + ".ask", "goes in place of args, not with it")
+    return {
+      type,
+      command,
+      ...(o.args === undefined ? {} : { args: arg(o.args, path + ".args") }),
+      ...(o.ask === undefined ? {} : { ask: askOf(o.ask, path + ".ask", arg) }),
+      ...confirmOf(o, path, command === "undo"),
+    }
   }
-  if (type === "control")
-    return { type, control: oneOf(o.control, path + ".control", CONTROLS) }
+  if (type === "control") {
+    const control = oneOf(o.control, path + ".control", CONTROLS)
+    return { type, control, ...confirmOf(o, path, control === "interrupt") }
+  }
   if ((o.to === undefined) === (o.url === undefined))
     bad(path, "needs either to or url")
   if (o.to !== undefined)
@@ -211,7 +284,6 @@ function options(
 function entry(id: string, v: unknown): Omit<Entry, "tap" | "print"> {
   const path = "actions." + id
   const o = object(v, path)
-  for (const k of ["ask", "confirm"]) if (k in o) bad(`${path}.${k}`, LATER)
   const type = oneOf(o.type, path + ".type", TYPES)
   keys(o, path, ["type", "label", "icon", "when", ...OPTIONS[type]])
   const label = line(o.label, path + ".label", 24)
@@ -224,11 +296,52 @@ function entry(id: string, v: unknown): Omit<Entry, "tap" | "print"> {
   const stops = action.type === "control" && action.control === "stop_chat"
   if (id === "stop_chat" && !stops)
     bad(path, "can change only its label and icon")
+  if (id === "stop_chat" && o.confirm !== undefined)
+    bad(path + ".confirm", "stop_chat never asks first")
+  if (RESERVED.has(id) && !runs(action, ALIASES[id] ?? id))
+    bad(path, "the id is the name of a command, so it must run that command")
   if (id === "stop_chat" && o.when !== undefined)
     bad(path + ".when", "stop_chat is always shown while chat is on")
   if (id !== "stop_chat" && stops)
     bad(path + ".control", "only the action stop_chat can be this control")
   return { id, label: o.icon ? `${o.icon} ${label}` : label, when, action }
+}
+
+/** Whether the action is what the command of this name does. */
+const runs = (a: Action, name: string) =>
+  (a.type === "command" && a.command === name) ||
+  (a.type === "control" && a.control === name)
+
+/** The items of the list after "/": names of commands, and actions that a typed message can stand for. */
+function commandList(
+  v: unknown,
+  actions: ReadonlyMap<string, Entry>,
+): string[] | undefined {
+  const path = "surfaces.command_list"
+  const o = object(v, path)
+  keys(o, path, ["items"])
+  const items = o.items
+  if (items === undefined) return undefined
+  if (!Array.isArray(items) || items.length > 40)
+    return bad(path + ".items", "must be a list of at most 40 names")
+  const seen = new Set<string>()
+  return items.map((id: unknown, i) => {
+    const at = `${path}.items[${i}]`
+    if (typeof id !== "string" || !ID.test(id)) return bad(at, ID_RULE)
+    if (seen.has(id)) return bad(at, `"${id}" is already in the list`)
+    seen.add(id)
+    if (NAMES.has(id)) return id
+    const a = actions.get(id)?.action
+    if (!a) return bad(at, `no command or action "${id}"`)
+    if (
+      a.type === "open" ||
+      (a.type === "control" &&
+        a.control !== "stop" &&
+        a.control !== "interrupt")
+    )
+      return bad(at, `"${id}" cannot be a command`)
+    return id
+  })
 }
 
 /** What can never be opened to the group, whatever the file says. */
@@ -336,9 +449,8 @@ function build(v: unknown, warnings: string[]): Buttons {
     actions.set(id, { ...e, tap, print })
   }
   const s = part(o, "surfaces", "surfaces")
-  for (const k of ["command_list", "app_session"])
-    if (k in s) bad("surfaces." + k, LATER)
-  keys(s, "surfaces", ["status_card", "turn_card"])
+  if ("app_session" in s) bad("surfaces.app_session", LATER)
+  keys(s, "surfaces", ["status_card", "turn_card", "command_list"])
   const status = part(s, "status_card", "surfaces.status_card")
   keys(status, "surfaces.status_card", ["rows", "fields"])
   const turn = part(s, "turn_card", "surfaces.turn_card")
@@ -350,8 +462,13 @@ function build(v: unknown, warnings: string[]): Buttons {
       surface,
       actions,
     )
+  const commands =
+    s.command_list === undefined
+      ? undefined
+      : commandList(s.command_list, actions)
   return {
     actions,
+    ...(commands && { commands }),
     rows: {
       status_card: placed("status_card", status.rows),
       turn_card: placed("turn_card", turn.rows),
@@ -388,6 +505,10 @@ export function parseButtons(
 export const sends = (a: Action): boolean =>
   a.type === "prompt" ||
   (a.type === "command" && (a.command === "qa" || a.command === "update"))
+
+/** Whether a tap shows a question before anything runs. Interrupt and undo have their own. */
+export const asks = (a: Action): boolean =>
+  ("ask" in a && !!a.ask) || ("confirm" in a && !!a.confirm)
 
 /** Why the button is not shown, and does nothing when tapped, in this state. */
 export function unmet(e: Entry, f: Facts): string | undefined {

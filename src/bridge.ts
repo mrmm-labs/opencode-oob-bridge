@@ -26,6 +26,7 @@ import type {
   TurnCard,
 } from "./connectors/types.ts"
 import {
+  asks,
   DEFAULTS,
   lookup,
   sends,
@@ -34,7 +35,7 @@ import {
   type Buttons,
   type Field,
 } from "./buttons.ts"
-import { buildMenu } from "./commandmenu.ts"
+import { buildMenu, NAMES } from "./commandmenu.ts"
 import { parseDuration, type NightSource } from "./overnight.ts"
 import { DigestLog, digestText } from "./digest.ts"
 import { digestDue, isQuiet } from "./quiet.ts"
@@ -821,6 +822,11 @@ export class Bridge {
           ? yes("The overnight plan is ended: nothing acts automatically now.")
           : no("There is no overnight plan running."),
       remote: (root) => void this.remote.add(root),
+      listed: () =>
+        (this.buttons.commands ?? [])
+          .filter((id) => !NAMES.has(id))
+          .map((id) => this.buttons.actions.get(id)!),
+      press: (...a) => this.button(...a),
       repost: (root) => this.repostQuestion(root),
       open: async (root) => {
         if (this.questions) return (await this.asking(root)) > 0
@@ -1008,19 +1014,28 @@ export class Bridge {
     return yes(`Routing: ${this.router.why()}`)
   }
 
+  /** Gives the channels the list they show after "/". */
+  private offerCommands(): void {
+    const list = buildMenu(
+      {
+        undo: this.host.undo !== undefined,
+        resume: this.host.resume !== undefined,
+        digest: this.cfg.digest !== undefined,
+        night: true,
+        station: this.channels.some((ch) => ch.hasStation),
+      },
+      this.buttons.commands,
+      (id) => this.buttons.actions.get(id)?.label,
+    )
+    for (const ch of this.channels) ch.menu?.(list)
+  }
+
   start(): void {
-    const list = buildMenu({
-      undo: this.host.undo !== undefined,
-      resume: this.host.resume !== undefined,
-      digest: this.cfg.digest !== undefined,
-      night: true,
-      station: this.channels.some((ch) => ch.hasStation),
-    })
     const app = this.cfg.miniApp
     if (app?.url)
       for (const ch of this.channels)
         ch.launch?.({ url: app.url, link: app.link })
-    for (const ch of this.channels) ch.menu?.(list)
+    this.offerCommands()
     for (const ch of this.channels)
       ch.sessionCounts?.(() => this.sessionCounts())
     for (const ch of this.channels) ch.silence?.(() => this.quietNow())
@@ -1386,6 +1401,7 @@ export class Bridge {
   setButtons(b: Buttons): void {
     this.buttons = b
     for (const ch of this.channels) ch.setButtons?.(b)
+    this.offerCommands()
     for (const root of this.chat) void this.retrack(root)
   }
 
@@ -4555,7 +4571,7 @@ export class Bridge {
     if (m.text === "button") {
       info.root = root
       info.outcome = "applied"
-      return this.button(ch, m, root, info)
+      return this.button(ch, m, root, m.button ?? "", info)
     }
     if (m.text === "resume") {
       info.root = root
@@ -4584,9 +4600,12 @@ export class Bridge {
     ch: Connector,
     m: Inbound,
     root: string,
+    ref: string,
     info: { outcome: string; root?: string },
-  ): Promise<Outcome | undefined> {
-    const e = lookup(this.buttons, m.button ?? "")
+    /** The answer, when the action asks first: `yes`, or the place of the choice. */
+    picked?: string,
+  ): Promise<Outcome> {
+    const e = lookup(this.buttons, ref)
     const why = e
       ? unmet(e, {
           chat: this.chat.has(root),
@@ -4599,20 +4618,27 @@ export class Bridge {
       return { ...no(why ?? STALE), stale: true }
     }
     const a = e.action
+    if (asks(a) && picked === undefined)
+      return this.commands.askFirst(root, e, info)
+    const ask = "ask" in a ? a.ask : undefined
+    const value = ask?.choices[Number(picked)]?.value
     const command = (name: string, args = "") =>
       this.commands.run(
         ch,
-        { ...m, kind: "command", command: { name, args } },
+        { ...m, kind: "command", sessionKey: root, command: { name, args } },
         info,
       )
-    if (a.type === "open") return undefined
+    if (a.type === "open") return no("This button opens a link.")
     if (a.type === "prompt")
-      return this.within(this.sendPrompt(root, a.text, a.delivery))
-    if (a.type === "command")
-      return sends(a) && !a.args
+      return this.within(this.sendPrompt(root, (value ?? a.text)!, a.delivery))
+    if (a.type === "command") {
+      const args = value ?? a.args
+      return sends(a) && !args
         ? this.within(this.cardButton(ch, root, a.command))
-        : command(a.command, a.args)
-    if (a.control === "interrupt") return command("interrupt")
+        : ((await command(a.command, args)) ?? no("Nothing was sent."))
+    }
+    if (a.control === "interrupt")
+      return (await command("interrupt")) ?? no("Nothing was sent.")
     if (a.control === "stop_chat") return this.setChat(root, false)
     return this.within(this.cardButton(ch, root, a.control))
   }

@@ -2,7 +2,7 @@
 
 ### Requirement: The command list can be set
 
-`surfaces.command_list` of the button settings SHALL set which commands are registered and in which order, and SHALL be able to add actions. An added action SHALL be registered under its id with its label as the description, SHALL be named by `/help`, and SHALL follow the rules of the session commands. A built-in command that is left out SHALL still work when typed. Without this setting the list SHALL stay in its built-in order.
+`surfaces.command_list` of the button settings SHALL set which commands are registered and in which order, and SHALL be able to add actions. A name that is a command SHALL stand for that command, and a built-in command that is left out SHALL still work when typed. Without this setting the list SHALL stay in its built-in order.
 
 #### Scenario: Order and an added action
 
@@ -19,10 +19,24 @@
 - **WHEN** `/tests` is sent in General
 - **THEN** nothing is sent to any session and the bot says it acts on a session
 
+#### Scenario: Text after it
+
+- **WHEN** `/tests now` is sent in a session's topic
+- **THEN** nothing is sent and the bot says it takes no text
+
 #### Scenario: Reload
 
 - **WHEN** the items change while the bridge runs
 - **THEN** the new list is registered without a restart
+
+### Requirement: An added action is a session command
+
+An action in the list SHALL be registered under its id with its label as the description, and SHALL be named by `/help`. It SHALL follow the rules of the session commands: who can type a command there can use it, whatever `tap` says.
+
+#### Scenario: Help
+
+- **WHEN** `tests` is in the list and `/help` is sent in a session's topic
+- **THEN** the answer names `/tests` with its label
 
 ### Requirement: An action cannot take the name of another command
 

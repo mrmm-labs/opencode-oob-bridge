@@ -697,6 +697,8 @@ The buttons of the status card and of the turn card, and the lines of the status
 
 - An action is a prompt, a command of the bot, a built-in control or a link. It is never a shell command, and a button never approves a permission or turns chat on. **Stop chat** is added when you leave it out. All the rules, with examples: [docs/buttons](docs/buttons/README.md).
 - **Who can tap.** Only the paired owner, unless the file says `group` for an action (`tap.actions`) or for all (`tap.default`); `group` is every member of the paired chat. Interrupt and choosing the agent are always for the owner. `"default": "group"` also opens Stop on the turn card. The message about new settings names the actions it opened. In a group paired by a version that did not store the owner, the buttons for the owner are refused for everybody and say so: pair the chat again. `/chat off` can always be typed.
+- **Asking first.** `"confirm": true` asks yes or no. `ask` shows 2 to 8 fixed choices, and the value you pick is the text that is sent. The question expires after 10 minutes, and when the button changed in the meantime nothing runs.
+- **The list after `/`.** `surfaces.command_list.items` sets which commands are shown and in which order, and can add actions: `["status", "ship", "stop"]` adds `/ship`, which acts on the session of the topic, for whoever may type commands there. A command that is left out still works when typed. An action cannot have the name of a command that does something else.
 - **A tap never does something else than the button you saw.** When the action behind a button changed or is gone, the tap sends nothing, says so, and the card is corrected.
 - **A mistake in the file** is told once in General or the private chat, and in `/oob status`. The last good settings stay in use, also after a restart.
 - When a message core draws the cards, only the lines of the status card follow the file for now.
@@ -706,7 +708,7 @@ The buttons of the status card and of the turn card, and the lines of the status
 The bot registers one command list for the paired chat (Telegram has no per-topic menu), so it
 shows after `/`. It starts with `/status`, `/stop`, `/model`, `/agent`, `/compact`, `/undo`, `/resume`,
 `/afk` and `/digest`, then the rest; a command whose feature is off (`/undo` without a window to
-do it, `/digest` until the digest exists) is left out. The list is sent only when it changed. A
+do it, `/digest` until the digest exists) is left out. The button settings can set another list and order. The list is sent only when it changed. A
 command for another bot (`/cmd@other_bot`) is left alone.
 
 In a session's topic (they act on that session, and need chat on):

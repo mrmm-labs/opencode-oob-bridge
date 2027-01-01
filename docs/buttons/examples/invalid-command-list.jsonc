@@ -1,0 +1,5 @@
+// surfaces.command_list.items[1]
+{
+  "version": 1,
+  "surfaces": { "command_list": { "items": ["status", "nope"] } },
+}

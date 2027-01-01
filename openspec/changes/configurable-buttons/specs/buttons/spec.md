@@ -150,7 +150,7 @@ A button SHALL carry the id of its action and a fingerprint of what the action d
 
 ### Requirement: An action can ask first
 
-An action with `ask` SHALL show its 2 to 8 fixed choices and run with the value of the one picked. An action with `confirm` SHALL ask yes or no. Nothing SHALL run before the answer, the question SHALL expire, and the action SHALL be checked again when the answer comes. Interrupt and undo SHALL always ask.
+An action with `ask` SHALL show its 2 to 8 fixed choices and run with the value of the one picked. An action with `confirm` SHALL ask yes or no. Nothing SHALL run before the answer, the question SHALL expire, and the action SHALL be checked again when the answer comes. Interrupt and undo SHALL always ask, and only once.
 
 #### Scenario: A choice
 

@@ -99,6 +99,20 @@
               }
             }
           }
+        },
+        "command_list": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "items": {
+              "type": "array",
+              "maxItems": 40,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          }
         }
       }
     }
@@ -213,6 +227,52 @@
             "diff",
             "stop_chat"
           ]
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "ask": {
+          "type": "object",
+          "required": [
+            "question",
+            "choices"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "question": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*[^\\s\\u0000-\\u001f\\u007f-\\u009f][^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$"
+            },
+            "choices": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "items": {
+                "type": "object",
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 24,
+                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*[^\\s\\u0000-\\u001f\\u007f-\\u009f][^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$"
+                  },
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "allOf": [
@@ -225,9 +285,6 @@
             }
           },
           "then": {
-            "required": [
-              "text"
-            ],
             "propertyNames": {
               "enum": [
                 "type",
@@ -235,9 +292,23 @@
                 "icon",
                 "when",
                 "text",
-                "delivery"
+                "delivery",
+                "ask",
+                "confirm"
               ]
-            }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "ask"
+                ]
+              }
+            ]
           }
         },
         {
@@ -259,7 +330,15 @@
                 "icon",
                 "when",
                 "command",
-                "args"
+                "args",
+                "ask",
+                "confirm"
+              ]
+            },
+            "not": {
+              "required": [
+                "args",
+                "ask"
               ]
             }
           }
@@ -316,8 +395,24 @@
                 "label",
                 "icon",
                 "when",
-                "control"
+                "control",
+                "confirm"
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "ask",
+              "confirm"
+            ]
+          },
+          "then": {
+            "properties": {
+              "confirm": {
+                "const": false
+              }
             }
           }
         }

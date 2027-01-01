@@ -32,6 +32,7 @@ async function rig(
   const chat = o.group ? GROUP : CHAT
   const state = { running: o.running ?? false }
   const undone: string[] = []
+  const stopped: string[] = []
   const prompts: Array<{ text: string; delivery: string }> = []
   const host: Host = {
     session: async (id) => ({
@@ -48,7 +49,10 @@ async function rig(
       prompts.push({ text, delivery })
       await o.prompt?.(text, prompts.length)
     },
-    interrupt: async () => true,
+    interrupt: async (id: string) => {
+      stopped.push(id)
+      return true
+    },
     undo: async (id: string) => {
       undone.push(id)
       return true
@@ -93,6 +97,7 @@ async function rig(
     state,
     prompts,
     undone,
+    stopped,
     thread,
     card,
     sends,
@@ -511,6 +516,142 @@ describe("a button of the settings", () => {
         { chat: true, busy: false, stuck: false },
       ),
     )
+    await r.done()
+  })
+
+  const asking = (more: object = {}) =>
+    parsed({
+      actions: {
+        ship: {
+          type: "prompt",
+          label: "Review",
+          ask: {
+            question: "Review what?",
+            choices: [
+              { label: "Last", value: "Review your last change." },
+              { label: "All", value: "Review the whole branch." },
+            ],
+          },
+          ...more,
+        },
+        halt: {
+          type: "control",
+          control: "stop",
+          label: "Halt",
+          confirm: true,
+        },
+      },
+      surfaces: { status_card: { rows: [["ship", "halt"]] } },
+      tap: { actions: { halt: "group" } },
+    })
+  type R = Awaited<ReturnType<typeof rig>>
+  /** The data of a choice of the menu whose text matches. */
+  const choice = async (r: R, menu: RegExp, label: string) => {
+    const m = await r.said(menu)
+    const b = (m.reply_markup.inline_keyboard as any[][])
+      .flat()
+      .find((x) => x.text.endsWith(label))
+    assert.ok(b, "no choice " + label)
+    return b.callback_data as string
+  }
+
+  it("with ask runs once, with the value that was picked", async () => {
+    const r = await rig()
+    const b = asking()
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "ship"))
+    const all = await choice(r, /Review what\?/, "All")
+    assert.deepEqual(r.prompts, [], "nothing is sent before the answer")
+    assert.ok(
+      !r.tg
+        .of("answerCallbackQuery")
+        .some((c) => /sent to/.test(c.body.text ?? "")),
+      "the toast does not say it was sent",
+    )
+    r.tap(all, OTHER)
+    await r.toast(/owner/)
+    assert.deepEqual(r.prompts, [], "another member cannot pick")
+    r.tap(all)
+    await r.tg.waitFor(() => r.prompts[0])
+    r.tap(all)
+    await r.toast(/expired/)
+    assert.deepEqual(
+      r.prompts.map((p) => p.text),
+      ["Review the whole branch."],
+    )
+    await r.done()
+  })
+
+  it("changed while it asked runs nothing and says so", async () => {
+    const r = await rig()
+    const b = asking()
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "ship"))
+    const last = await choice(r, /Review what\?/, "Last")
+    r.bridge.setButtons(asking({ delivery: "queue" }))
+    r.tap(last)
+    await r.said(/This button is from older settings\. Nothing was sent\./)
+    assert.deepEqual(r.prompts, [])
+    await r.done()
+  })
+
+  it("checks at the pick that chat is still on", async () => {
+    const r = await rig()
+    const b = asking()
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "ship"))
+    const last = await choice(r, /Review what\?/, "Last")
+    await r.bridge.setChat("root", false)
+    r.tap(last)
+    await r.said(/Chat is off for this session/)
+    assert.deepEqual(r.prompts, [])
+    await r.done()
+  })
+
+  it("with confirm runs after yes, and not after no", async () => {
+    const r = await rig({ running: true })
+    const b = asking()
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "halt"), OTHER)
+    const no = await choice(r, /Halt\?/, "no")
+    assert.equal(r.stopped.length, 0)
+    r.tap(no, OTHER)
+    await r.said(/Cancelled/)
+    assert.equal(r.stopped.length, 0)
+    r.tap(ref(b, "halt"), OTHER)
+    await r.tg.waitFor(
+      () => r.sends().filter((s) => /Halt\?/.test(s.text)).length === 2,
+    )
+    const menus = r.sends().filter((s) => /Halt\?/.test(s.text))
+    r.tap(menus[1].reply_markup.inline_keyboard.flat()[0].callback_data, OTHER)
+    await r.said(/Stopped the running turn/)
+    assert.deepEqual(r.stopped, ["root"])
+    await r.done()
+  })
+
+  it("for interrupt asks its own question once, also with confirm off", async () => {
+    const r = await rig({ running: true })
+    for (const confirm of [false, true]) {
+      const b = parsed({
+        actions: {
+          interrupt: {
+            type: "control",
+            control: "interrupt",
+            label: "Cut",
+            confirm,
+          },
+        },
+      })
+      r.bridge.setButtons(b)
+      r.tap(ref(b, "interrupt"))
+      await r.tg.waitFor(
+        () =>
+          r.sends().filter((s) => /Interrupt the running turn\?/.test(s.text))
+            .length === (confirm ? 2 : 1),
+      )
+    }
+    assert.deepEqual(r.stopped, [])
+    assert.ok(!r.sends().some((s) => /Cut\?/.test(s.text)))
     await r.done()
   })
 })
