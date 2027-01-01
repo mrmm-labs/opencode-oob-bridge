@@ -879,6 +879,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     said.add(id)
     if (said.size > 200) said.delete(said.values().next().value!)
     await open.delete(id)
+    chats.ended(id)
     if (!questions.of(session).length) await d.release?.(session, answered)
     try {
       await traced("answered", session, () => client.answered(session, id, by))
@@ -1116,6 +1117,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     type: "sb",
     capabilities: { inboundPrompt: true },
     refresh: restatus,
+    heldSending: (id: string) => chats.sending(id),
     heldReleased: async (
       id: string,
       {
@@ -1127,7 +1129,9 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       if (!menu) return
       for (const m of menu.messages ?? [])
         await chats.receipt(menu.session, m, how)
-      if (!(await chats.settle(id, menu, { ok: how !== "failed", text })))
+      const ok = how !== "failed"
+      // the edit may be ignored, and a lost message has to be said
+      if (!(await chats.settle(id, menu, { ok, text })) || !ok)
         await files.notice(menu.session, text, true)
     },
     topicEntries: async () =>
@@ -1444,7 +1448,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         await open.delete(fresh)
         throw err
       }
-      if (!keep) await open.delete(id)
+      if (!keep) {
+        await open.delete(id)
+        chats.ended(id)
+      }
       return "ok"
     })()
     asking.set(

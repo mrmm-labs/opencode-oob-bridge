@@ -2517,7 +2517,9 @@ export class Bridge {
 
   /** Sends what waited behind a question that is no longer open, and says so on its messages. */
   async releaseHeld(root: string, answered: boolean): Promise<void> {
-    for (const { id, held } of this.commands.takeHeld(root)) {
+    const waiting = this.commands.takeHeld(root)
+    for (const { id } of waiting) this.sbChannel?.heldSending?.(id)
+    for (const { id, held } of waiting) {
       const busy = this.host.busy(root)
       const delivery: Delivery =
         busy && this.delivery(root) === "steer" ? "steer" : "queue"
@@ -2880,7 +2882,7 @@ export class Bridge {
     // looked up last: it may have been answered during the wait
     const open = new Set(this.questions.of(root).map((q) => q.form)).size
     if (!open) return undefined
-    if (onto && this.commands.addHeld(onto, held)) return "added"
+    if (onto && this.commands.addHeld(root, onto, held)) return "added"
     return this.commands.hold(root, held, open, Infinity)
   }
 

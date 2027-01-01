@@ -358,6 +358,8 @@ export interface Connector {
     card: TurnCard,
     o: { chat: boolean },
   ): Promise<string | undefined>
+  /** The message a menu holds back is being sent; `heldReleased` follows. */
+  heldSending?(menuId: string): void
   /**
    * A message that waited behind a question was sent after all (or could not be): shows it on the
    * message and on the menu that held it. Ignores a menu it does not know. Never throws.

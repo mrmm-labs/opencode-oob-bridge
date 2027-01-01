@@ -221,9 +221,14 @@ export class Commands {
   }
 
   /** Adds to a message that is still kept, so one menu decides both. False when it is not kept any more. */
-  addHeld(id: string, more: { text: string; files?: InboundFile[] }): boolean {
-    const held = this.flows.get(id)?.held
-    if (!held) return false
+  addHeld(
+    root: string,
+    id: string,
+    more: { text: string; files?: InboundFile[] },
+  ): boolean {
+    const f = this.flows.get(id)
+    const held = f?.held
+    if (!held || f.root !== root) return false
     held.text += `\n\n${more.text}`
     if (more.files) held.files = [...(held.files ?? []), ...more.files]
     return true
