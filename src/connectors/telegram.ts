@@ -190,7 +190,7 @@ const COLORS = [7322096, 16766590, 13338331, 9367192, 16749490, 16478047]
 const FAMILY = 4
 const MENU_PAGE = 6
 const MAX_MENUS = 50
-const COMMAND_RE = /^\/([A-Za-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/
+const COMMAND_RE = /^\/([A-Za-z][A-Za-z0-9_]*)(?:@(\w+))?(?:\s+([\s\S]*))?$/
 const NO_TOKEN = "no Telegram token"
 const RIGHTS = /not enough rights|admin/i
 /** Why Telegram did not close a topic, in fixed words: its own text stays out of the report and the log. */
@@ -2631,7 +2631,12 @@ export class TelegramConnector implements Connector {
       return
     }
     const cmd = COMMAND_RE.exec(text)
-    if (cmd) {
+    // "/s3 is down" is text for the session: a name with a digit is a command only when it is in the list
+    if (
+      cmd &&
+      (!/\d/.test(cmd[1]) ||
+        this.buttons.commands?.includes(cmd[1].toLowerCase()))
+    ) {
       this.note("command", cmd[1])
       return this.command(m, base, cmd[1], cmd[2], cmd[3] ?? "")
     }

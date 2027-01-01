@@ -47,6 +47,15 @@ An action id that is also the name or alias of a command SHALL be refused, unles
 - **WHEN** an action with the id `model` is a `prompt`
 - **THEN** the button file is refused and the error says the name is a command
 
+### Requirement: A name with a digit is a command only in the list
+
+A text that starts with `/` and a name with a digit SHALL be a command when that name is in the command list, and text for the session when it is not.
+
+#### Scenario: Listed and not listed
+
+- **WHEN** `wipe2` asks first and is in the items, and a member types `/wipe2` and then `/s3 is down`
+- **THEN** the first asks, and the second is sent to the session as it is
+
 ### Requirement: Interrupt has one name
 
 Only the paired owner SHALL be able to type `/interrupt`. An action with that control and another id SHALL be refused in the command list, and an alias SHALL be resolved before it is checked who may type the command.

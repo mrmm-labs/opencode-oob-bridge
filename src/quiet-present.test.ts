@@ -253,6 +253,57 @@ describe("quiet while present", () => {
     await bridge.stop()
     await tg.close()
   })
+
+  it("keeps every line about the settings while present, each once, and sends them in order", async () => {
+    const tg = await fakeTelegram()
+    let t = 1_700_000_000_000
+    const now = () => t
+    const cfg = parseConfig({
+      channels: { telegram: { token: { env: "X" } } },
+    }) as Config
+    const router = new Router(cfg, async () => true, now)
+    const bridge = new Bridge(
+      cfg,
+      {
+        session: async (id) => ({ id, agent: "a", directory: "/w/shop" }),
+        root: (id) => id,
+        replyForm: async () => {},
+      } as Host,
+      [
+        new TelegramConnector({
+          token: async () => tg.token,
+          chatId: "4242",
+          apiBase: tg.url,
+          rate: { gapMs: 0, perMinute: 600 },
+        }),
+      ],
+      new PendingStore(),
+      router,
+      now,
+    )
+    bridge.start()
+    const sent = () =>
+      tg
+        .of("sendMessage")
+        .map((c) => /Routing on|saved.*/.exec(c.body.text)?.[0])
+    await bridge.say("saved: /ship")
+    await bridge.say("saved")
+    await bridge.say("saved")
+    assert.deepEqual(sent(), [])
+    router.phone()
+    await bridge.presenceTick()
+    assert.deepEqual(sent(), ["Routing on", "saved: /ship", "saved"])
+    t += 31 * MIN
+    router.touch()
+    await bridge.presenceTick()
+    await bridge.say("saved: /qa")
+    // away again, and another save before the next tick
+    router.phone()
+    await bridge.say("saved")
+    assert.deepEqual(sent().slice(3), ["saved: /qa", "saved"])
+    await bridge.stop()
+    await tg.close()
+  })
 })
 
 describe("every session at once", () => {
