@@ -63,10 +63,11 @@ const opened = (was: Buttons, now: Buttons): string[] => {
           was.actions.get(e.id)?.print !== e.print,
       )
       .map(named),
-    // who can type it does not depend on `tap`
+    // who can type it does not depend on `tap`, but for a stop it does, and above it is named when it opens
     ...typed(now)
       .filter(
         (e) =>
+          !(e.action.type === "control" && e.action.control === "stop") &&
           !before.some(
             (x) => x.id === e.id && isDeepStrictEqual(x.action, e.action),
           ),

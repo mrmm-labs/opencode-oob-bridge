@@ -363,7 +363,9 @@ const TAP_LABEL: Record<string, string> = {
 const tapPending = (action: string, name: string) =>
   `⏳ ${TAP_LABEL[action] ?? action} sent to ${name}`
 
-const OWNER_ONLY = "Only the paired owner can interrupt a turn."
+const OWNER_ONLY = "Only the paired owner can stop or interrupt a turn."
+const NO_OWNER_TYPED =
+  "The owner of this chat is not known, so nobody can stop a turn from here. Run /oob pair telegram in OpenCode and send the code here."
 const NOT_OWNER = "Only the paired owner can use this button."
 const NO_OWNER =
   "The owner of this chat is not known. Pair it again to use this button."
@@ -3432,9 +3434,18 @@ export class TelegramConnector implements Connector {
       })
       return
     }
-    if (known === "interrupt" && !this.isOwner(m.from)) {
-      this.note("refused", "interrupt: not the owner")
-      await this.deliver(m.message_thread_id, { ok: false, text: OWNER_ONLY })
+    const action = this.buttons.actions.get(known)?.action
+    const ends =
+      known === "interrupt" ||
+      known === "stop" ||
+      (action?.type === "control" && action.control === "stop")
+    const owner = ends && this.tapOf(known) === "owner"
+    if (owner && !this.isOwner(m.from)) {
+      this.note("refused", `${known}: not the owner`)
+      await this.deliver(m.message_thread_id, {
+        ok: false,
+        text: this.operator() === undefined ? NO_OWNER_TYPED : OWNER_ONLY,
+      })
       return
     }
     const sessionKey = await this.sessionAt(m.message_thread_id)
@@ -3445,6 +3456,7 @@ export class TelegramConnector implements Connector {
       text: m.text ?? "",
       command: { name, args },
     })
+    if (owner && out?.menu) out.menu.owner = true
     if (out) await this.deliver(m.message_thread_id, out)
   }
 

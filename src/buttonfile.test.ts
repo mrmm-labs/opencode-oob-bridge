@@ -171,6 +171,7 @@ describe("the button settings file", () => {
             args: "max",
           },
           qa: { type: "command", label: "QA", command: "qa", args: "web" },
+          halt: { type: "control", label: "Halt", control: "stop" },
         },
         surfaces: { command_list: { items } },
         tap: { actions: tap },
@@ -195,6 +196,12 @@ describe("the button settings file", () => {
       [
         more(["squash", "ship", "max"], "y", { qa: "group" }),
         "Everyone in the group can now use: /max (variant with fixed arguments), qa (with fixed arguments).",
+      ],
+      // only the owner can type a stop, until its tap says group
+      [more(["squash", "ship", "max", "halt"], "y"), undefined],
+      [
+        more(["squash", "ship", "max", "halt"], "y", { halt: "group" }),
+        "Everyone in the group can now use: halt (stop).",
       ],
     ] as const) {
       const n = r.told.length
