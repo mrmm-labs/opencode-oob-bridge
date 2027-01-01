@@ -399,11 +399,11 @@ describe("bridge: sb subagent cards", () => {
     await off.sb.onEvent(form, "root")
     await off.sb.onEvent(perm, "root")
     assert.equal(off.of("question.asked")[0]!.title, "🔎 explore · Cache")
+    await off.stop() // a stop sends the notice still held
     assert.match(
       String(off.of("session.notice")[0]!.text),
       /^🔎 explore needs permission: shell\n/,
     )
-    await off.stop()
     const on = await kids({ permissions: { remote: "once" } })
     await on.sb.onEvent(perm, "root")
     assert.equal(on.of("permission.asked")[0]!.action, "🔎 explore · shell")
@@ -424,10 +424,10 @@ describe("bridge: sb subagent cards", () => {
       } as unknown as BridgeEvent,
       "root",
     )
+    await r.stop()
     assert.match(
       String(r.of("session.notice")[0]!.text),
       /^Needs permission: shell\n/,
     )
-    await r.stop()
   })
 })
