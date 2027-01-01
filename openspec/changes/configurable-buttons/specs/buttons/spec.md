@@ -85,6 +85,11 @@ By default only the paired owner SHALL be able to use a card button. `tap.defaul
 - **WHEN** `tap.actions.qa` is `group` and another member taps QA and then Update
 - **THEN** QA runs and Update is refused
 
+#### Scenario: Stop is opened by the default
+
+- **WHEN** `tap.default` is `group` and another member taps Stop on a turn card
+- **THEN** the turn stops
+
 #### Scenario: Interrupt stays closed
 
 - **WHEN** `tap.default` is `group` and another member taps Interrupt
@@ -116,7 +121,7 @@ In a group that was paired without a known owner nobody SHALL count as the owner
 
 ### Requirement: An old card never runs a different action
 
-A button SHALL carry the id of its action and a fingerprint of what the action does, within the limit of the channel. A tap SHALL run only when the action still exists with that fingerprint and its conditions hold. Otherwise it SHALL run nothing and say why, and the old buttons SHALL be replaced or removed. A change of label or icon SHALL NOT make a button stale. Buttons posted before this change SHALL keep doing what they did, whatever the settings say.
+A button SHALL carry the id of its action and a fingerprint of what the action does, within the limit of the channel. A tap SHALL run only when the action still exists with that fingerprint and its conditions hold. Otherwise it SHALL run nothing and say why, and the old buttons SHALL be replaced or removed. A change of label or icon SHALL NOT make a button stale. Buttons posted before this change SHALL keep doing what they did, for those the current settings let tap.
 
 #### Scenario: The text changed
 
@@ -199,6 +204,33 @@ The bridge SHALL notice a saved change within about 10 seconds and use it withou
 
 - **WHEN** the file is deleted
 - **THEN** the defaults apply
+
+### Requirement: Opened actions are named
+
+When new settings let every member use an action, the message that says they apply SHALL name that action.
+
+#### Scenario: One opened
+
+- **WHEN** a saved change sets `tap.actions.qa` to `group`
+- **THEN** the message names `qa`, and the message of a later change of a label does not
+
+### Requirement: Loading the settings never holds up the bridge
+
+A path that is not a regular file, or is too big, SHALL be refused without reading it. Saved settings SHALL apply before the bridge takes its first tap.
+
+#### Scenario: Named pipe
+
+- **WHEN** the bridge starts and the file is a named pipe
+- **THEN** it starts with the last good settings and says why the file was refused
+
+### Requirement: A refused link does not cost the card
+
+When the channel refuses a link, the card SHALL be sent without links, with its other buttons.
+
+#### Scenario: Host without a dot
+
+- **WHEN** an `open` action has `https://board/` and the channel refuses it
+- **THEN** the card arrives with its other buttons
 
 ### Requirement: The format does not depend on a channel
 

@@ -1,0 +1,12 @@
+// actions.tests.shell
+{
+  "version": 1,
+  "actions": {
+    "tests": {
+      "type": "prompt",
+      "label": "Run tests",
+      "text": "Run the tests.",
+      "shell": "make test",
+    },
+  },
+}

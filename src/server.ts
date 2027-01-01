@@ -21,6 +21,8 @@ import { KeychainStore } from "./approvals/keystore.ts"
 import { connectorTypes } from "./connectors/index.ts"
 import type { Connector } from "./connectors/types.ts"
 import { dataDir, loadConfig, type Config } from "./config.ts"
+import { watchButtons } from "./buttonfile.ts"
+import { buttonsPath } from "./paths.ts"
 import { DigestLog } from "./digest.ts"
 import { Control, sqliteProbe } from "./control.ts"
 import { Core } from "./core/index.ts"
@@ -97,6 +99,7 @@ export const timings: {
   sessionGetMs: number
   stallMs?: number
   watchMs?: number
+  buttonsMs?: number
   permissionHoldMs: number
 } = { sessionGetMs: 8_000, permissionHoldMs: PERMISSION_HOLD_MS }
 
@@ -689,6 +692,7 @@ async function boot(
       approvals.gate({ action, decision }).kind === "allow",
     canReply: () => host.canReplyForm?.() ?? true,
     quiet: (kind) => bridge.quietFor(kind),
+    fields: () => bridge.cardFields(),
   })
   control.sb = sb
   bridge.onChat((root) => void sb?.chat(root, bridge.chatEnabled(root)))
@@ -804,6 +808,16 @@ async function boot(
       await sleep(2000, ac.signal)
     }
   }
+  // before the first event or tap; what it says waits for the channels
+  let started = false
+  const early: string[] = []
+  const buttons = await watchButtons({
+    path: buttonsPath(),
+    dir,
+    apply: (b) => bridge.setButtons(b),
+    tell: (text) => void (started ? bridge.say(text) : early.push(text)),
+    everyMs: timings.buttonsMs,
+  })
   void feed()
   const unwatch = startWatchdog({
     channels: () => bridge.status().channels,
@@ -813,6 +827,9 @@ async function boot(
   })
   bridge.start()
   permissions.resume()
+  started = true
+  for (const text of early) void bridge.say(text)
+  control.buttons = buttons
   control.start()
   log("server_started", {
     version: RUNNING,
@@ -829,6 +846,7 @@ async function boot(
     sendFile: (sessionID, input) => bridge.sendFile(sessionID, input),
     async stop() {
       unwatch()
+      buttons.stop()
       await deadman?.stop()
       await link?.stop()
       ac.abort()

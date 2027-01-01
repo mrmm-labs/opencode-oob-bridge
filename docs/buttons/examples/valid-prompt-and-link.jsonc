@@ -1,0 +1,23 @@
+// Two new buttons. Stop chat is left out of the rows, so it is added as the last one.
+{
+  "version": 1,
+  "actions": {
+    "tests": {
+      "type": "prompt",
+      "label": "Run tests",
+      "icon": "🧪",
+      "text": "Run the tests of what you changed and report the failures.",
+    },
+    "board": {
+      "type": "open",
+      "label": "Board",
+      "url": "https://example.com/board",
+    },
+  },
+  "surfaces": {
+    "status_card": {
+      "fields": ["title", "agent", "time"],
+      "rows": [["interrupt"], ["qa", "tests"], ["board", "open_app"]],
+    },
+  },
+}

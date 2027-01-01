@@ -5,26 +5,33 @@ import { join } from "node:path"
 import { describe, it } from "node:test"
 
 import { Bridge, type BridgeEvent, type Host } from "./bridge.ts"
+import { DEFAULTS, parseButtons, refOf, type Buttons } from "./buttons.ts"
 import { parseConfig, type Config } from "./config.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { TelegramConnector } from "./connectors/telegram.ts"
 import { flushLog } from "./logger.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
+import { sleep } from "./util.ts"
 
 const CHAT = 4242
+const GROUP = -1001234567890
 
 async function rig(
   o: {
     running?: boolean
     prompt?: (text: string, n: number) => Promise<void>
     deadlineMs?: number
+    /** A group whose owner is not known. */
+    group?: boolean
   } = {},
 ) {
   const tg = await fakeTelegram()
   tg.forum = true
   const dir = await mkdtemp(join(tmpdir(), "oobb-tap-"))
+  const chat = o.group ? GROUP : CHAT
   const state = { running: o.running ?? false }
+  const undone: string[] = []
   const prompts: Array<{ text: string; delivery: string }> = []
   const host: Host = {
     session: async (id) => ({
@@ -42,10 +49,14 @@ async function rig(
       await o.prompt?.(text, prompts.length)
     },
     interrupt: async () => true,
+    undo: async (id: string) => {
+      undone.push(id)
+      return true
+    },
   }
   const channel = new TelegramConnector({
     token: async () => tg.token,
-    chatId: String(CHAT),
+    chatId: String(chat),
     apiBase: tg.url,
     topicsFile: join(dir, "topics.json"),
     offsetFile: join(dir, "offset.json"),
@@ -78,8 +89,10 @@ async function rig(
   return {
     tg,
     bridge,
+    channel,
     state,
     prompts,
+    undone,
     thread,
     card,
     sends,
@@ -98,7 +111,8 @@ async function rig(
               c.body.message_id === id && c.body.reaction[0]?.emoji === emoji,
           ),
       ),
-    tap: (data: string) => tg.callback(CHAT, card, data, thread),
+    tap: (data: string, from?: number) =>
+      tg.callback(chat, card, data, thread, from),
     async done() {
       await bridge.stop()
       await tg.close()
@@ -261,6 +275,242 @@ describe("a tap that fails says so", () => {
     r.tap("ctl:qa")
     await r.said(/QA not delivered: Chat is off/)
     assert.deepEqual(r.prompts, [])
+    await r.done()
+  })
+})
+
+describe("a button of the settings", () => {
+  const ref = (b: Buttons, id: string) => "b:" + refOf(b.actions.get(id)!)
+  const parsed = (o: object): Buttons => {
+    const r = parseButtons(JSON.stringify({ version: 1, ...o }))
+    if ("error" in r) throw new Error(r.error)
+    return r.buttons
+  }
+  const ship = (text: string, more: object = {}) =>
+    parsed({
+      actions: { ship: { type: "prompt", label: "Ship", text, ...more } },
+      surfaces: { status_card: { rows: [["ship"], ["qa"]] } },
+    })
+  const OTHER = 99
+
+  it("sends its prompt, answered at once", async () => {
+    const r = await rig()
+    const b = ship("ship it")
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "ship"))
+    await r.toast(/⏳ Ship sent to /)
+    await r.reaction(r.card, "⚡")
+    assert.equal(r.prompts[0].text, "ship it")
+    await r.done()
+  })
+
+  it("does nothing once its prompt changed, and the card is drawn again", async () => {
+    const r = await rig()
+    const old = ref(ship("ship it"), "ship")
+    const now = ship("ship it to production")
+    r.bridge.setButtons(now)
+    r.tap(old)
+    await r.toast(/^This button is from older settings\. Nothing was sent\.$/)
+    await r.tg.waitFor(() =>
+      r.tg
+        .of("editMessageText")
+        .find((c) => JSON.stringify(c.body).includes(ref(now, "ship"))),
+    )
+    assert.equal(r.prompts.length, 0)
+    await r.done()
+  })
+
+  it("does nothing once it was removed, and another card loses its buttons", async () => {
+    const r = await rig()
+    r.tg.callback(CHAT, 77, ref(ship("x"), "ship"), r.thread)
+    await r.toast(/older settings/)
+    await r.tg.waitFor(() =>
+      r.tg
+        .of("editMessageReplyMarkup")
+        .find(
+          (c) =>
+            c.body.message_id === 77 &&
+            c.body.reply_markup.inline_keyboard.length === 0,
+        ),
+    )
+    assert.equal(r.prompts.length, 0)
+    await r.done()
+  })
+
+  it("still works when only its label changed", async () => {
+    const r = await rig()
+    const old = ref(ship("ship it"), "ship")
+    r.bridge.setButtons(ship("ship it", { label: "Go" }))
+    r.tap(old)
+    await r.toast(/⏳ Go sent to /)
+    await r.tg.waitFor(() => r.prompts[0])
+    await r.done()
+  })
+
+  it("checks its conditions again at the tap", async () => {
+    const r = await rig()
+    const b = ship("ship it", { when: ["busy"] })
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "ship"))
+    await r.said(/Nothing is running\./)
+    assert.equal(r.prompts.length, 0)
+    await r.done()
+  })
+
+  it("runs a command with its arguments", async () => {
+    const r = await rig()
+    const b = parsed({
+      actions: {
+        away: { type: "command", command: "afk", args: "2h", label: "Away" },
+      },
+    })
+    r.bridge.setButtons(b)
+    r.tap(ref(b, "away"))
+    const out = await r.said(/^Routing: /)
+    assert.ok(out)
+    await r.done()
+  })
+
+  it("is only for the owner unless the file says group", async () => {
+    const r = await rig()
+    const mine = ship("ship it")
+    r.bridge.setButtons(mine)
+    r.tap(ref(mine, "ship"), OTHER)
+    await r.toast(/^Only the paired owner can use this button\.$/)
+    r.tap("ctl:qa", OTHER)
+    r.tap("chatoff", OTHER)
+    await r.tg.waitFor(
+      () => r.tg.of("answerCallbackQuery").length >= 3 || undefined,
+    )
+    for (const c of r.tg.of("answerCallbackQuery"))
+      assert.match(c.body.text, /^Only the paired owner/)
+    assert.equal(r.prompts.length, 0)
+    assert.equal(r.bridge.chatEnabled("root"), true)
+
+    const open = parsed({ tap: { actions: { qa: "group" } } })
+    r.bridge.setButtons(open)
+    r.tap(ref(open, "qa"), OTHER)
+    await r.toast(/⏳ QA sent to /)
+    await r.tg.waitFor(() => r.prompts[0])
+    r.tap("ctl:qa", OTHER)
+    await r.tg.waitFor(() => r.prompts[1])
+    await r.done()
+  })
+
+  it("without a known owner works only for the group", async () => {
+    const r = await rig({ group: true })
+    r.tap(ref(DEFAULTS, "update"))
+    await r.toast(/owner of this chat is not known.*[Pp]air it again/)
+    assert.equal(r.prompts.length, 0)
+    const open = parsed({ tap: { default: "group" } })
+    assert.equal(open.actions.get("stop")!.tap, "group")
+    r.bridge.setButtons(open)
+    r.tap(ref(open, "update"))
+    await r.tg.waitFor(() => r.prompts[0])
+    r.tap(ref(open, "interrupt"))
+    await r.tg.waitFor(
+      () =>
+        r.tg
+          .of("answerCallbackQuery")
+          .filter((c) => /owner of this chat/.test(c.body.text))[1],
+    )
+    await r.done()
+  })
+
+  it("keeps the menu of an owner button for the owner", async () => {
+    const r = await rig({ running: true })
+    r.tap(ref(DEFAULTS, "undo"))
+    await r.said(/Stop the running turn first/)
+    r.state.running = false
+    r.tap(ref(DEFAULTS, "undo"))
+    const menu = (await r.said(/Revert the last turn/)) as any
+    const pick = menu.reply_markup.inline_keyboard.flat()[0].callback_data
+    r.tap(pick, OTHER)
+    await r.toast(/^Only the paired owner/)
+    assert.equal(r.undone.length, 0)
+    r.tap(pick)
+    await r.tg.waitFor(() => r.undone[0])
+    await r.done()
+  })
+
+  it("Stop and Diff of older settings drop the button too when their state no longer holds", async () => {
+    for (const control of ["stop", "diff"]) {
+      const r = await rig()
+      const b = parsed({
+        actions: {
+          mine: { type: "control", control, label: "Mine", when: ["busy"] },
+        },
+      })
+      r.bridge.setButtons(b)
+      r.tg.callback(CHAT, 77, ref(b, "mine"), r.thread)
+      await r.toast(/Nothing is running/)
+      await r.tg.waitFor(() =>
+        r.tg.of("editMessageReplyMarkup").find((c) => c.body.message_id === 77),
+      )
+      await r.done()
+    }
+  })
+
+  it("is logged by its id, never by its label", async () => {
+    await withLog(async (lines) => {
+      const r = await rig()
+      const b = ship("ship it", { label: "Private words" })
+      r.bridge.setButtons(b)
+      r.tap(ref(b, "ship"))
+      await r.reaction(r.card, "⚡")
+      await sleep(50)
+      const all = await lines()
+      const l = all.find(
+        (x) => x.event === "telegram_inbound" && x.kind === "callback",
+      )
+      assert.equal(l.action, "ship")
+      assert.doesNotMatch(JSON.stringify(all), /Private words/)
+      await r.done()
+    })
+  })
+
+  it("a link Telegram refuses costs the link, not the card or its other buttons", async () => {
+    const r = await rig()
+    const b = parsed({
+      actions: {
+        board: { type: "open", url: "https://board/", label: "Board" },
+      },
+      surfaces: {
+        status_card: { rows: [["board"], ["qa"]] },
+        turn_card: { rows: [["board", "diff"]] },
+      },
+    })
+    const refuse = (method: string) =>
+      r.tg.fail(method, 400, {
+        ok: false,
+        description:
+          "Bad Request: inline keyboard button URL 'https://board/' is invalid: Wrong HTTP URL",
+      })
+    r.bridge.setButtons(b)
+    refuse("editMessageText")
+    await r.channel.refresh("root")
+    const e = r.tg.of("editMessageText").at(-1)
+    const texts = (c: any) =>
+      c.body.reply_markup.inline_keyboard.flat().map((x: any) => x.text)
+    assert.deepEqual(texts(e), ["QA", "🛑 Stop chat"])
+    // known by now: the turn card is not tried with it
+    const id = await r.channel.turnCard(
+      { id: "root", name: "shop · Fix" },
+      { failed: false, files: [] },
+      { chat: true, busy: false, stuck: false },
+    )
+    assert.ok(id)
+    assert.deepEqual(texts(r.tg.of("sendMessage").at(-1)), ["Diff"])
+    // new settings: tried again, and a new card survives the refusal
+    r.bridge.setButtons({ ...b })
+    refuse("sendMessage")
+    assert.ok(
+      await r.channel.turnCard(
+        { id: "root", name: "shop · Fix" },
+        { failed: false, files: [] },
+        { chat: true, busy: false, stuck: false },
+      ),
+    )
     await r.done()
   })
 })

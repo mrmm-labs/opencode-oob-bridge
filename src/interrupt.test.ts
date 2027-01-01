@@ -153,7 +153,7 @@ describe("the Interrupt button on the status card", () => {
     const card = await r.tg.waitFor(() =>
       r.tg
         .of("editMessageText")
-        .find((c) => r.buttons(c.body).includes("ctl:interrupt")),
+        .find((c) => r.buttons(c.body).includes("b:interrupt:3a7902d95573")),
     )
     assert.match(card.body.text, /Working/)
     r.state.running = false
@@ -161,19 +161,22 @@ describe("the Interrupt button on the status card", () => {
     const edit = await r.tg.waitFor(() =>
       r.tg.of("editMessageText").find((c) => /Idle/.test(c.body.text)),
     )
-    assert.ok(!r.buttons(edit.body).includes("ctl:interrupt"), "gone when idle")
+    assert.ok(
+      !r.buttons(edit.body).includes("b:interrupt:3a7902d95573"),
+      "gone when idle",
+    )
     await r.done()
   })
 
   it("is not on the card when chat is off", async () => {
     const r = await rig({ chat: false })
-    assert.ok(!r.buttons(r.sends()[0]).includes("ctl:interrupt"))
+    assert.ok(!r.buttons(r.sends()[0]).includes("b:interrupt:3a7902d95573"))
     await r.done()
   })
 
   it("is not on the card of an idle session", async () => {
     const r = await rig({ running: false })
-    assert.ok(!r.buttons(r.sends()[0]).includes("ctl:interrupt"))
+    assert.ok(!r.buttons(r.sends()[0]).includes("b:interrupt:3a7902d95573"))
     await r.done()
   })
 })
@@ -389,7 +392,7 @@ describe("a stuck turn is flagged on the card", () => {
     await tick(r, 35 * MIN)
     const edit = await r.tg.waitFor(() => flagged(r)[0])
     assert.match(edit.body.text, /Busy for 45 min, no progress for 45 min/)
-    assert.ok(r.buttons(edit.body).includes("ctl:interrupt"))
+    assert.ok(r.buttons(edit.body).includes("b:interrupt:3a7902d95573"))
     await r.done()
   })
 

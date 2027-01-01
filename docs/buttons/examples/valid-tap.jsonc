@@ -1,0 +1,5 @@
+// Every member of the chat can tap QA and Update, only the owner the others.
+{
+  "version": 1,
+  "tap": { "default": "owner", "actions": { "qa": "group", "update": "group" } },
+}

@@ -2,15 +2,15 @@ Each test is written first and seen to fail.
 
 ## 1. The file and the two cards (PR 1, about 800 lines)
 
-- [ ] 1.1 The defaults in the new format, and the resolver: with no file, both cards have the labels, rows and conditions of today. Verify: `src/buttons.test.ts`, and the button checks of `src/turncard.test.ts` and `src/connectors/telegram-pin.test.ts` with only the callback data changed.
-- [ ] 1.2 The parser: every rule of the format, one error with its path, no content in the message; random input never throws and never gives an action outside the four types. Verify: `src/buttons.test.ts`.
-- [ ] 1.3 `docs/buttons/`: schema, rules, valid and invalid examples. Verify: `src/buttons.test.ts` runs every example.
-- [ ] 1.4 Taps by id and fingerprint; a stale tap is refused and the card redrawn; old `ctl:` and `chatoff` buttons do what they did. Verify: `src/card-tap.test.ts`.
-- [ ] 1.5 Who can tap: owner by default, `tap.default` and `tap.actions`, the two locked actions, an unknown value, an owner that is not known, old buttons, and menus of an owner button. Verify: `src/card-tap.test.ts`, `src/buttons.test.ts`.
-- [ ] 1.6 Stop chat is added when it is left out, and cannot be redefined. Verify: `src/buttons.test.ts`.
-- [ ] 1.7 The pinned card's fields, also in the text sent to a message core. Verify: `src/connectors/telegram-render.test.ts`, `src/sb-cards.test.ts`.
-- [ ] 1.8 Reload, last good copy, one message per broken content, redraw when only the buttons changed. Verify: `src/server.test.ts`, `src/connectors/telegram-pin.test.ts`.
-- [ ] 1.9 README: the file, an example, who can tap. Verify: `src/readme.test.ts`.
+- [x] 1.1 The defaults in the new format, and the resolver: with no file, both cards have the labels, rows and conditions of today. Verify: `src/buttons.test.ts`, and the button checks of `src/turncard.test.ts` and `src/connectors/telegram-pin.test.ts` with only the callback data changed.
+- [x] 1.2 The parser: every rule of the format, one error with its path, no content in the message; random input never throws and never gives an action outside the four types. Verify: `src/buttons.test.ts`.
+- [x] 1.3 `docs/buttons/`: schema, rules, valid and invalid examples. Verify: `src/buttons.test.ts` runs every example.
+- [x] 1.4 Taps by id and fingerprint; a stale tap is refused and the card redrawn; old `ctl:` and `chatoff` buttons do what they did. Verify: `src/card-tap.test.ts`.
+- [x] 1.5 Who can tap: owner by default, `tap.default` and `tap.actions`, the two locked actions, an unknown value, an owner that is not known, old buttons, and menus of an owner button. Verify: `src/card-tap.test.ts`, `src/buttons.test.ts`.
+- [x] 1.6 Stop chat is added when it is left out, and cannot be redefined. Verify: `src/buttons.test.ts`.
+- [x] 1.7 The pinned card's fields, also in the text sent to a message core. Verify: `src/connectors/telegram-render.test.ts`, `src/sb-cards.test.ts`.
+- [x] 1.8 Reload, last good copy, one message per broken content, redraw when only the buttons changed. Verify: `src/server.test.ts`, `src/connectors/telegram-pin.test.ts`.
+- [x] 1.9 README: the file, an example, who can tap. Verify: `src/readme.test.ts`.
 
 ## 2. Asking first, and the command list (PR 2, about 350 lines)
 

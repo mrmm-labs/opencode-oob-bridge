@@ -802,6 +802,7 @@ export function instanceLines(app: App): string[] {
     `Bridge: running in the server, pid ${o?.pid}, v${o?.version}, up ${o ? ago(Date.now() - o.startedAt).replace(" ago", "") : "?"}`,
   ]
   for (const l of i.sb ?? []) lines.push(`Transport: ${l}`)
+  if (i.buttons) lines.push(`Button settings: ${i.buttons}`)
   if (i.core && i.core.state !== "off")
     lines.push(
       i.core.state === "listening"
