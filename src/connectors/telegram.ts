@@ -486,6 +486,8 @@ export class TelegramConnector implements Connector {
   private lastError: string | undefined
   private onInbound: OnInbound | undefined
   private buttons: Buttons = DEFAULTS
+  /** A link of these settings was refused, so cards go without links until the settings change. */
+  private noLinks = false
   private signal: AbortSignal | undefined
   private polling = false
   private pollOkAt: number | undefined
@@ -824,6 +826,14 @@ export class TelegramConnector implements Connector {
 
   setButtons(b: Buttons): void {
     this.buttons = b
+    this.noLinks = false
+  }
+
+  /** Telegram refuses a whole message for one link it does not like. */
+  private linkRefused(err: unknown): boolean {
+    if (!/button.?url/i.test((err as Error).message)) return false
+    log("buttons_link_refused")
+    return (this.noLinks = true)
   }
 
   appOpen(): boolean {
@@ -1759,7 +1769,7 @@ export class TelegramConnector implements Connector {
       const c = this.drawn(s, topic.icon)
       if (topic.cardText !== c.key && due(live.editedAt, CARD_GAP_MS)) {
         live.editedAt = now
-        await this.card(topic, c, s.id)
+        await this.card(topic, s)
       }
     }
     await this.appMessage(key, s.id)
@@ -1893,9 +1903,10 @@ export class TelegramConnector implements Connector {
   /** Creates, pins or edits the status card of a topic. */
   private async card(
     topic: Topic,
-    c: ReturnType<TelegramConnector["drawn"]>,
-    sessionID: string,
+    s: SessionState,
+    again = false,
   ): Promise<void> {
+    const c = this.drawn(s, topic.icon)
     const { text } = c
     // Always sent: an edit without it would keep the old button.
     const reply_markup = { inline_keyboard: c.rows }
@@ -1910,7 +1921,7 @@ export class TelegramConnector implements Connector {
           reply_markup,
         })
         topic.card = m.message_id
-        this.remember(m.message_id, sessionID)
+        this.remember(m.message_id, s.id)
         await this.saveTopics()
         // A card that cannot be pinned is still a card.
         await this.call("pinChatMessage", {
@@ -1929,6 +1940,7 @@ export class TelegramConnector implements Connector {
       }
       topic.cardText = c.key
     } catch (err) {
+      if (!again && this.linkRefused(err)) return this.card(topic, s, true)
       const m = (err as Error).message
       if (/not modified/i.test(m)) topic.cardText = c.key
       // Deleted in Telegram: the next change makes a new one.
@@ -2424,6 +2436,7 @@ export class TelegramConnector implements Connector {
     cb: NonNullable<Update["callback_query"]>,
     action: string,
     out: Outcome | undefined,
+    label = TAP_LABEL[action] ?? action,
   ): Promise<void> {
     const failed = out?.ok === false
     const result = failed
@@ -2440,7 +2453,7 @@ export class TelegramConnector implements Connector {
     if (failed)
       await this.deliver(cb.message?.message_thread_id, {
         ok: false,
-        text: `⚠ ${TAP_LABEL[action] ?? action} not delivered: ${out.text}`,
+        text: `⚠ ${label} not delivered: ${out.text}`,
       })
   }
 
@@ -3113,7 +3126,9 @@ export class TelegramConnector implements Connector {
     const draw = (e: Entry): Button | undefined =>
       e.action.type === "open"
         ? e.action.url
-          ? { text: e.label, url: e.action.url }
+          ? this.noLinks
+            ? undefined
+            : { text: e.label, url: e.action.url }
           : this.openButton(sessionID, e.label)
         : {
             text: e.label,
@@ -3172,14 +3187,14 @@ export class TelegramConnector implements Connector {
       inline: true,
     }
     if (e.action.type === "control" && e.action.control !== "interrupt")
-      return this.answer(cb.id, inbound)
+      return this.answer(cb.id, inbound, message)
     const send = sends(e.action)
     await this.toast(
       cb.id,
       send ? tapPending(e.label, await this.topicName(thread)) : undefined,
     )
     const out = await this.onInbound?.(inbound)
-    if (send) await this.tapped(cb, e.label, out)
+    if (send) await this.tapped(cb, e.id, out, e.label)
     else if (out) {
       if (e.tap === "owner" && out.menu) out.menu.owner = true
       await this.deliver(thread, out)
@@ -3447,12 +3462,11 @@ export class TelegramConnector implements Connector {
       const topic = this.topics?.get(key)
       const live = this.live.get(key)
       if (!topic || !live || this.opts.statusCard === false) return false
-      const c = this.drawn(live.want, topic.icon)
       topic.cardText = undefined
       live.editedAt = this.now()
-      await this.card(topic, c, sessionID)
+      await this.card(topic, live.want)
       // A card gone from Telegram was made again, and pinned, by the call above.
-      if (topic.card === undefined) await this.card(topic, c, sessionID)
+      if (topic.card === undefined) await this.card(topic, live.want)
       else
         await this.call("pinChatMessage", {
           chat_id: this.chatId,
@@ -3647,7 +3661,12 @@ export class TelegramConnector implements Connector {
   }
 
   /** Applies a tap, and clears the button's spinner with the outcome. */
-  private async answer(callbackID: string, m: Inbound): Promise<void> {
+  private async answer(
+    callbackID: string,
+    m: Inbound,
+    /** The card of the button, which loses it when it no longer holds. */
+    message?: NonNullable<Update["callback_query"]>["message"],
+  ): Promise<void> {
     const done = this.onInbound?.(m)
     const out = await Promise.race<Outcome | undefined | "late">([
       done ?? Promise.resolve(undefined),
@@ -3657,7 +3676,7 @@ export class TelegramConnector implements Connector {
       callbackID,
       out === "late" ? "Sending…" : (out?.text ?? "Done."),
     )
-    await done
+    if ((await done)?.stale && message) await this.dropButtons(message, m.id)
   }
 
   /** Multipart upload: one or more files, with fields. */
@@ -4141,6 +4160,7 @@ export class TelegramConnector implements Connector {
     session: NonNullable<Push["session"]>,
     card: TurnCard,
     o: Facts,
+    again = false,
   ): Promise<string | undefined> {
     if (!this.chatId) return undefined
     try {
@@ -4161,6 +4181,8 @@ export class TelegramConnector implements Connector {
       if (tag) this.tagged(String(m.message_id), tag)
       return String(m.message_id)
     } catch (err) {
+      if (!again && this.linkRefused(err))
+        return this.turnCard(session, card, o, true)
       this.fail(err)
       return undefined
     }

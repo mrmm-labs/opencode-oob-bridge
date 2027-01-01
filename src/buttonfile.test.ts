@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
+import { promisify } from "node:util"
 
 import { watchButtons } from "./buttonfile.ts"
 import type { Buttons } from "./buttons.ts"
@@ -97,8 +99,8 @@ describe("the button settings file", () => {
   it("goes back to the defaults when the file is removed, also for the next start", async () => {
     const r = await rig(file("One"))
     await rm(r.path)
-    await until(() => r.label() === undefined)
-    assert.match(r.told.at(-1)!, /default buttons are back/)
+    await until(() => /default buttons are back/.test(r.told.at(-1)!))
+    assert.equal(r.label(), undefined)
     await until(() =>
       readFile(join(r.dir, "oob-buttons.last.jsonc")).then(
         () => false,
@@ -113,6 +115,44 @@ describe("the button settings file", () => {
     assert.equal(r.label(), "One")
     assert.match(r.told[0]!, /⚠/)
     assert.ok(r.w.line())
+    r.w.stop()
+  })
+
+  it("refuses what is not a regular file, or is too big, without reading it", async () => {
+    const r = await rig(file("One"))
+    await rm(r.path)
+    await promisify(execFile)("mkfifo", [r.path])
+    await until(() => r.w.line() !== undefined)
+    assert.match(r.w.line()!, /not a regular file/)
+    r.w.stop()
+    const again = await Promise.race([
+      rig(undefined, r.dir),
+      sleep(2000).then(() => assert.fail("the start waits on the pipe")),
+    ])
+    assert.equal(again.label(), "One")
+    await rm(r.path)
+    // valid settings: only the size refuses them
+    await writeFile(r.path, file("Two") + " ".repeat(300 * 1024))
+    await until(() => /256 KB/.test(again.w.line() ?? ""))
+    assert.equal(again.label(), "One")
+    again.w.stop()
+  })
+
+  it("names the actions that the new settings open to the group", async () => {
+    const r = await rig(file("One"))
+    assert.doesNotMatch(r.told[0]!, /group/)
+    await writeFile(
+      r.path,
+      file("One", { tap: { actions: { ship: "group", qa: "group" } } }),
+    )
+    await until(() => r.told.length === 2)
+    assert.match(r.told[1]!, /Everyone in the group can now use: .*qa.*ship/)
+    await writeFile(
+      r.path,
+      file("New label", { tap: { actions: { ship: "group", qa: "group" } } }),
+    )
+    await until(() => r.told.length === 3)
+    assert.doesNotMatch(r.told[2]!, /group/, "nothing more was opened")
     r.w.stop()
   })
 })

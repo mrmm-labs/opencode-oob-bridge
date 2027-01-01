@@ -1,8 +1,14 @@
 /** Keeps the button settings of `oob-buttons.jsonc` current while the bridge runs, and the last good copy of them. */
-import { readFile, rename, rm, writeFile } from "node:fs/promises"
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { DEFAULTS, parseButtons, type Buttons } from "./buttons.ts"
+import {
+  DEFAULTS,
+  MAX_FILE,
+  parseButtons,
+  TOO_BIG,
+  type Buttons,
+} from "./buttons.ts"
 import { log } from "./logger.ts"
 
 const EVERY_MS = 10_000
@@ -12,6 +18,34 @@ export type ButtonFile = {
   line(): string | undefined
   stop(): void
 }
+
+type Read = { text: string } | { why: string } | undefined
+
+/** The file's text, or why it is not read; undefined without a file. Reading a pipe would never end. */
+async function read(path: string): Promise<Read> {
+  try {
+    const s = await stat(path)
+    if (!s.isFile()) return { why: "it is not a regular file" }
+    if (s.size > MAX_FILE) return { why: TOO_BIG }
+    return { text: await readFile(path, "utf8") }
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT"
+      ? undefined
+      : { why: "the file cannot be read" }
+  }
+}
+
+/** The actions that every member can use now and could not before, or that do something else now. */
+const opened = (was: Buttons, now: Buttons): string[] =>
+  [...now.actions.values()]
+    .filter(
+      (e) =>
+        e.tap === "group" &&
+        e.action.type !== "open" &&
+        was.actions.get(e.id)?.print !== e.print,
+    )
+    .map((e) => e.id)
+    .sort()
 
 /** Applies the file now, then again after every change of its content. */
 export async function watchButtons(o: {
@@ -23,16 +57,17 @@ export async function watchButtons(o: {
   everyMs?: number
 }): Promise<ButtonFile> {
   const copy = join(o.dir, "oob-buttons.last.jsonc")
-  /** The content handled last: undefined without a file, null when it cannot be read. */
-  let seen: string | null | undefined
+  /** What was handled last: the content, or why there was none. Undefined without a file. */
+  let seen: string | undefined
+  let used = DEFAULTS
   let misses = 0
   let problem: string | undefined
 
-  const kept = await readFile(copy, "utf8").catch(() => undefined)
-  const last = kept === undefined ? undefined : parseButtons(kept)
+  const kept = await read(copy)
+  const last = kept && "text" in kept ? parseButtons(kept.text) : undefined
   if (last && "buttons" in last) {
-    o.apply(last.buttons)
-    seen = kept
+    o.apply((used = last.buttons))
+    seen = JSON.stringify(kept)
     problem = last.warnings.join("; ") || undefined
   } else if (last) log("buttons_copy_refused", { reason: last.error })
 
@@ -53,32 +88,39 @@ export async function watchButtons(o: {
   }
 
   const check = async () => {
-    const next = await readFile(o.path, "utf8").catch(
-      (err: NodeJS.ErrnoException) =>
-        err.code === "ENOENT" ? undefined : null,
-    )
-    if (next !== undefined) misses = 0
-    if (next === seen) return
+    const next = await read(o.path)
+    if (next) misses = 0
+    const now = next && JSON.stringify(next)
+    if (now === seen) return
     // an editor that replaces the file leaves a moment without one
-    if (next === undefined && ++misses < 2) return
-    seen = next
-    if (next === undefined) {
+    if (!next && ++misses < 2) return
+    seen = now
+    if (!next) {
       problem = undefined
-      o.apply(DEFAULTS)
+      o.apply((used = DEFAULTS))
       await rm(copy, { force: true }).catch(() => {})
       log("buttons_removed")
       return o.tell(
         "🔘 The button settings file is gone: the default buttons are back.",
       )
     }
-    if (next === null) return refuse("the file cannot be read")
-    const r = parseButtons(next)
+    if ("why" in next) return refuse(next.why)
+    const r = parseButtons(next.text)
     if ("error" in r) return refuse(r.error)
     problem = r.warnings.join("; ") || undefined
-    o.apply(r.buttons)
-    await keep(next)
+    const open = opened(used, r.buttons)
+    o.apply((used = r.buttons))
+    await keep(next.text)
     log("buttons_applied", { warnings: r.warnings.length })
-    o.tell(["🔘 New button settings are in use.", ...r.warnings].join("\n⚠ "))
+    o.tell(
+      [
+        "🔘 New button settings are in use.",
+        ...(open.length
+          ? [`Everyone in the group can now use: ${open.join(", ")}.`]
+          : []),
+        ...r.warnings,
+      ].join("\n⚠ "),
+    )
   }
 
   await check()

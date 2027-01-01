@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, it } from "node:test"
 
+import { Bridge } from "./bridge.ts"
 import { fakeNtfy } from "./connectors/fake-ntfy.test-util.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { fakeServer, noService } from "./fake-server.test-util.ts"
@@ -408,6 +409,29 @@ export class BridgeReader { async stop() {} }
     } finally {
       delete timings.buttonsMs
       await tg.close()
+    }
+  })
+
+  it("applies the button settings before the bridge starts", async () => {
+    const t = await setup()
+    await writeFile(join(t.dir, "oob-buttons.jsonc"), '{"version":1}')
+    const order: string[] = []
+    const { start, setButtons } = Bridge.prototype
+    Bridge.prototype.start = function () {
+      order.push("start")
+      return start.call(this)
+    }
+    Bridge.prototype.setButtons = function (b) {
+      order.push("buttons")
+      return setButtons.call(this, b)
+    }
+    try {
+      const { stop } = await t.load()
+      assert.deepEqual(order, ["buttons", "start"])
+      await stop!()
+    } finally {
+      Object.assign(Bridge.prototype, { start, setButtons })
+      await t.n.close()
     }
   })
 

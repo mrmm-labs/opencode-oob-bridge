@@ -59,7 +59,8 @@ export type Buttons = {
 }
 export type Facts = { chat: boolean; busy: boolean; stuck: boolean }
 
-const MAX_FILE = 256 * 1024
+export const MAX_FILE = 256 * 1024
+export const TOO_BIG = "the file is over 256 KB"
 const ID = /^[a-z][a-z0-9_]{0,23}$/
 const ID_RULE = "an id is a to z, 0 to 9 and _, at most 24, a letter first"
 const OPTIONS: Record<Action["type"], string[]> = {
@@ -368,7 +369,7 @@ export const DEFAULTS: Buttons = build({ version: 1 }, [])
 export function parseButtons(
   text: string,
 ): { buttons: Buttons; warnings: string[] } | { error: string } {
-  if (text.length > MAX_FILE) return { error: "the file is over 256 KB" }
+  if (text.length > MAX_FILE) return { error: TOO_BIG }
   let v: unknown
   try {
     v = parseJsonc(text)

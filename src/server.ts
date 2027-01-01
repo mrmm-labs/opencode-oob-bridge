@@ -808,6 +808,16 @@ async function boot(
       await sleep(2000, ac.signal)
     }
   }
+  // before the first event or tap; what it says waits for the channels
+  let started = false
+  const early: string[] = []
+  const buttons = await watchButtons({
+    path: buttonsPath(),
+    dir,
+    apply: (b) => bridge.setButtons(b),
+    tell: (text) => void (started ? bridge.say(text) : early.push(text)),
+    everyMs: timings.buttonsMs,
+  })
   void feed()
   const unwatch = startWatchdog({
     channels: () => bridge.status().channels,
@@ -817,13 +827,8 @@ async function boot(
   })
   bridge.start()
   permissions.resume()
-  const buttons = await watchButtons({
-    path: buttonsPath(),
-    dir,
-    apply: (b) => bridge.setButtons(b),
-    tell: (text) => void bridge.say(text),
-    everyMs: timings.buttonsMs,
-  })
+  started = true
+  for (const text of early) void bridge.say(text)
   control.buttons = buttons
   control.start()
   log("server_started", {

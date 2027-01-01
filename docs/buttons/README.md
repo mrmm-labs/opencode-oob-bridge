@@ -13,6 +13,8 @@ How to use the file is in the [README](../../README.md#buttons-on-the-cards).
 - An id in `rows` or in `tap.actions` must be a default action or one of the file. An id is on a card at most once.
 - `stop_chat` can change only its label and icon, is the only action with the control `stop_chat`, and goes only on the status card. When `status_card.rows` leaves it out it is added as the last row, so 6 rows without it are refused.
 - `agent` takes no `args`.
+- `tap.default: group` also opens `stop`.
+- A link that the channel refuses is left out of the cards until the file changes; the other buttons stay.
 - `url` holds no user or password.
 - `tap`: the control `interrupt` and the command `agent` are always `owner`. `group` on one of them, and any value that is not `owner` or `group`, count as `owner`, with a warning. This is the only wrong value that does not refuse the file.
 - `prompt`, `qa` and `update` are shown on a card, and run from it, only while chat is on.

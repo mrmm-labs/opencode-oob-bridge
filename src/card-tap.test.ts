@@ -12,6 +12,7 @@ import { TelegramConnector } from "./connectors/telegram.ts"
 import { flushLog } from "./logger.ts"
 import { PendingStore } from "./pending.ts"
 import { Router } from "./routing.ts"
+import { sleep } from "./util.ts"
 
 const CHAT = 4242
 const GROUP = -1001234567890
@@ -88,6 +89,7 @@ async function rig(
   return {
     tg,
     bridge,
+    channel,
     state,
     prompts,
     undone,
@@ -401,6 +403,7 @@ describe("a button of the settings", () => {
     await r.toast(/owner of this chat is not known.*[Pp]air it again/)
     assert.equal(r.prompts.length, 0)
     const open = parsed({ tap: { default: "group" } })
+    assert.equal(open.actions.get("stop")!.tap, "group")
     r.bridge.setButtons(open)
     r.tap(ref(open, "update"))
     await r.tg.waitFor(() => r.prompts[0])
@@ -427,6 +430,87 @@ describe("a button of the settings", () => {
     assert.equal(r.undone.length, 0)
     r.tap(pick)
     await r.tg.waitFor(() => r.undone[0])
+    await r.done()
+  })
+
+  it("Stop and Diff of older settings drop the button too when their state no longer holds", async () => {
+    for (const control of ["stop", "diff"]) {
+      const r = await rig()
+      const b = parsed({
+        actions: {
+          mine: { type: "control", control, label: "Mine", when: ["busy"] },
+        },
+      })
+      r.bridge.setButtons(b)
+      r.tg.callback(CHAT, 77, ref(b, "mine"), r.thread)
+      await r.toast(/Nothing is running/)
+      await r.tg.waitFor(() =>
+        r.tg.of("editMessageReplyMarkup").find((c) => c.body.message_id === 77),
+      )
+      await r.done()
+    }
+  })
+
+  it("is logged by its id, never by its label", async () => {
+    await withLog(async (lines) => {
+      const r = await rig()
+      const b = ship("ship it", { label: "Private words" })
+      r.bridge.setButtons(b)
+      r.tap(ref(b, "ship"))
+      await r.reaction(r.card, "⚡")
+      await sleep(50)
+      const all = await lines()
+      const l = all.find(
+        (x) => x.event === "telegram_inbound" && x.kind === "callback",
+      )
+      assert.equal(l.action, "ship")
+      assert.doesNotMatch(JSON.stringify(all), /Private words/)
+      await r.done()
+    })
+  })
+
+  it("a link Telegram refuses costs the link, not the card or its other buttons", async () => {
+    const r = await rig()
+    const b = parsed({
+      actions: {
+        board: { type: "open", url: "https://board/", label: "Board" },
+      },
+      surfaces: {
+        status_card: { rows: [["board"], ["qa"]] },
+        turn_card: { rows: [["board", "diff"]] },
+      },
+    })
+    const refuse = (method: string) =>
+      r.tg.fail(method, 400, {
+        ok: false,
+        description:
+          "Bad Request: inline keyboard button URL 'https://board/' is invalid: Wrong HTTP URL",
+      })
+    r.bridge.setButtons(b)
+    refuse("editMessageText")
+    await r.channel.refresh("root")
+    const e = r.tg.of("editMessageText").at(-1)
+    const texts = (c: any) =>
+      c.body.reply_markup.inline_keyboard.flat().map((x: any) => x.text)
+    assert.deepEqual(texts(e), ["QA", "🛑 Stop chat"])
+    // known by now: the turn card is not tried with it
+    const id = await r.channel.turnCard(
+      { id: "root", name: "shop · Fix" },
+      { failed: false, files: [] },
+      { chat: true, busy: false, stuck: false },
+    )
+    assert.ok(id)
+    assert.deepEqual(texts(r.tg.of("sendMessage").at(-1)), ["Diff"])
+    // new settings: tried again, and a new card survives the refusal
+    r.bridge.setButtons({ ...b })
+    refuse("sendMessage")
+    assert.ok(
+      await r.channel.turnCard(
+        { id: "root", name: "shop · Fix" },
+        { failed: false, files: [] },
+        { chat: true, busy: false, stuck: false },
+      ),
+    )
     await r.done()
   })
 })
