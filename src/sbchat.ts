@@ -36,8 +36,8 @@ type Menu = {
   token?: string
   /** Publishes the page after this one. */
   more?: () => Promise<void>
-  /** The chat message a menu holds back, for its receipt. */
-  message?: string
+  /** The chat messages a menu holds back, for their receipts. */
+  messages?: string[]
 }
 
 export type ChatDeps = {
@@ -49,6 +49,8 @@ export type ChatDeps = {
     data: Record<string, unknown>,
     silent?: boolean,
   ) => Promise<unknown>
+  /** Whether the core takes a reply that closes an earlier card in place. */
+  closes: () => Promise<boolean>
   log: (event: string, fields?: Record<string, unknown>) => void
 }
 
@@ -57,6 +59,43 @@ const cut = (s: string, max: number) =>
 
 export function sbChat(d: ChatDeps) {
   const menus = new Map<string, Menu>()
+  /** The last line of the cards that are over, for a late tap on one. */
+  const lines = new Map<string, { ok: boolean; text: string }>()
+
+  // no topic links here: the session is named
+  const shown = (out: { ok: boolean; text: string }) =>
+    cut(
+      filterSecrets(out.text.replace(/\{topic:([^}]*)\}/g, "$1")) ||
+        (out.ok ? "Done." : "That did not work."),
+      MAX_TEXT,
+    )
+
+  /** Turns a card into its last line, without buttons. False when the core cannot: the line is not shown then. */
+  const settle = async (
+    id: string,
+    card: Pick<Menu, "session" | "command" | "place">,
+    out: { ok: boolean; text: string },
+  ) => {
+    if (!(await d.closes())) return false
+    const { session, command, place } = card
+    lines.delete(id)
+    lines.set(id, { ok: out.ok, text: out.text })
+    if (lines.size > MAX_MENUS) lines.delete(lines.keys().next().value!)
+    try {
+      await d.publish("local.opencode.command.reply", {
+        ...(session && session !== SESSIONLESS ? { session } : {}),
+        id: randomUUID(),
+        command,
+        ok: out.ok,
+        text: shown(out),
+        edit_of: id,
+        ...(place ? { place } : {}),
+      })
+    } catch {
+      d.log("sb_reply_failed", { session, command })
+    }
+    return true
+  }
 
   const inbound = (
     session: string,
@@ -83,8 +122,6 @@ export function sbChat(d: ChatDeps) {
     from = 0,
   ) => {
     out ??= { ok: false, text: "This command does not run here." }
-    // no topic links here: the session is named
-    let text = out.text.replace(/\{topic:([^}]*)\}/g, "$1")
     let options: string[] | undefined
     let freeText = false
     const token = out.menu?.id ?? out.ask?.id ?? randomUUID()
@@ -127,7 +164,7 @@ export function sbChat(d: ChatDeps) {
         command,
         kind: "pick",
         choices: offered,
-        message,
+        messages: message ? [message] : undefined,
         token,
         ...(paged && {
           more: () => reply(session, command, place, out, message, next),
@@ -143,10 +180,7 @@ export function sbChat(d: ChatDeps) {
         id,
         command,
         ok: out.ok,
-        text: cut(
-          filterSecrets(text) || (out.ok ? "Done." : "That did not work."),
-          MAX_TEXT,
-        ),
+        text: shown(out),
         ...(options ? { options } : {}),
         ...(freeText ? { free_text: true } : {}),
         ...(place ? { place } : {}),
@@ -170,15 +204,32 @@ export function sbChat(d: ChatDeps) {
     // a value that was not offered is refused, and the menu stays
     if (menu.kind === "reply" || [...menu.choices.values()].includes(value))
       menus.delete(id)
-    await reply(
-      menu.session,
-      menu.command,
-      menu.place,
+    await result(
+      id,
+      menu,
+      value,
       await d.run(
         inbound(menu.session, menu.kind, value, menu.token ?? id),
         d.ch,
       ),
     )
+  }
+
+  /** Says what a pick did: on its own card, or below it when something more is asked. */
+  const result = async (
+    id: string,
+    menu: Menu,
+    value: string,
+    out: Outcome | undefined,
+  ) => {
+    // a card that stays keeps its buttons, and one that took typed text has none
+    if (!menus.has(id) && menu.kind !== "reply" && out) {
+      const more = out.menu ?? out.ask
+      const label = [...menu.choices].find(([, v]) => v === value)?.[0]
+      const line = more ? { ok: true, text: `✅ ${label}` } : out
+      if ((await settle(id, menu, line)) && !more) return
+    }
+    await reply(menu.session, menu.command, menu.place, out)
   }
 
   return {
@@ -218,6 +269,21 @@ export function sbChat(d: ChatDeps) {
       const menu = menus.get(id)
       menus.delete(id)
       return menu
+    },
+    settle,
+    /** A tap on a card that is over shows its last line again. False for a live one, or when the core cannot. */
+    async over(session: string, id: string) {
+      if (menus.has(id)) return false
+      return settle(
+        id,
+        { session, command: "message", place: undefined },
+        lines.get(id) ?? { ok: true, text: "✅ Already closed." },
+      )
+    },
+    /** One more message waits with the one a menu holds back. */
+    async added(session: string, id: string, message: string) {
+      menus.get(id)?.messages?.push(message)
+      await this.receipt(session, message, "queued")
     },
     async command(c: {
       session: string
@@ -262,10 +328,10 @@ export function sbChat(d: ChatDeps) {
         if (!value) return false
         menus.delete(id)
         const { command: _, ...tap } = inbound(session, "", "")
-        await reply(
-          session,
-          menu.command,
-          menu.place,
+        await result(
+          id,
+          menu,
+          value,
           await d.run({ ...tap, kind: "control", text: value }, d.ch),
         )
         return true
@@ -278,8 +344,17 @@ export function sbChat(d: ChatDeps) {
       const menu = menus.get(to)
       if (!menu || menu.session !== session || menu.kind === "alert")
         return false
-      const choice = menu.choices.get(text.trim())
-      // the menu of a held message: other text is the next message to the session
+      const typed = text.trim().toLowerCase()
+      // a held message's choices have long labels: the word before the colon, or its value, is enough
+      const choice =
+        menu.choices.get(text.trim()) ??
+        (menu.command === "message"
+          ? [...menu.choices].find(
+              ([label, v]) =>
+                v === typed || label.split(":")[0]!.toLowerCase() === typed,
+            )?.[1]
+          : undefined)
+      // other text is a message to the session
       if (menu.command === "message" && !choice) return false
       await follow(to, menu, choice ?? text)
       return true

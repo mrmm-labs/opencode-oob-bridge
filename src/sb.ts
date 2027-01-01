@@ -136,6 +136,8 @@ type Endpoint = { dir: string; label: string; client: string }
 export type SbModule = {
   /** The longest typed answer it takes. An older module takes 200 characters and says nothing. */
   LONG_ANSWER?: number
+  /** It takes `edit_of` in a command's reply. An older module refuses the whole reply. */
+  CARD_CLOSE?: boolean
   socketCore(e: Endpoint): Core
   startBridgeClient(
     s: { transport: "sb" },
@@ -657,7 +659,7 @@ export type SbDeps = {
   /** Keeps the message when the session waits on a question; the menu to show then. */
   hold?: Bridge["holdBehind"]
   /** Sends what was kept, once no question of the session is open. */
-  release?: (session: string) => Promise<void>
+  release?: (session: string, answered: boolean) => Promise<void>
   busy?: (session: string) => boolean
   /** How a message reaches a busy session: its own choice, or `chat.delivery`. */
   delivery?: (session: string) => Message["mode"]
@@ -865,10 +867,25 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       }
     },
   }
-  const closed = async (session: string, id: string, by?: string) => {
+  // The reader, the event of OpenCode and the check for stale ones may each report the same answer: the first counts.
+  const said = new Set<string>()
+  const closed = async (
+    session: string,
+    id: string,
+    by?: string,
+    answered = false,
+  ) => {
+    if (said.has(id)) return
+    said.add(id)
+    if (said.size > 200) said.delete(said.values().next().value!)
     await open.delete(id)
-    if (!questions.of(session).length) await d.release?.(session)
-    await traced("answered", session, () => client.answered(session, id, by))
+    if (!questions.of(session).length) await d.release?.(session, answered)
+    try {
+      await traced("answered", session, () => client.answered(session, id, by))
+    } catch (err) {
+      said.delete(id) // the core does not know it: a later report may still tell it
+      throw err
+    }
   }
   const ensure = (session: string) => {
     if (readers.has(session) || gone.has(session)) return
@@ -883,7 +900,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
         core: mod.socketCore(e),
         host,
         log: d.log,
-        onAnswered: (a) => closed(a.session, a.id, a.by),
+        onAnswered: (a) => closed(a.session, a.id, a.by, true),
         applied,
       }),
     )
@@ -1108,8 +1125,10 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     ) => {
       const menu = chats.end(id)
       if (!menu) return
-      if (menu.message) await chats.receipt(menu.session, menu.message, how)
-      await files.notice(menu.session, text, true)
+      for (const m of menu.messages ?? [])
+        await chats.receipt(menu.session, m, how)
+      if (!(await chats.settle(id, menu, { ok: how !== "failed", text })))
+        await files.notice(menu.session, text, true)
     },
     topicEntries: async () =>
       [...shown].map(([id, s]) => ({
@@ -1203,6 +1222,8 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
     run: async (m, ch) => d.command?.(m, ch),
     ch: channel,
     publish,
+    closes: async () =>
+      mod.CARD_CLOSE === true && (await carries("card_close")),
     log: d.log,
   })
   /** Says a refusal in the chat; `told` keeps the core from saying it again. */
@@ -1252,13 +1273,22 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
           // a newer core has already taken the "!" off and says steer
           else if (m.mode !== "steer") {
             let got: Awaited<ReturnType<typeof takeFiles>> | undefined
-            const menu = await d.hold?.(session, async () => {
-              got = await takeFiles(spool, session, m.files)
-              return {
-                text: [m.text, ...got.notes].join("\n\n"),
-                files: got.files.length ? got.files : undefined,
-              }
-            })
+            const menu = await d.hold?.(
+              session,
+              async () => {
+                got = await takeFiles(spool, session, m.files)
+                return {
+                  text: [m.text, ...got.notes].join("\n\n"),
+                  files: got.files.length ? got.files : undefined,
+                }
+              },
+              m.reply_to,
+            )
+            if (menu === "added") {
+              if (m.id) await chats.added(session, m.reply_to!, m.id)
+              await got?.done()
+              return
+            }
             if (menu) {
               await chats.reply(session, "message", undefined, menu, m.id)
               await got?.done()
@@ -1311,7 +1341,12 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
                 : undefined))
           if (why) throw refuse(why)
         }
-        return await plainHost.answer(a)
+        const res = await plainHost.answer(a)
+        return res === "gone" &&
+          a.by.startsWith("operator:") &&
+          (await chats.over(a.session, a.id))
+          ? "ok"
+          : res
       } catch (err) {
         const why =
           err instanceof Refused ? err.message : (err as { why?: string }).why
@@ -1376,6 +1411,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       )
       return
     }
+    said.delete(m.data.id as string)
     await open.set(m.data.id as string, session, m.open)
     await publish(m.type, m.data)
   }
@@ -1400,6 +1436,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       // the form may have been answered at the terminal during the wait
       if (!open.has(id)) return "gone"
       const fresh = m.data.id as string
+      said.delete(fresh)
       await open.set(fresh, session, m.open)
       try {
         await publish(m.type, m.data)
@@ -1468,7 +1505,7 @@ export async function startSb(d: SbDeps): Promise<Sb | undefined> {
       const session = root ?? (ev.data as { sessionID: string }).sessionID
       for (const [key, o] of open.entries())
         if (key === id || (o.kind === "question" && o.step?.form === id))
-          await closed(session, key)
+          await closed(session, key, undefined, ev.type !== "form.cancelled")
     },
     lines: () => viewed,
     refresh,

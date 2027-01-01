@@ -631,7 +631,7 @@ Each Telegram update is written to `telegram-inbox.jsonl` in the data directory 
 
 ### A message for a session that waits on a question
 
-A plain message sent to a topic whose session has an open question is held, not sent behind the question. The topic says so and offers **Answer** (post the question again, at the bottom), **Skip** (do not send the message) and **Send anyway** (steer it into the session). Replying to the question's message still answers it, and `!text` still steers at once.
+A plain message sent to a topic whose session has an open question is held, not sent behind the question. The topic says so and offers **Answer** (post the question again, at the bottom), **Dismiss** (do not send the message; the question stays open) and **Send anyway** (steer it into the session). Once the question is over, the message goes to the session. Replying to the question's message still answers it, and `!text` still steers at once.
 
 ### One poller per bot
 
@@ -1271,7 +1271,7 @@ channels, and it runs what the core sends back.
   bridge module passes every command, the card-tap flag and the message id to the bridge.
 - A stuck session is said with a **▶ Resume** button, behind the same checks as `/resume`. With no `resume` in the host the
   line names `/resume` instead. The button works until it is used, a newer alert replaces it or the bridge restarts.
-- A plain message to a session with an open question is held as in `direct`, with **Answer**, **Skip** and **Send anyway**.
+- A plain message to a session with an open question is held as in `direct`, with **Answer**, **Dismiss** and **Send anyway**. Text typed as a reply to that card waits with the first message. With a core whose `chat.state` lists `card_close`, the card of a held message and of a picked menu is edited in place to one last line without buttons, and a late tap shows that line again; an older core gets a new message instead.
   It is sent once the last question closes, unless you skipped it. **Answer** posts the question again only if the chat could
   answer it the first time. A message that starts with `!` (the `!` is dropped) is steered in at once. Held messages are in
   memory only: a restart loses them.
