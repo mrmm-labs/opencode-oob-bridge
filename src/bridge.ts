@@ -39,6 +39,7 @@ import {
 import { buildMenu, NAMES } from "./commandmenu.ts"
 import { parseDuration, type NightSource } from "./overnight.ts"
 import { DigestLog, digestText } from "./digest.ts"
+import { UnsaidStore } from "./unsaid.ts"
 import { digestDue, isQuiet } from "./quiet.ts"
 import type { AgentOption } from "./agents.ts"
 import { Actions, Refused, type Result } from "./core/actions.ts"
@@ -450,6 +451,8 @@ type Unsent = {
 type UnsentKind = "finished" | "failed" | "question" | "permission"
 const PRESENCE_TICK_MS = 2000
 const TOPIC_TICK_MS = 10_000
+/** How long a line about the bridge that no channel took waits for its next try. */
+const SAY_AGAIN_MS = 60_000
 /** A card's change waits this long for more to ride on the same edit. */
 const SUB_DEBOUNCE_MS = 2_000
 /** Least time between two edits of one subagent card. */
@@ -755,7 +758,9 @@ export class Bridge {
     now: () => number = Date.now,
     tel: Telemetry = noTelemetry(),
     digest: DigestLog = new DigestLog(),
+    unsaid: UnsaidStore = new UnsaidStore(),
   ) {
+    this.unsaid = unsaid
     this.digestLog = digest
     this.tel = tel
     this.cfg = cfg
@@ -1207,6 +1212,7 @@ export class Bridge {
     this.digestTimer = undefined
     await this.store.flush()
     await this.digestLog.flush()
+    await this.unsaid.flush()
   }
 
   async onEvent(e: BridgeEvent): Promise<void> {
@@ -1383,7 +1389,10 @@ export class Bridge {
     }
     const st = this.router.state()
     const changed = st.away !== this.wasAway || st.reason !== this.wasWhy
-    if (!changed) return
+    if (!changed) {
+      if (now >= this.sayAgainAt) await this.sayKept()
+      return
+    }
     const was = this.wasAway
     this.wasAway = st.away
     this.wasWhy = st.reason
@@ -1404,10 +1413,8 @@ export class Bridge {
   }
 
   private async stateLine(): Promise<void> {
-    const kept = [...this.unsaid]
-    this.unsaid.clear()
-    await this.say(`📡 Routing on · ${this.router.why()}`)
-    for (const text of kept) await this.say(text)
+    await this.notice(`📡 Routing on · ${this.router.why()}`)
+    await this.sayKept()
   }
 
   /** What the buttons of the cards are and do now. */
@@ -1426,21 +1433,37 @@ export class Bridge {
     return this.buttons.fields
   }
 
-  /** What was to be said while the person was present, oldest first; the same text is kept once, at its last place. */
-  private unsaid = new Set<string>()
+  /** What is to be said and no channel took yet. */
+  private readonly unsaid: UnsaidStore
+  private saying: Promise<void> = Promise.resolve()
+  private sayAgainAt = 0
 
-  /** A line about the bridge itself, in General or the private chat; kept until the person is away. */
+  /** A line about the bridge itself, in General or the private chat; kept until the person is away and a channel took it. */
   async say(text: string): Promise<void> {
-    if (!this.router.away()) {
-      this.unsaid.delete(text)
-      this.unsaid.add(text)
-      return
+    if (!this.channels.some((c) => c.capabilities.inboundPrompt)) return
+    this.unsaid.add(text)
+    await this.sayKept()
+  }
+
+  /** One run at a time, so no line goes out twice. */
+  private sayKept(): Promise<void> {
+    const run = async () => {
+      for (const text of this.unsaid.list()) {
+        if (!this.router.away()) return
+        if (await this.notice(text)) this.unsaid.delete(text)
+        else this.sayAgainAt = this.now() + SAY_AGAIN_MS
+      }
     }
-    const kept = [...this.unsaid]
-    this.unsaid.clear()
-    for (const old of kept) await this.say(old)
+    return (this.saying = this.saying.then(run).catch((err) => {
+      this.sayAgainAt = this.now() + SAY_AGAIN_MS
+      log("notice_error", { message: (err as Error).message })
+    }))
+  }
+
+  /** False when no channel took it. */
+  private async notice(text: string): Promise<boolean> {
     const f = this.fmt("notice", { text })
-    await this.dispatch(
+    const { ok } = await this.dispatch(
       "notice",
       this.active().filter((c) => c.capabilities.inboundPrompt),
       (ch) => ({
@@ -1449,6 +1472,7 @@ export class Bridge {
       }),
       {},
     )
+    return Object.values(ok).some(Boolean)
   }
 
   /** What was held while present, one message per topic (one in all for channels without topics). */
