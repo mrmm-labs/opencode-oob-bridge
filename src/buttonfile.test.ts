@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, it } from "node:test"
@@ -25,6 +25,12 @@ const file = (label: string, more: object = {}) =>
     surfaces: { status_card: { rows: [["ship"]] } },
     ...more,
   })
+
+/** Replaces the file in one step, so the watcher never reads it half written. */
+const put = async (path: string, text: string) => {
+  await writeFile(path + ".new", text)
+  await rename(path + ".new", path)
+}
 
 async function rig(content?: string, dir?: string) {
   dir ??= await mkdtemp(join(tmpdir(), "oobb-buttons-"))
@@ -59,16 +65,16 @@ describe("the button settings file", () => {
   it("is applied after a change, and keeps the last good one when it breaks, saying so once", async () => {
     const r = await rig(file("One"))
     assert.equal(r.label(), "One")
-    await writeFile(r.path, file("Two"))
+    await put(r.path, file("Two"))
     await until(() => r.label() === "Two")
-    await writeFile(r.path, "{ broken")
+    await put(r.path, "{ broken")
     await until(() => r.w.line() !== undefined)
     const reads = r.told.length
     await sleep(80)
     assert.equal(r.told.length, reads, "one message for one broken content")
     assert.match(r.told.at(-1)!, /not applied.*last good ones stay/)
     assert.equal(r.label(), "Two")
-    await writeFile(r.path, file("Three"))
+    await put(r.path, file("Three"))
     await until(() => r.label() === "Three")
     assert.equal(r.w.line(), undefined)
     r.w.stop()
@@ -121,19 +127,18 @@ describe("the button settings file", () => {
 
   it("refuses what is not a regular file, or is too big, without reading it", async () => {
     const r = await rig(file("One"))
+    // a look at the moment of the change could open the pipe and never end
+    r.w.stop()
     await rm(r.path)
     await promisify(execFile)("mkfifo", [r.path])
-    await until(() => r.w.line() !== undefined)
-    assert.match(r.w.line()!, /not a regular file/)
-    r.w.stop()
     const again = await Promise.race([
       rig(undefined, r.dir),
       sleep(2000).then(() => assert.fail("the start waits on the pipe")),
     ])
+    assert.match(again.w.line()!, /not a regular file/)
     assert.equal(again.label(), "One")
-    await rm(r.path)
     // valid settings: only the size refuses them
-    await writeFile(r.path, file("Two") + " ".repeat(300 * 1024))
+    await put(r.path, file("Two") + " ".repeat(300 * 1024))
     await until(() => /256 KB/.test(again.w.line() ?? ""))
     assert.equal(again.label(), "One")
     again.w.stop()
@@ -142,13 +147,13 @@ describe("the button settings file", () => {
   it("names the actions that the new settings open to the group", async () => {
     const r = await rig(file("One"))
     assert.doesNotMatch(r.told[0]!, /group/)
-    await writeFile(
+    await put(
       r.path,
       file("One", { tap: { actions: { ship: "group", qa: "group" } } }),
     )
     await until(() => r.told.length === 2)
     assert.match(r.told[1]!, /Everyone in the group can now use: .*qa.*ship/)
-    await writeFile(
+    await put(
       r.path,
       file("New label", { tap: { actions: { ship: "group", qa: "group" } } }),
     )
@@ -198,7 +203,7 @@ describe("the button settings file", () => {
       ],
     ] as const) {
       const n = r.told.length
-      await writeFile(r.path, text)
+      await put(r.path, text)
       await until(() => r.told.length > n)
       assert.equal(
         r.told[n],
