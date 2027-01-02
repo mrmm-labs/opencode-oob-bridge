@@ -45,6 +45,8 @@ export const shouldCard = (o: {
 export function lastParagraph(text: string, max: number): string {
   const p =
     filterSecrets(text)
+      // code fence lines say nothing in a summary
+      .replace(/^[ \t]*(?:`{3,}[^`\n]*|~{3,}[^\n]*)$\n?/gm, "")
       .trim()
       .split(/\n\s*\n/)
       .at(-1)

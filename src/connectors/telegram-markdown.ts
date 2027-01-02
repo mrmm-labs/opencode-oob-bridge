@@ -99,8 +99,8 @@ export const NARROW = 26
 function cells(row: string): string[] {
   const out: string[] = []
   let cur = ""
-  // An escaped pipe, a code span (closed by as many backticks as opened it), other backticks, a pipe.
-  const parts = /\\\||(?<!`)(`+)(?!`)(?:.*?[^`])\1(?!`)|`+|\|/g
+  // An escaped backslash or pipe, a code span (closed by as many backticks as opened it), other backticks, a pipe.
+  const parts = /\\[\\|]|(?<!`)(`+)(?!`)(?:.*?[^`])\1(?!`)|`+|\|/g
   let at = 0
   const s = row.trim().replace(/^\|/, "")
   for (const m of s.matchAll(parts)) {
@@ -130,15 +130,28 @@ function startsTable(head: string, sep: string): boolean {
 /** A table grows by its longest line for each row: one past this many characters is left as text. */
 const TABLE_MAX = 1_000_000
 
-/** The line after the last row of the table that starts at `from`, or 0 when none does. */
-function tableEnd(lines: string[], from: number): number {
-  if (from + 1 >= lines.length || !startsTable(lines[from], lines[from + 1]))
-    return 0
+/** A longer text keeps its tables as they are: it could not be sent whole anyway. */
+const TEXT_MAX = 100_000
+
+/** Markdown reads a line indented this far as code. */
+const INDENTED = /^(?: {4}| {0,3}\t)/
+
+/** The table that starts at `from`: the line after its last row, and whether it is too big to rewrite. */
+function tableAt(
+  lines: string[],
+  from: number,
+): { end: number; big: boolean } | undefined {
+  if (
+    from + 1 >= lines.length ||
+    INDENTED.test(lines[from]) ||
+    !startsTable(lines[from], lines[from + 1])
+  )
+    return
   let j = from + 2
   let longest = lines[from].length
   while (j < lines.length && lines[j].trim() && lines[j].includes("|"))
     longest = Math.max(longest, lines[j++].length)
-  return (j - from) * longest > TABLE_MAX ? 0 : j
+  return { end: j, big: (j - from) * longest > TABLE_MAX }
 }
 
 /** Cuts the tables out of a run of text lines. */
@@ -150,18 +163,27 @@ function carve(lines: string[]): Block[] {
     text = []
   }
   for (let i = 0; i < lines.length; i++) {
-    const j = tableEnd(lines, i)
-    if (j) {
+    const t = tableAt(lines, i)
+    if (!t) {
+      text.push(lines[i])
+      continue
+    }
+    const rows = lines.slice(i, t.end)
+    if (t.big) for (const row of rows) text.push(row)
+    else {
       flush()
-      out.push({ code: false, lang: "", lines: lines.slice(i, j), table: true })
-      i = j - 1
-    } else text.push(lines[i])
+      out.push({ code: false, lang: "", lines: rows, table: true })
+    }
+    i = t.end - 1
   }
   flush()
   return out
 }
 
-/** A cell without its markdown, for the monospace grid. */
+/** A cell with more markdown than this is too wide for the grid. */
+const CELL_MAX = 200
+
+/** A cell without its markdown, for the monospace grid. Slow on a long one: see CELL_MAX. */
 const plain = (s: string): string =>
   s
     .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, "$1")
@@ -203,6 +225,8 @@ function readTable(lines: string[]): Table {
   const fill = (r: string[]) => Array.from({ length: n }, (_, i) => r[i] ?? "")
   const head = fill(cells(lines[0]))
   const rows = body.map(fill)
+  if ([head, ...rows].some((r) => r.some((c) => c.length > CELL_MAX)))
+    return { head, rows }
   const aligns = fill(cells(lines[1])).map((c) =>
     c.startsWith(":") && c.endsWith(":") ? "c" : c.endsWith(":") ? "r" : "l",
   )
@@ -269,7 +293,7 @@ function tableText(lines: string[]): string | undefined {
   const s = rowBlocks(
     t,
     (c) => c,
-    (c) => (/[*`[\]]/.test(c) ? c : `**${c}**`),
+    (c) => (/[*`[\]]|\\$/.test(c) ? c : `**${c}**`),
   )
   return /^\s*(\||`{3}|~{3}|#{1,6}\s)/m.test(s) ? undefined : s
 }
@@ -280,20 +304,23 @@ function tableText(lines: string[]): string | undefined {
  * left out until it is whole.
  */
 export function phoneTables(md: string, open = false): string {
+  if (md.length > TEXT_MAX) return md
   const lines = md.split("\n")
   const out: string[] = []
   let mark = ""
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
-    const end = mark || f ? 0 : tableEnd(lines, i)
+    const table = mark || f ? undefined : tableAt(lines, i)
     if (mark) {
       if (f?.[1].startsWith(mark) && !f[2].trim()) mark = ""
     } else if (f) mark = f[1]
-    else if (end) {
+    else if (table) {
+      const { end, big } = table
       if (open && end === lines.length) break
-      const text = tableText(lines.slice(i, end))
-      if (text === undefined) out.push(...lines.slice(i, end))
+      const rows = lines.slice(i, end)
+      const text = big ? undefined : tableText(rows)
+      if (text === undefined) for (const row of rows) out.push(row)
       else {
         if (out.at(-1)?.trim()) out.push("")
         out.push(text)
@@ -303,6 +330,7 @@ export function phoneTables(md: string, open = false): string {
       continue
     } else if (
       open &&
+      !INDENTED.test(line) &&
       line.trim().startsWith("|") &&
       (i === lines.length - 1 ||
         (i === lines.length - 2 && /^[\s|:-]*$/.test(lines[i + 1])))

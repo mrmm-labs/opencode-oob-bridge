@@ -340,10 +340,64 @@ describe("phoneTables", () => {
 
   it("leaves a table alone that would grow without bound", () => {
     for (const s of [
-      `| ${"h".repeat(40_000)} | b |\n|---|---|\n${"| 1 | 2 |\n".repeat(6000)}`,
-      `| a |\n|---|\n|${" 1 |".repeat(10_000)}\n${"| 1 |\n".repeat(6000)}`,
+      `| ${"h".repeat(30_000)} | b |\n|---|---|\n${"| 1 | 2 |\n".repeat(6000)}`,
+      `| a |\n|---|\n|${" 1 |".repeat(8_000)}\n${"| 1 |\n".repeat(6000)}`,
     ])
       assert.ok(phoneTables(s) === s)
+  })
+
+  it("leaves a table indented by four spaces as the code it is", () => {
+    for (const pad of ["    ", "\t"]) {
+      const s = sizes.replace(/^/gm, pad)
+      assert.equal(
+        phoneTables(`Run:\n\n${s}\n\nDone.`),
+        `Run:\n\n${s}\n\nDone.`,
+      )
+      assert.equal(phoneTables(`Run:\n\n${s}`, true), `Run:\n\n${s}`)
+    }
+  })
+
+  it("keeps a cell that ends in a backslash apart from the next, and out of bold", () => {
+    const wide = "a value that is too wide for a grid"
+    assert.equal(
+      phoneTables(
+        `| dir | use |\n|---|---|\n| C:\\ | ${wide} |\n|D:\\\\|${wide}|`,
+      ),
+      `dir:\n\nC:\\\nuse: ${wide}\n\nD:\\\\\nuse: ${wide}`,
+    )
+  })
+
+  it("takes any number of rows without a stack overflow", () => {
+    const rows = (n: number) => `|a|\n|-|\n|\`\`\`|\n${"|1|\n".repeat(n)}`
+    for (const n of [24_000, 130_000])
+      assert.ok(phoneTables(rows(n)) === rows(n), `${n} rows`)
+    assert.ok(markdownToHtml(rows(130_000)).includes("\n1\n"))
+  })
+
+  it("is fast on input made to be slow", () => {
+    const took = (name: string, f: () => unknown) => {
+      const from = performance.now()
+      f()
+      const ms = performance.now() - from
+      assert.ok(ms < 1000, `${name}: ${Math.round(ms)} ms`)
+    }
+    const starts = (rows: number, long: number) =>
+      `${"|-|\n".repeat(rows)}|${"x".repeat(long)}|`
+    took("separators, 161 KB", () => phoneTables(starts(15_000, 100_000)))
+    took("separators, 99 KB", () => phoneTables(starts(20_000, 19_000)))
+    took("separators, as HTML", () => markdownToHtml(starts(15_000, 100_000)))
+    for (const bit of ["[", "[a](", "**a ", "`` ` ", "__a ", "_a ", "~~a "])
+      for (const size of [99_000, 101_000])
+        took(`a cell of ${bit} ${size}`, () =>
+          phoneTables(`|a|\n|-|\n|${bit.repeat(size / bit.length)}|`),
+        )
+    took("many cells", () =>
+      phoneTables(
+        `${"|a".repeat(300)}|\n${"|-".repeat(300)}|\n${"|1|\n".repeat(1400)}`.repeat(
+          14,
+        ),
+      ),
+    )
   })
 
   it("loses no cell and keeps every limit, for any table", () => {

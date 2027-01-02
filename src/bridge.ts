@@ -550,10 +550,15 @@ const PARTIAL_MAX = 3000
 /** The schema's bound of `turn.text`, in characters (code points, as the core counts them). */
 export const TURN_MAX = 100_000
 
-/** A reply with its tables made readable on a phone, unless that makes it too long to be sent whole. */
-const forPhone = (text: string) => {
-  const t = phoneTables(text)
-  return t.length > TURN_MAX ? text : t
+/** A reply with its tables made readable on a phone, or as it is when that fails or makes it too long to be sent whole. */
+const forPhone = (text: string, open = false) => {
+  try {
+    const t = phoneTables(text, open)
+    return t.length > TURN_MAX ? text : t
+  } catch (err) {
+    log("table_error", { message: (err as Error).message })
+    return text
+  }
 }
 
 const oneMessage = (text: string) => {
@@ -3478,12 +3483,10 @@ export class Bridge {
       if (this.partials.get(root) !== st || !this.chat.has(root)) return
       // The core alone decides away; only an excluded session stays silent.
       if (excluded || !buf?.msg || !text) return
-      const shown = phoneTables(
-        redact(text, this.cfg.chat.redact),
-        true,
-      ).trimEnd()
-      if (!shown) return
+      const shown = forPhone(redact(text, this.cfg.chat.redact), true).trimEnd()
+      // Also when all of it is held back: a turn that fails now still sends it.
       st.msg = buf.msg
+      if (!shown) return
       void this.turnSink!({
         session: root,
         turn: buf.msg,
