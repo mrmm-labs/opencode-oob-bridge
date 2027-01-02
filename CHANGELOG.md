@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.60.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.59.0...v0.60.0) (2027-01-02)
+
+
+### Features
+
+* **sb:** mark open sessions and tidy the topics of direct mode ([#276](https://github.com/mrmm-labs/opencode-oob-bridge/issues/276)) ([c2c638f](https://github.com/mrmm-labs/opencode-oob-bridge/commit/c2c638fc10e774c8a9b2bd06be957e10734fc941))
+* **sb:** questions, steering, held messages and failures as in direct ([#284](https://github.com/mrmm-labs/opencode-oob-bridge/issues/284)) ([a8a6e0b](https://github.com/mrmm-labs/opencode-oob-bridge/commit/a8a6e0b53f0f3751ae8df7147c2cdad785714efd))
+* **sb:** transcribe voice notes with a local program ([bc51c81](https://github.com/mrmm-labs/opencode-oob-bridge/commit/bc51c813cc7a95d0448a5b8464c044de5188ce63))
+* **sb:** transcribe voice notes with a local program ([b736ae4](https://github.com/mrmm-labs/opencode-oob-bridge/commit/b736ae4ebfa065a28b2728ba72de2f70b1e98a0f))
+* **telegram:** buttons that ask first, and a command list from the file ([62e7643](https://github.com/mrmm-labs/opencode-oob-bridge/commit/62e7643190b08919d14abd5bd232df5bf7a09e91))
+* **telegram:** buttons that ask first, and a command list from the file ([ca7bd52](https://github.com/mrmm-labs/opencode-oob-bridge/commit/ca7bd52dd0cf74a3b64f907fb97c3f590c8e6466))
+* **telegram:** card buttons and lines from a settings file ([b31801d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/b31801d621a9e8dd0b3efc562a027cf3aab89d84))
+* **telegram:** card buttons and lines from a settings file ([c1bb896](https://github.com/mrmm-labs/opencode-oob-bridge/commit/c1bb8962e6f9e72615b9b30be30cf2594b59c4f4))
+
+
+### Bug Fixes
+
+* **bridge:** keep a line about the settings until it is sent ([#303](https://github.com/mrmm-labs/opencode-oob-bridge/issues/303)) ([9830eba](https://github.com/mrmm-labs/opencode-oob-bridge/commit/9830ebacd34333e5d34dff233595b6c49fb7ef32))
+* **chat:** tables are readable on a phone ([#301](https://github.com/mrmm-labs/opencode-oob-bridge/issues/301)) ([9de3a63](https://github.com/mrmm-labs/opencode-oob-bridge/commit/9de3a637c1123182eb9a087aee152899147b4e1d))
+* **sb:** page long menus and list each model once ([#286](https://github.com/mrmm-labs/opencode-oob-bridge/issues/286)) ([e166ef2](https://github.com/mrmm-labs/opencode-oob-bridge/commit/e166ef29be2c30e7ac1869abfb12a39246fed759))
+* **sb:** settle the card of a held message in place ([#294](https://github.com/mrmm-labs/opencode-oob-bridge/issues/294)) ([8c439a5](https://github.com/mrmm-labs/opencode-oob-bridge/commit/8c439a5c8d93eb752013aad3e9b2c8d3f07c0939))
+* **telegram:** give interrupt one name, and name the commands that new settings open ([#297](https://github.com/mrmm-labs/opencode-oob-bridge/issues/297)) ([0ee95a1](https://github.com/mrmm-labs/opencode-oob-bridge/commit/0ee95a1efeefd716615b85a49854c8284591307c))
+* **telegram:** harden the button settings after review ([59d04e8](https://github.com/mrmm-labs/opencode-oob-bridge/commit/59d04e85b585a907876bf52d0a66b526eec61ca3))
+* **telegram:** tell every change of the button settings, and take digits in added commands ([#298](https://github.com/mrmm-labs/opencode-oob-bridge/issues/298)) ([e20e05b](https://github.com/mrmm-labs/opencode-oob-bridge/commit/e20e05b8b82f8701114a9970dafa47fac3c15b59))
+* tell a permission only when it still waits after 15 seconds ([#293](https://github.com/mrmm-labs/opencode-oob-bridge/issues/293)) ([47b080d](https://github.com/mrmm-labs/opencode-oob-bridge/commit/47b080d198213f65b65195980a0205299641b25d))
+
 ## [0.59.0](https://github.com/mrmm-labs/opencode-oob-bridge/compare/v0.58.0...v0.59.0) (2026-12-26)
 
 
