@@ -44,6 +44,7 @@ import { watchLock } from "./screenlock.ts"
 import { definition, type FormRelay } from "./rpc.ts"
 import { Router } from "./routing.ts"
 import { OvernightStore } from "./overnight.ts"
+import { UnsaidStore } from "./unsaid.ts"
 import { SettingsStore } from "./settings.ts"
 import { isObject, sleep, TimedOut, withTimeout } from "./util.ts"
 import { startWatchdog } from "./watchdog.ts"
@@ -609,6 +610,8 @@ async function boot(
   )
   const digest = new DigestLog(join(dir, "digest.jsonl"))
   await digest.load()
+  const unsaid = new UnsaidStore(join(dir, "notices.json"))
+  await unsaid.load()
   const bridge = new Bridge(
     cfg,
     host,
@@ -618,6 +621,7 @@ async function boot(
     Date.now,
     tel,
     digest,
+    unsaid,
   )
   const db = join(dirname(dir), "opencode.db")
   const probe = await access(db).then(

@@ -385,6 +385,7 @@ export class BridgeReader { async stop() {} }
     )
     const path = join(dir, "oob-buttons.jsonc")
     await writeFile(path, '{"version":1}')
+    await writeFile(join(dir, "notices.json"), '["kept by the last run"]')
     const server = fakeServer()
     timings.buttonsMs = 20
     try {
@@ -401,6 +402,7 @@ export class BridgeReader { async stop() {} }
         tg.waitFor(() =>
           tg.of("sendMessage").find((c) => re.test(String(c.body.text))),
         )
+      await said(/kept by the last run/)
       await said(/New button settings are in use/)
       await writeFile(path, '{"version":1,"surprise":true}')
       await said(/not applied: .*surprise/)

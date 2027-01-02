@@ -672,7 +672,7 @@ When a turn of a mirrored session ends and it changed a file, or ran at least `t
 
 ### Buttons on the cards
 
-The buttons of the status card and of the turn card, and the lines of the status card, can be changed with a file `oob-buttons.jsonc` beside the config file. Without it the cards have the buttons described above. The file is read again every 10 seconds: no restart is needed.
+The buttons of the status card and of the turn card, and the lines of the status card, can be changed with a file `oob-buttons.jsonc` beside the config file. Without it the cards have the buttons described above. The file is read again every 10 seconds: no restart is needed. What the bridge says about a change waits while you are at the Mac, and is tried again when it could not be sent, also after a restart.
 
 ```jsonc
 {
