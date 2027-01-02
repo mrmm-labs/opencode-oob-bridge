@@ -104,6 +104,7 @@ import {
   formatDuration,
   sleep,
   truncate,
+  withTimeout,
 } from "./util.ts"
 import type { Gate } from "./approvals/service.ts"
 
@@ -453,6 +454,8 @@ const PRESENCE_TICK_MS = 2000
 const TOPIC_TICK_MS = 10_000
 /** How long a line about the bridge that no channel took waits for its next try. */
 const SAY_AGAIN_MS = 60_000
+/** How long a stop waits for such a line that is being sent. */
+const SAY_STOP_MS = 3000
 /** A card's change waits this long for more to ride on the same edit. */
 const SUB_DEBOUNCE_MS = 2_000
 /** Least time between two edits of one subagent card. */
@@ -1186,6 +1189,7 @@ export class Bridge {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true
     clearInterval(this.presenceTimer)
     this.presenceTimer = undefined
     clearInterval(this.topicTimer)
@@ -1212,7 +1216,9 @@ export class Bridge {
     this.digestTimer = undefined
     await this.store.flush()
     await this.digestLog.flush()
-    await this.unsaid.flush()
+    if (this.saying)
+      await withTimeout(this.saying, SAY_STOP_MS, "notice").catch(() => {})
+    await this.unsaid.close()
   }
 
   async onEvent(e: BridgeEvent): Promise<void> {
@@ -1435,8 +1441,9 @@ export class Bridge {
 
   /** What is to be said and no channel took yet. */
   private readonly unsaid: UnsaidStore
-  private saying: Promise<void> = Promise.resolve()
+  private saying: Promise<void> | undefined
   private sayAgainAt = 0
+  private stopping = false
 
   /** A line about the bridge itself, in General or the private chat; kept until the person is away and a channel took it. */
   async say(text: string): Promise<void> {
@@ -1445,19 +1452,26 @@ export class Bridge {
     await this.sayKept()
   }
 
-  /** One run at a time, so no line goes out twice. */
+  /** One run at a time, so no line goes out twice; what is said meanwhile goes with it. */
   private sayKept(): Promise<void> {
-    const run = async () => {
-      for (const text of this.unsaid.list()) {
-        if (!this.router.away()) return
-        if (await this.notice(text)) this.unsaid.delete(text)
-        else this.sayAgainAt = this.now() + SAY_AGAIN_MS
-      }
-    }
-    return (this.saying = this.saying.then(run).catch((err) => {
-      this.sayAgainAt = this.now() + SAY_AGAIN_MS
-      log("notice_error", { message: (err as Error).message })
+    return (this.saying ??= this.sayAll().finally(() => {
+      this.saying = undefined
     }))
+  }
+
+  /** Oldest first, up to the first that no channel takes. */
+  private async sayAll(): Promise<void> {
+    try {
+      for (;;) {
+        const [text] = this.unsaid.list()
+        if (text === undefined || this.stopping || !this.router.away()) return
+        if (!(await this.notice(text))) break
+        this.unsaid.delete(text)
+      }
+    } catch (err) {
+      log("notice_error", { message: (err as Error).message })
+    }
+    this.sayAgainAt = this.now() + SAY_AGAIN_MS
   }
 
   /** False when no channel took it. */

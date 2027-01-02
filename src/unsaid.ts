@@ -1,7 +1,7 @@
 /**
  * Lines about the bridge itself that no channel has taken yet, kept on disk so a restart does not lose them. Each change
- * rewrites the file (0600, renamed into place). At-least-once: a process killed between a send and the save says that
- * line again.
+ * rewrites the file (0600, renamed into place). At-least-once: a line is said again when the process was killed between the
+ * send and the save, or when its send took longer than a stop waits.
  */
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
@@ -14,6 +14,7 @@ export class UnsaidStore {
   private readonly file?: string
   private readonly lines = new Set<string>()
   private chain: Promise<void> = Promise.resolve()
+  private closed = false
 
   constructor(file?: string) {
     this.file = file
@@ -57,9 +58,15 @@ export class UnsaidStore {
     return this.chain
   }
 
+  /** As flush; later changes are not written, as the file then belongs to the next run. */
+  close(): Promise<void> {
+    this.closed = true
+    return this.chain
+  }
+
   private save(): void {
     const file = this.file
-    if (!file) return
+    if (!file || this.closed) return
     this.chain = this.chain.then(async () => {
       try {
         await mkdir(dirname(file), { recursive: true })
