@@ -295,6 +295,8 @@ describe("turn card: buttons", () => {
     tap(r, "ctl:update")
     const a = await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
     assert.match(a.body.text, /⏳ Update sent to /)
+    // the tap is answered before the session has the instruction
+    await r.tg.waitFor(() => r.state.prompts[0])
     assert.equal(r.state.prompts.length, 1)
     assert.match(r.state.prompts[0], /^Give a short progress update now:/)
     await r.done()
@@ -309,6 +311,8 @@ describe("turn card: buttons", () => {
     tap(r, "ctl:qa")
     const a = await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
     assert.match(a.body.text, /⏳ QA sent to /)
+    // the tap is answered before the session has the instruction
+    await r.tg.waitFor(() => r.state.prompts[0])
     assert.equal(r.state.prompts.length, 1)
     assert.match(
       r.state.prompts[0],
