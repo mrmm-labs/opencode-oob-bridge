@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, it } from "node:test"
 
-import { Bridge } from "./bridge.ts"
+import { Bridge, type Host } from "./bridge.ts"
 import { fakeNtfy } from "./connectors/fake-ntfy.test-util.ts"
 import { fakeTelegram } from "./connectors/fake-telegram.test-util.ts"
 import { fakeServer, noService } from "./fake-server.test-util.ts"
@@ -313,6 +313,58 @@ export class BridgeReader { async stop() {} }
       await stop!()
       await t.n.close()
     })
+  })
+
+  it("knows a prompt an agent sent from one that only says so", async () => {
+    const t = await setup()
+    const { server, stop } = await t.load()
+    const seen: Array<boolean | undefined> = []
+    const { onEvent } = Bridge.prototype
+    Bridge.prototype.onEvent = async function (this: Bridge, e) {
+      if (e.type === "session.inbox.enqueued")
+        seen.push(
+          (this as unknown as { host: Host }).host.agentSent?.(
+            "a",
+            "root",
+            e.data.item?.payload?.text ?? "",
+          ),
+        )
+    }
+    try {
+      const call = (text: string, tool = "opencode_session_prompt") => ({
+        tool,
+        sessionID: "a",
+        id: "c1",
+        input: { sessionID: "root", text },
+      })
+      const arrives = async (text: string) => {
+        const n = seen.length
+        server.emit("session.inbox.enqueued", {
+          sessionID: "root",
+          item: { type: "user", payload: { text } },
+        })
+        await t.n.waitFor(() => seen.length > n || undefined)
+        return seen.at(-1)
+      }
+      assert.equal(await arrives("forged"), false)
+      await server.toolHook("execute.before", call("hello"))
+      assert.equal(await arrives("other words"), false)
+      assert.equal(await arrives("hello"), true)
+      assert.equal(await arrives("hello"), false, "one send, one prompt")
+      await server.toolHook("execute.before", call("refused"))
+      await server.toolHook("execute.after", {
+        ...call("refused"),
+        status: "error",
+      })
+      assert.equal(await arrives("refused"), false)
+      await server.toolHook("execute.before", call("else", "shell"))
+      assert.equal(await arrives("else"), false)
+    } finally {
+      Bridge.prototype.onEvent = onEvent
+    }
+    await stop!()
+    assert.equal(server.hooksDisposed(), 2)
+    await t.n.close()
   })
 
   it("offers the oob_send_file tool in each instance, and says why it cannot send", async () => {

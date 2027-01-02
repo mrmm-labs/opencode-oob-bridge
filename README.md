@@ -543,13 +543,23 @@ How it behaves:
   message with its header. With `transport: "sb"` the same is done before the text is published, and
   a table still being written is shown once it is whole.
 - **How the text streams** depends on the chat. In a group (and any topic of it) it is the edited message above, kept inside Telegram's limits: a 429 pauses edits for as long as it asks and doubles the gap up to 8 seconds (halved again after 30 quiet seconds), updates during a pause are merged so only the newest text is sent, and at most `chat.streamBudget` edits go out a minute (default 30). In a **private chat**, with `draft: true` on the Telegram channel (off by default until it has been checked against a live bot), the bot uses Telegram's native draft preview (`sendMessageDraft`): one draft per reply with the whole text so far, sent again every 20 seconds while the model is silent, and replaced by the final message. A refused draft switches that chat to edits for ten minutes and is logged. Both paths show the same text: redaction, secret masking, Markdown to HTML and splitting happen first. Text already shown is never rewritten or deleted: when the assistant starts a new step, what was shown stays as its own message, and the final reply edits a streamed message in place only when it extends it (otherwise it is a new message). A final reply that fails is tried again after 20 seconds, 1, 5 and 15 minutes (once if Telegram itself refused it). If you are at the computer when a retry of a failed reply is due, the reply is held until you are away; one whose very first send was muted is tried once more and dropped. Held replies, and those a restart found, go out oldest first, marked `⏳ Delayed reply from <time>`, ahead of newer replies of the same session; more than three go as one message with every full text attached. Each reply is written to `telegram-replies.json` in the data directory before its first try (mode 0600, at most 50, 1 MiB and 24 hours, then dropped and logged). Delivery is at-least-once: a bridge killed during a send, or before the file was updated, sends that message or summary again. The buttons of a question still survive a bridge restart: the form starts again from its first question and says so.
-- **The topic says where each thing came from.** A prompt typed at the Mac is posted as its own
-  short message, `🖥 You at the Mac: …` (silent, cut at 500 characters, redacted like replies), when
-  the session is mirrored and `chat.mirror` is not `remote-only`. A prompt that came from Telegram
-  is never echoed back. With `transport: "sb"` it goes out as a line in the session's topic, only with chat on.
+- **The topic says where each thing came from.** A prompt that did not come from the chat is
+  posted as its own short message (silent, cut at 500 characters, redacted like replies), when the
+  session is mirrored and `chat.mirror` is not `remote-only`. Its first words say who sent it:
+  - `🤖 Agent · <session title> · this Mac · through OpenCode: …`: OpenCode was seen carrying out that
+    agent's send, with the same sender, target and text.
+  - `❔ Says it is: Agent · …`: only the prompt's own metadata says so, and any program on the Mac can
+    write that. A plugin or gateway names its sender with `metadata.sender`:
+    `{ "name": "…", "place": "…", "channel": "…" }`, on a user or a synthetic message.
+  - `🖥 At this Mac · sender not proven: …`: nothing names the sender. What you type at the Mac
+    looks like this too, because OpenCode does not say who typed it.
+
+  Every further line of such a prompt starts with `│`, so its text cannot pass for another message. The
+  title of a session that `chat.deny` blocks is not shown. A prompt that came from Telegram is never echoed back. With `transport: "sb"` it goes out as a line in the session's topic, only with chat on.
   A question or permission answered at the Mac is edited to
   `✅ Answered at the Mac: <choice>`, one answered in Telegram to `✅ Answered in Telegram: <choice>`,
   buttons removed. The turn card ends with `🖥 Mac` or `📱 Telegram`, the origin of the turn's prompt.
+
 - **`redact` applies** to what is posted, and known secret shapes are masked.
 
 ```jsonc

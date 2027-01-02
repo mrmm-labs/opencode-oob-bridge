@@ -55,6 +55,8 @@ export function fakeServer(
     ): Promise<{ content?: string; metadata?: Record<string, unknown> }>
   }> = []
   let toolsDisposed = 0
+  let hooksDisposed = 0
+  const toolHooks: Array<[string, (e: unknown) => unknown]> = []
   const opts = { resume: true }
   /** Sessions the host never answers `get` for. */
   const hang = new Set<string>()
@@ -90,6 +92,10 @@ export function fakeServer(
       transform: async (fn: (e: { add(t: never): void }) => void) => {
         fn({ add: (t) => void agentTools.push(t as never) })
         return { dispose: async () => void toolsDisposed++ }
+      },
+      hook: async (name: string, fn: (e: unknown) => unknown) => {
+        toolHooks.push([name, fn])
+        return { dispose: async () => void hooksDisposed++ }
       },
     },
     agent: { list: async () => ({ data: [] }) },
@@ -157,6 +163,11 @@ export function fakeServer(
     },
     agentTools,
     toolsDisposed: () => toolsDisposed,
+    hooksDisposed: () => hooksDisposed,
+    /** What the host does before and after each tool call of an agent. */
+    async toolHook(name: string, e: unknown) {
+      for (const [n, fn] of toolHooks) if (n === name) await fn(e)
+    },
     registrations: () => registrations,
     disposed: () => disposed,
   }

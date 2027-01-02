@@ -382,7 +382,9 @@ describe("bridge: a prompt typed at the Mac under sb", () => {
       item: { type: "user", payload: { text } },
     })
   const lines = (r: Rig) =>
-    r.notices().filter((t) => t.startsWith("🖥 You at the Mac: "))
+    r
+      .notices()
+      .filter((t) => t.startsWith("🖥 At this Mac · sender not proven: "))
 
   it("shows it in the session's topic, away or here", async () => {
     const r = await rig()
@@ -390,8 +392,8 @@ describe("bridge: a prompt typed at the Mac under sb", () => {
     r.router.setAfk("off", Infinity)
     await typed(r, "and the linter")
     assert.deepEqual(lines(r), [
-      "🖥 You at the Mac: run the tests",
-      "🖥 You at the Mac: and the linter",
+      "🖥 At this Mac · sender not proven: run the tests",
+      "🖥 At this Mac · sender not proven: and the linter",
     ])
   })
 
@@ -429,9 +431,15 @@ describe("bridge: a prompt typed at the Mac under sb", () => {
     assert.match(long!, /…$/)
     assert.ok(long!.length <= 1000)
     await typed(r, "z".repeat(501))
-    assert.equal(lines(r)[1], "🖥 You at the Mac: " + "z".repeat(499) + "…")
+    assert.equal(
+      lines(r)[1],
+      "🖥 At this Mac · sender not proven: " + "z".repeat(499) + "…",
+    )
     await typed(r, "z".repeat(500))
-    assert.equal(lines(r)[2], "🖥 You at the Mac: " + "z".repeat(500))
+    assert.equal(
+      lines(r)[2],
+      "🖥 At this Mac · sender not proven: " + "z".repeat(500),
+    )
     const title = await rig({ chat: { redact: "title" } })
     await typed(title, "private words")
     assert.equal(lines(title).length, 1)
