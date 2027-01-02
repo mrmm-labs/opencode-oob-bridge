@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import { describe, it, mock } from "node:test"
 
 import {
   Bridge,
@@ -163,6 +163,43 @@ describe("sb streams and attaches long replies", () => {
     await r.ev("session.execution.started")
     await r.delta("Hi")
     assert.deepEqual(r.out, [])
+    await r.bridge.stop()
+  })
+  it("rewrites tables for a phone, and holds one back until it is whole", async () => {
+    const r = await rig({ stream: true })
+    const head =
+      "| Lines changed | Week of 14 Dec | Week of 21 Dec |\n|---|---|---|\n"
+    const row = "| up to 30 | 8 min | 15 min |"
+    const shown =
+      "Lines changed:\n\n**up to 30**\nWeek of 14 Dec: 8 min\nWeek of 21 Dec: 15 min"
+    await r.ev("session.execution.started")
+    await r.delta(head.slice(0, 20))
+    assert.deepEqual(said(r.out), [], "nothing to show yet")
+    r.state.now += 2000
+    await r.delta(head.slice(20) + row)
+    assert.deepEqual(said(r.out), [])
+    r.state.now += 2000
+    await r.delta("\n\nDone.")
+    assert.deepEqual(said(r.out), [
+      { turn: "m1", text: `${shown}\n\nDone.`, final: false },
+    ])
+    await r.delta("Next", "m2")
+    assert.equal(r.out[1].text, `${shown}\n\nDone.`)
+    await r.bridge.stop()
+
+    const whole = await rig()
+    await whole.turn({ text: head + row, ms: 60_000 })
+    const last = whole.out.at(-1)!
+    assert.equal(last.text, shown)
+    assert.ok(!last.card?.summary?.includes("|"), last.card?.summary)
+    await whole.bridge.stop()
+  })
+
+  it("sends a table as it was when its blocks would pass what a turn can carry", async () => {
+    const r = await rig()
+    const text = `| ${"h".repeat(500)} | ${"g".repeat(500)} |\n|---|---|\n${"| 1 | 2 |\n".repeat(900)}`
+    await r.turn({ text })
+    assert.equal(r.out.at(-1)!.text, text.trim())
     await r.bridge.stop()
   })
 })
@@ -446,4 +483,53 @@ describe("sb quiet hours", () => {
 
   it("sends no mark to a core that would refuse it", async () =>
     assert.deepEqual(await sent("2026-12-29T03:00:00+01:00", []), loud))
+  it("sends the text as it was when the rewrite of a table throws", async () => {
+    const table = "| Boom | b |\n|---|---|\n| 1 | 2 |"
+    const real = String.prototype.matchAll
+    const broken = mock.method(
+      String.prototype,
+      "matchAll",
+      function (this: string, re: RegExp) {
+        if (String(this) === " Boom | b |") throw new RangeError("too much")
+        return real.call(this, re)
+      },
+    )
+    try {
+      const r = await rig({ stream: true })
+      await r.ev("session.execution.started")
+      await r.delta(table + "\n\nDone.")
+      assert.equal(r.out[0]?.text, table + "\n\nDone.")
+      await r.bridge.stop()
+
+      const whole = await rig()
+      await whole.turn({ text: table, ms: 60_000 })
+      assert.equal(whole.out.at(-1)?.text, table)
+      assert.ok(whole.out.at(-1)?.card)
+      await whole.bridge.stop()
+      assert.ok(broken.mock.callCount() > 0)
+    } finally {
+      broken.mock.restore()
+    }
+  })
+
+  it("sends the text of a turn that fails while only a table was written", async () => {
+    const r = await rig({ stream: true })
+    await r.ev("session.execution.started")
+    await r.delta("| a | b |\n|---|---|\n| 1 | 2 |")
+    assert.deepEqual(said(r.out), [])
+    await r.ev("session.execution.failed")
+    await sleep(5)
+    assert.match(r.out.at(-1)?.text ?? "", /^```\na {2}b\n/)
+    await r.bridge.stop()
+  })
+
+  it("keeps the code fence lines out of the card's summary", async () => {
+    const r = await rig()
+    await r.turn({
+      text: "See:\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+      ms: 60_000,
+    })
+    assert.equal(r.out.at(-1)?.card?.summary, "a  b\n─  ─\n1  2")
+    await r.bridge.stop()
+  })
 })

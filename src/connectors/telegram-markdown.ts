@@ -93,40 +93,66 @@ type Block = {
 }
 
 /** Widest a table can be, in monospace characters, to stay a `<pre>` grid. */
-export const NARROW = 40
+export const NARROW = 26
 
 /** The cells of a table row; a pipe in a code span or after a backslash belongs to the cell. */
 function cells(row: string): string[] {
   const out: string[] = []
   let cur = ""
-  let code = false
+  // An escaped backslash or pipe, a code span (closed by as many backticks as opened it), other backticks, a pipe.
+  const parts = /\\[\\|]|(?<!`)(`+)(?!`)(?:.*?[^`])\1(?!`)|`+|\|/g
+  let at = 0
   const s = row.trim().replace(/^\|/, "")
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]
-    if (c === "\\" && s[i + 1] === "|") {
-      cur += "|"
-      i++
-    } else if (c === "`") {
-      code = !code
-      cur += c
-    } else if (c === "|" && !code) {
+  for (const m of s.matchAll(parts)) {
+    cur += s.slice(at, m.index)
+    at = m.index + m[0].length
+    if (m[0] === "|") {
       out.push(cur.trim())
       cur = ""
-    } else cur += c
+    } else cur += m[0].replaceAll("\\|", "|")
   }
+  cur += s.slice(at)
   // A trailing pipe closes the last cell; without one the last cell is still open.
   if (cur.trim() || !/\|\s*$/.test(row)) out.push(cur.trim())
   return out
 }
 
-const SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
-
 /** Whether `head` and `sep` start a GFM table. */
-const startsTable = (head: string, sep: string): boolean =>
-  head.includes("|") &&
-  sep.includes("|") &&
-  SEPARATOR.test(sep) &&
-  cells(head).length === cells(sep).length
+function startsTable(head: string, sep: string): boolean {
+  if (!head.includes("|") || !sep.includes("|")) return false
+  const marks = cells(sep)
+  return (
+    marks.every((c) => /^:?-+:?$/.test(c)) &&
+    cells(head).length === marks.length
+  )
+}
+
+/** A table grows by its longest line for each row: one past this many characters is left as text. */
+const TABLE_MAX = 1_000_000
+
+/** A longer text keeps its tables as they are: it could not be sent whole anyway. */
+const TEXT_MAX = 100_000
+
+/** Markdown reads a line indented this far as code. */
+const INDENTED = /^(?: {4}| {0,3}\t)/
+
+/** The table that starts at `from`: the line after its last row, and whether it is too big to rewrite. */
+function tableAt(
+  lines: string[],
+  from: number,
+): { end: number; big: boolean } | undefined {
+  if (
+    from + 1 >= lines.length ||
+    INDENTED.test(lines[from]) ||
+    !startsTable(lines[from], lines[from + 1])
+  )
+    return
+  let j = from + 2
+  let longest = lines[from].length
+  while (j < lines.length && lines[j].trim() && lines[j].includes("|"))
+    longest = Math.max(longest, lines[j++].length)
+  return { end: j, big: (j - from) * longest > TABLE_MAX }
+}
 
 /** Cuts the tables out of a run of text lines. */
 function carve(lines: string[]): Block[] {
@@ -137,19 +163,27 @@ function carve(lines: string[]): Block[] {
     text = []
   }
   for (let i = 0; i < lines.length; i++) {
-    if (i + 1 < lines.length && startsTable(lines[i], lines[i + 1])) {
+    const t = tableAt(lines, i)
+    if (!t) {
+      text.push(lines[i])
+      continue
+    }
+    const rows = lines.slice(i, t.end)
+    if (t.big) for (const row of rows) text.push(row)
+    else {
       flush()
-      let j = i + 2
-      while (j < lines.length && lines[j].trim() && lines[j].includes("|")) j++
-      out.push({ code: false, lang: "", lines: lines.slice(i, j), table: true })
-      i = j - 1
-    } else text.push(lines[i])
+      out.push({ code: false, lang: "", lines: rows, table: true })
+    }
+    i = t.end - 1
   }
   flush()
   return out
 }
 
-/** A cell without its markdown, for the monospace grid. */
+/** A cell with more markdown than this is too wide for the grid. */
+const CELL_MAX = 200
+
+/** A cell without its markdown, for the monospace grid. Slow on a long one: see CELL_MAX. */
 const plain = (s: string): string =>
   s
     .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, "$1")
@@ -160,7 +194,12 @@ const plain = (s: string): string =>
     .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])/g, "$1")
     .replace(/(?<![\w_])_(?![\s_])([^_\n]+?)(?<![\s_])_(?![\w_])/g, "$1")
 
-const width = (s: string) => [...s].length
+/** Columns a text takes: an emoji or a CJK character takes two. */
+const width = (s: string) =>
+  [...s].length +
+  (s.match(
+    /\p{Emoji_Presentation}|[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/gu,
+  )?.length ?? 0)
 
 function pad(s: string, w: number, align: string): string {
   const gap = " ".repeat(Math.max(0, w - width(s)))
@@ -172,40 +211,134 @@ function pad(s: string, w: number, align: string): string {
   return s + gap
 }
 
-/** A table as a monospace grid when it is narrow, and as one block per row when it is not. */
-function renderTable(lines: string[]): string {
-  const head = cells(lines[0])
-  const n = head.length
-  const aligns = cells(lines[1]).map((c) =>
+type Table = {
+  head: string[]
+  rows: string[][]
+  /** The table as aligned columns, when they fit and hide nothing. */
+  grid?: string
+}
+
+function readTable(lines: string[]): Table {
+  const body = lines.slice(2).map(cells)
+  // A row may have more cells than the header: they are shown too.
+  const n = body.reduce((m, r) => Math.max(m, r.length), cells(lines[0]).length)
+  const fill = (r: string[]) => Array.from({ length: n }, (_, i) => r[i] ?? "")
+  const head = fill(cells(lines[0]))
+  const rows = body.map(fill)
+  if ([head, ...rows].some((r) => r.some((c) => c.length > CELL_MAX)))
+    return { head, rows }
+  const aligns = fill(cells(lines[1])).map((c) =>
     c.startsWith(":") && c.endsWith(":") ? "c" : c.endsWith(":") ? "r" : "l",
   )
-  const rows = lines
-    .slice(2)
-    .map((l) => Array.from({ length: n }, (_, i) => cells(l)[i] ?? ""))
-  const grid = [head, ...rows].map((r) => r.map(plain))
-  const widths = head.map((_, i) => Math.max(...grid.map((r) => width(r[i]))))
-  const total = widths.reduce((a, b) => a + b, 0) + 2 * (n - 1)
-  if (total <= NARROW) {
-    const line = (r: string[]) =>
-      r
-        .map((c, i) => pad(c, widths[i], aligns[i]))
-        .join("  ")
-        .trimEnd()
-    const rule = widths.map((w) => "─".repeat(w)).join("  ")
-    return `<pre>${esc([line(grid[0]), rule, ...grid.slice(1).map(line)].join("\n"))}</pre>`
+  const all = [head.map(plain), ...rows.map((r) => r.map(plain))]
+  const widths = head.map((_, i) =>
+    all.reduce((m, r) => Math.max(m, width(r[i])), 0),
+  )
+  // A grid is plain text: a link would lose its address, and bold its weight.
+  const marked =
+    head.some((c) => /\]\(/.test(c)) ||
+    rows.some((r) =>
+      r.some((c) => plain(c) !== c.replace(/`([^`\n]+)`/g, "$1")),
+    )
+  if (marked || widths.reduce((a, b) => a + b, 0) + 2 * (n - 1) > NARROW)
+    return { head, rows }
+  const line = (r: string[]) =>
+    r
+      .map((c, i) => pad(c, widths[i], aligns[i]))
+      .join("  ")
+      .trimEnd()
+  const rule = widths.map((w) => "─".repeat(w)).join("  ")
+  const grid = [line(all[0]), rule, ...all.slice(1).map(line)].join("\n")
+  return { head, rows, grid }
+}
+
+/** One block per row: its first cell as a title, then a line for each other cell. */
+function rowBlocks(
+  { head, rows }: Table,
+  cell: (c: string) => string,
+  title: (c: string) => string,
+): string {
+  const full = rows.filter((r) => r.some(Boolean))
+  if (!full.length) return head.filter(Boolean).map(cell).join("\n")
+  const line = (c: string, i: number) =>
+    !head[i] ? cell(c) : `${cell(head[i])}: ${c ? cell(c) : "–"}`
+  return [
+    ...(head[0] ? [`${cell(head[0])}:`] : []),
+    ...full.map((r) =>
+      [r[0] && title(r[0]), ...r.slice(1).map((c, i) => line(c, i + 1))]
+        .filter(Boolean)
+        .join("\n"),
+    ),
+  ].join("\n\n")
+}
+
+/** A table as a monospace grid when it is narrow, and as one block per row when it is not. */
+function renderTable(lines: string[]): string {
+  const t = readTable(lines)
+  if (t.grid) return `<pre>${esc(t.grid)}</pre>`
+  return rowBlocks(t, inline, (c) => {
+    const html = inline(c)
+    return /<b>/.test(html) ? html : `<b>${html}</b>`
+  })
+}
+
+/** The same as Markdown, for a chat that has no tables. Nothing when a line of it would be read as something else. */
+function tableText(lines: string[]): string | undefined {
+  const t = readTable(lines)
+  if (t.grid)
+    return /^\s*(`{3}|~{3})/m.test(t.grid)
+      ? undefined
+      : `\`\`\`\n${t.grid}\n\`\`\``
+  // Bold around other markup is not read by every chat.
+  const s = rowBlocks(
+    t,
+    (c) => c,
+    (c) => (/[*`[\]]|\\$/.test(c) ? c : `**${c}**`),
+  )
+  return /^\s*(\||`{3}|~{3}|#{1,6}\s)/m.test(s) ? undefined : s
+}
+
+/**
+ * Markdown with each table rewritten for a narrow screen, and everything else
+ * as it was. With `open` the text is still being written: a table at its end is
+ * left out until it is whole.
+ */
+export function phoneTables(md: string, open = false): string {
+  if (md.length > TEXT_MAX) return md
+  const lines = md.split("\n")
+  const out: string[] = []
+  let mark = ""
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const f = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
+    const table = mark || f ? undefined : tableAt(lines, i)
+    if (mark) {
+      if (f?.[1].startsWith(mark) && !f[2].trim()) mark = ""
+    } else if (f) mark = f[1]
+    else if (table) {
+      const { end, big } = table
+      if (open && end === lines.length) break
+      const rows = lines.slice(i, end)
+      const text = big ? undefined : tableText(rows)
+      if (text === undefined) for (const row of rows) out.push(row)
+      else {
+        if (out.at(-1)?.trim()) out.push("")
+        out.push(text)
+        if (lines[end]?.trim()) out.push("")
+      }
+      i = end - 1
+      continue
+    } else if (
+      open &&
+      !INDENTED.test(line) &&
+      line.trim().startsWith("|") &&
+      (i === lines.length - 1 ||
+        (i === lines.length - 2 && /^[\s|:-]*$/.test(lines[i + 1])))
+    )
+      break
+    out.push(line)
   }
-  return rows
-    .map((r) => {
-      const first = inline(r[0])
-      return [
-        /<b>/.test(first) ? first : `<b>${first}</b>`,
-        ...r
-          .slice(1)
-          .map((c, i) => (c ? `${inline(head[i + 1])}: ${inline(c)}` : ""))
-          .filter(Boolean),
-      ].join("\n")
-    })
-    .join("\n\n")
+  return out.join("\n")
 }
 
 /** Splits markdown into fenced code blocks and runs of text lines. */
@@ -300,15 +433,17 @@ function pieces(md: string, limit: number): string[] {
       // Between rows, each piece with the header again.
       const [head, sep, ...rows] = b.lines
       let cur: string[] = []
+      const emit = () => {
+        const t = [head, sep, ...cur].join("\n")
+        if (fits(t)) out.push(t)
+        else cut(tableText([head, sep, ...cur]) ?? t, (x) => x)
+        cur = []
+      }
       for (const row of rows) {
-        const next = [head, sep, ...cur, row].join("\n")
-        if (cur.length && !fits(next)) {
-          out.push([head, sep, ...cur].join("\n"))
-          cur = []
-        }
+        if (cur.length && !fits([head, sep, ...cur, row].join("\n"))) emit()
         cur.push(row)
       }
-      if (cur.length) out.push([head, sep, ...cur].join("\n"))
+      emit()
     } else if (b.code) cut(text, (t) => `\`\`\`${b.lang}\n${t}\n\`\`\``)
     else {
       // Paragraphs, then lines.

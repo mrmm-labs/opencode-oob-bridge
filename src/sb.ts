@@ -4,6 +4,7 @@ import { join } from "node:path"
 import {
   questionBody,
   toQuestions,
+  TURN_MAX,
   type Bridge,
   type BridgeEvent,
   type CardCommand,
@@ -502,19 +503,17 @@ const refuse = (why: string) =>
 const AT_MAC =
   "⚠ Answer at the Mac: this chat cannot prove it shows all of the request."
 
-/** The schema's bound of `turn.text`, in characters (code points, as the core counts them). */
-const TEXT_MAX = 100_000
 const CUT = "\n…(truncated)"
 
 /** A reply within the schema's bound. A longer one is cut between characters and says so first, where the chat shows it, and last, with its length. */
 export function turnText(text: string): string {
-  if (text.length <= TEXT_MAX) return text
+  if (text.length <= TURN_MAX) return text
   const chars = Array.from(text)
-  if (chars.length <= TEXT_MAX) return text
+  if (chars.length <= TURN_MAX) return text
   const head = `⚠️ Cut: this reply has ${chars.length} characters; only its start is here.\n\n`
   return (
     head +
-    chars.slice(0, TEXT_MAX - [...head].length - CUT.length).join("") +
+    chars.slice(0, TURN_MAX - [...head].length - CUT.length).join("") +
     CUT
   )
 }

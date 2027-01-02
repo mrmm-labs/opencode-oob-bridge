@@ -21,6 +21,7 @@ import {
   stats,
 } from "./turncard.ts"
 import { sleep } from "./util.ts"
+import { instructionText } from "./qa.ts"
 
 const CHAT = 4242
 const SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -296,7 +297,7 @@ describe("turn card: buttons", () => {
     const a = await r.tg.waitFor(() => r.tg.of("answerCallbackQuery")[0])
     assert.match(a.body.text, /⏳ Update sent to /)
     assert.equal(r.state.prompts.length, 1)
-    assert.match(r.state.prompts[0], /^Give a short progress update now:/)
+    assert.equal(r.state.prompts[0], instructionText("update"))
     await r.done()
   })
 
