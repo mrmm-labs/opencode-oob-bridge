@@ -51,6 +51,13 @@ import {
   secretCheck,
   showable,
 } from "./diffimage.ts"
+import {
+  agentSession,
+  claimOf,
+  promptLine,
+  type Claim,
+  type Sender,
+} from "./sender.ts"
 import { filterSecrets, redact } from "./filter.ts"
 import { breakdown, permissionDigest } from "./permdigest.ts"
 import {
@@ -145,6 +152,8 @@ export type ModelOption = {
 export interface Host {
   session(id: string): Promise<SessionInfo | undefined>
   root(id: string): string
+  /** Whether the host was seen sending this prompt from one session to another. Counts once. */
+  agentSent?(from: string, to: string, text: string): boolean
   replyForm(sessionID: string, formID: string, answer: Answer): Promise<void>
   /**
    * Sends a user prompt into a session; never refused for being busy. `queue`
@@ -308,7 +317,10 @@ export type BridgeEvent =
       data: {
         sessionID: string
         inboxID?: string
-        item?: { type?: string; payload?: { text?: string } }
+        item?: {
+          type?: string
+          payload?: { text?: string; metadata?: unknown }
+        }
       }
     }
   | {
@@ -1246,7 +1258,12 @@ export class Bridge {
             e.data.reply && PERMISSION_LABEL[e.data.reply],
           )
         case "session.inbox.enqueued":
-          if (e.data.item?.type === "user")
+          // a synthetic message is the host's or a plugin's own note, unless it names who sent it
+          if (
+            e.data.item?.type === "user" ||
+            (e.data.item?.type === "synthetic" &&
+              claimOf(e.data.item.payload?.metadata))
+          )
             return await this.onUserPrompt(e.data)
           return
         case "session.execution.started":
@@ -4252,7 +4269,6 @@ export class Bridge {
     })
   }
 
-  /** A prompt entered a session: one typed at the Mac is shown in the topic, one this bridge sent is not. */
   /**
    * A prompt the bridge did not send reached a top-level session. It is the person at the Mac only
    * when a TUI is attached and has viewed the session; a script or an agent prompts unviewed ones.
@@ -4263,6 +4279,21 @@ export class Bridge {
     this.router.input(typed ? "tui" : "agent")
   }
 
+  /** Who a prompt says it is from, and whether the host was seen sending it. */
+  private async senderOf(
+    claim: Claim,
+    root: string,
+    text: string,
+  ): Promise<Sender> {
+    if (!("sessionID" in claim)) return { ...claim, proven: false }
+    const proven = this.host.agentSent?.(claim.sessionID, root, text) ?? false
+    const from = await this.host.session(claim.sessionID).catch(() => undefined)
+    // what `chat.deny` holds back includes the title, which may tell what the session is about
+    const title = this.withheld(from) ? "private session" : from?.title
+    return agentSession(title, from !== undefined, proven)
+  }
+
+  /** A prompt entered a session: one this bridge did not send is shown in the topic, with its sender. */
   private async onUserPrompt(
     d: Extract<BridgeEvent, { type: "session.inbox.enqueued" }>["data"],
   ) {
@@ -4275,19 +4306,32 @@ export class Bridge {
     }
     if (root !== d.sessionID) return this.router.input("agent")
     const text = d.item?.payload?.text ?? ""
+    const claim = claimOf(d.item?.payload?.metadata)
     const list = this.sentPrompts.get(root) ?? []
-    const at = list.findIndex(
-      (s) => s.text === text && this.now() - s.at < SENT_TTL_MS,
-    )
+    // this bridge names no sender, so a prompt that does is another's, even with the same words
+    const at = claim
+      ? -1
+      : list.findIndex(
+          (s) => s.text === text && this.now() - s.at < SENT_TTL_MS,
+        )
     if (at >= 0) {
       list.splice(at, 1)
       this.origins.set(root, "telegram")
       return
     }
-    this.origins.set(root, "mac")
-    await this.typedAtMac(root)
+    const sender = claim && (await this.senderOf(claim, root, text))
+    if (sender) {
+      this.origins.delete(root)
+      this.router.input("agent")
+    } else {
+      this.origins.set(root, "mac")
+      await this.typedAtMac(root)
+    }
     if (!text.trim() || this.cfg.chat.mirror === "remote-only") return
-    const message = `🖥 You at the Mac: ${truncate(redact(text, this.cfg.chat.redact), MAX_MAC_PROMPT)}`
+    const message = promptLine(
+      sender,
+      truncate(redact(text, this.cfg.chat.redact), MAX_MAC_PROMPT),
+    )
     await this.sessionNotice(root, message, { silent: true, prompt: true })
   }
 

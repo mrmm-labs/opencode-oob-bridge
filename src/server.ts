@@ -5,6 +5,7 @@
  * The server plugin API has no form-reply call, so a question answered from a
  * chat is handed to an attached TUI, which makes the reply.
  */
+import { AgentSends } from "./sender.ts"
 import { randomUUID } from "node:crypto"
 import { access } from "node:fs/promises"
 import { dirname, join } from "node:path"
@@ -528,6 +529,7 @@ async function boot(
   rpcRegistered: () => boolean,
   instances = 1,
   service: ServiceClient = serviceClient(),
+  sends = new AgentSends(),
 ): Promise<Running> {
   const tel = new Telemetry(resolveOtel(cfg.otel))
   traces.attach(tel, cfg.log.level)
@@ -608,6 +610,7 @@ async function boot(
     (kind, sessionID) => service.open(kind, sessionID),
     (sessionID) => service.queued(sessionID),
   )
+  host.agentSent = (from, to, text) => sends.take(from, to, text)
   const digest = new DigestLog(join(dir, "digest.jsonl"))
   await digest.load()
   const unsaid = new UnsaidStore(join(dir, "notices.json"))
@@ -896,6 +899,7 @@ type Member = {
   ctx: Context
   reg?: Registration
   tool?: { dispose(): Promise<void> }
+  hooks?: Array<{ dispose(): Promise<void> }>
 }
 
 type Held = Extract<Lock, { held: true }>
@@ -909,6 +913,7 @@ type Held = Extract<Lock, { held: true }>
 class Hub {
   readonly members = new Set<Member>()
   readonly forms = new FormRelays()
+  readonly sends = new AgentSends()
   cfg: Config | undefined
   /** Read once, when the first instance joins: a retry later must not look elsewhere. */
   private dir = ""
@@ -950,6 +955,30 @@ class Hub {
       )?.("form", plain(r)).catch((err: Error) =>
         log("form_relay_error", { message: err.message }),
       )
+  }
+
+  /** Notes each prompt an agent sends. Without the hooks such a prompt only says who it is from. */
+  private async watchSends(
+    ctx: Context,
+  ): Promise<Array<{ dispose(): Promise<void> }>> {
+    const { tool } = ctx as unknown as {
+      tool?: {
+        hook?(
+          name: string,
+          fn: (call: unknown) => void,
+        ): Promise<{ dispose(): Promise<void> }>
+      }
+    }
+    if (!tool?.hook) return []
+    const made = await Promise.allSettled([
+      tool.hook("execute.before", (c) => this.sends.before(c)),
+      tool.hook("execute.after", (c) => this.sends.after(c)),
+    ])
+    return made.flatMap((h) => {
+      if (h.status === "fulfilled") return [h.value]
+      log("tool_hook_error", { message: String(h.reason) })
+      return []
+    })
   }
 
   /** The `oob_send_file` tool's work: the owner's bridge, or why there is none. */
@@ -1041,6 +1070,7 @@ class Hub {
         log("tool_register_error", { message: err.message })
         return undefined
       })
+    member.hooks = await this.watchSends(ctx)
     await this.serial(() => this.elect())
     return () => this.leave(member)
   }
@@ -1082,6 +1112,7 @@ class Hub {
       () => [...this.members].some((m) => m.reg !== undefined),
       this.members.size,
       this.service,
+      this.sends,
     )
   }
 
@@ -1100,6 +1131,7 @@ class Hub {
       if (!this.members.delete(member)) return
       await member.reg?.dispose().catch(() => {})
       await member.tool?.dispose().catch(() => {})
+      for (const h of member.hooks ?? []) await h.dispose().catch(() => {})
       if (this.owner === member) {
         await this.running?.stop()
         this.running = undefined
